@@ -1,0 +1,4594 @@
+{
+  "actions": {
+    "writable": true,
+    "canStart": false,
+    "canResume": false,
+    "canCancel": false,
+    "startBrdVersion": "v0.1",
+    "reason": {
+      "resume": "已完成的运行不需要续跑",
+      "start": "这次设计运行已完成；要重跑请换 BRD 版本或范围重新发起"
+    }
+  },
+  "brd": {
+    "changed": false,
+    "digest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "version": "v0.1"
+  },
+  "candidates": [
+    {
+      "key": "PBC-001",
+      "pbcId": "PBC-001",
+      "pbcName": "客户身份与主档",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-002",
+      "pbcId": "PBC-002",
+      "pbcName": "内容与触点运营",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-003",
+      "pbcId": "PBC-003",
+      "pbcName": "线索承接",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-004",
+      "pbcId": "PBC-004",
+      "pbcName": "会员权益与复购",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-005",
+      "pbcId": "PBC-005",
+      "pbcName": "客诉处理",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-006",
+      "pbcId": "PBC-006",
+      "pbcName": "评价与口碑",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-007",
+      "pbcId": "PBC-007",
+      "pbcName": "售前方案与承诺",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-008",
+      "pbcId": "PBC-008",
+      "pbcName": "商品与订单",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-009",
+      "pbcId": "PBC-009",
+      "pbcName": "支付与退款结算",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-010",
+      "pbcId": "PBC-010",
+      "pbcName": "预约与到店",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-011",
+      "pbcId": "PBC-011",
+      "pbcName": "面诊与履约记录",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-012",
+      "pbcId": "PBC-012",
+      "pbcName": "随访与问题闭环",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-013",
+      "pbcId": "PBC-013",
+      "pbcName": "机构与资质",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-014",
+      "pbcId": "PBC-014",
+      "pbcName": "品项与库存供应",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-015",
+      "pbcId": "PBC-015",
+      "pbcName": "业务任务与旅程查询",
+      "runId": "adrun-a962eed3a166",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    }
+  ],
+  "designRun": {
+    "status": "done",
+    "statusText": "完成",
+    "runId": "adrun-a962eed3a166",
+    "projectId": "p5b95",
+    "scope": "system",
+    "state": "done",
+    "stage": "F",
+    "stageLabel": "整体收敛",
+    "stageText": "阶段 F · 整体收敛",
+    "brdVersion": "v0.1",
+    "brdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "currentBrdVersion": "v0.1",
+    "currentBrdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "model": "claude-code",
+    "specVersion": "ad-spec-2026-12-1",
+    "skillVersion": "1.0.5",
+    "skillDigest": "sha256:4fb4e956683ae41f",
+    "startedAt": "12-21 12:01",
+    "finishedAt": "2026-12-21T04:10:45Z",
+    "suggestion": "设计已完成：可只读预览候选 PBC 卡片；需要编辑时先显式确认绑定到交付单元，绑定不会自动确认或授权。",
+    "designAvailable": true,
+    "stages": [
+      {
+        "stage": "A",
+        "label": "BRD 归一",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 2,
+        "at": "2026-12-21T04:01:27Z",
+        "promptVersion": "a-2026-12-1",
+        "schemaId": "ad-stage-a-output/v1",
+        "issueCount": 10,
+        "issues": [
+          {
+            "code": "ACTOR_UNRESOLVED",
+            "path": "brd:line-98",
+            "severity": "warn",
+            "text": "第 98 行的动作句里出现执行者「业务人员」，但角色章节没有登记它",
+            "hint": "在「角色/参与方」章节补上这个角色；若它其实是业务实体而不是人，改成主谓明确的人称写法"
+          },
+          {
+            "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+            "path": "brd:line-106",
+            "severity": "confirm",
+            "text": "第 106 行提到验收/审批，但没有写明由谁负责",
+            "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+          },
+          {
+            "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+            "path": "brd:line-132",
+            "severity": "confirm",
+            "text": "第 132 行提到验收/审批，但没有写明由谁负责",
+            "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[10]",
+            "severity": "warn",
+            "text": "章节《6.4 服务后持续经营》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[11]",
+            "severity": "warn",
+            "text": "章节《6.5 复购与权益使用》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[12]",
+            "severity": "warn",
+            "text": "章节《6.6 供应与可兑现性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[1]",
+            "severity": "warn",
+            "text": "章节《1. 文档目的》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[7]",
+            "severity": "warn",
+            "text": "章节《6.1 身份连续性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[8]",
+            "severity": "warn",
+            "text": "章节《6.2 售前承诺一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[9]",
+            "severity": "warn",
+            "text": "章节《6.3 预约与履约一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          }
+        ]
+      },
+      {
+        "stage": "B",
+        "label": "业务本体与 DDD 战略模型",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 3,
+        "at": "2026-12-21T04:02:50Z",
+        "promptVersion": "b-2026-12-20-2",
+        "schemaId": "ad-stage-b-output/v1",
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 51824,
+        "modelAttempts": 1
+      },
+      {
+        "stage": "C",
+        "label": "战术模型",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 4,
+        "at": "2026-12-21T04:03:59Z",
+        "promptVersion": "c-2026-12-20-2",
+        "schemaId": "ad-stage-c-output/v1",
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 57598,
+        "modelAttempts": 1
+      },
+      {
+        "stage": "D",
+        "label": "技术投影",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 5,
+        "at": "2026-12-21T04:05:36Z",
+        "promptVersion": "d-2026-12-20-5",
+        "schemaId": "ad-stage-d-output/v1",
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 77625,
+        "modelAttempts": 1
+      },
+      {
+        "stage": "E",
+        "label": "AT 推导",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 6,
+        "at": "2026-12-21T04:09:03Z",
+        "promptVersion": "e-2026-12-20-4",
+        "schemaId": "ad-stage-e-output/v1",
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 236055,
+        "modelAttempts": 2,
+        "issueCount": 1,
+        "issues": [
+          {
+            "code": "AT_HIGH_RISK_UNCOVERED",
+            "path": "acceptanceScenarios[20].then",
+            "severity": "warn",
+            "text": "高风险类别「异步、重试与补偿」有缺口：场景 AT-021 涉及异步或重试，但 Then 没有可核对的断言",
+            "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+          }
+        ]
+      },
+      {
+        "stage": "F",
+        "label": "整体收敛",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 7,
+        "at": "2026-12-21T04:10:45Z",
+        "promptVersion": "f-2026-12-20-5",
+        "schemaId": "ad-stage-f-output/v1",
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 92196,
+        "modelAttempts": 1
+      }
+    ]
+  },
+  "overview": {
+    "available": true,
+    "sources": [
+      {
+        "version": "adrun-a962eed3a166",
+        "source": "design_draft",
+        "confirmed": false,
+        "authorized": false,
+        "authority": "markdown",
+        "authorityText": "以 Markdown 为准",
+        "reason": "结构化区块未确认（抽取只是预填），按 Markdown 正文生成"
+      }
+    ],
+    "pbcs": [
+      {
+        "key": "PBC-001",
+        "id": "PBC-001",
+        "name": "客户身份与主档",
+        "responsibility": "识别来自不同渠道的同一客户，维护统一客户主档与触点归并，身份冲突时转人工确认而非直接覆盖。",
+        "boundary": "只管身份识别与主档归并，不持有交易、预约与履约事实。",
+        "contextId": "CTX-001",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "客户身份服务",
+            "type": "service",
+            "id": "CMP-001",
+            "ownerPbcId": "PBC-001"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-001",
+            "name": "customer-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-001",
+            "ownerComponentId": "CMP-001"
+          }
+        ],
+        "middleware": [],
+        "aggregates": [
+          {
+            "id": "AGG-001",
+            "name": "客户主档聚合",
+            "root": "Customer"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-001",
+            "name": "customer",
+            "aggregateId": "AGG-001",
+            "pbcId": "PBC-001",
+            "columns": [
+              {
+                "id": "COL-001",
+                "name": "customer_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-002",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-003",
+                "name": "primary_identity",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-004",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-001",
+                "name": "idx_customer_status",
+                "columns": [
+                  "tenant_id",
+                  "status"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-001",
+                "name": "pk_customer",
+                "kind": "primary",
+                "columns": [
+                  "customer_id"
+                ]
+              },
+              {
+                "id": "CONS-002",
+                "name": "uk_customer_identity",
+                "kind": "unique",
+                "columns": [
+                  "tenant_id",
+                  "primary_identity"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 1,
+        "tableCount": 1,
+        "apiCount": 2,
+        "eventCount": 2
+      },
+      {
+        "key": "PBC-002",
+        "id": "PBC-002",
+        "name": "内容与触点运营",
+        "responsibility": "维护内容创建、审核、发布、撤回与版本，记录内容、渠道、活动与客户触点之间的关系。",
+        "boundary": "不负责评价授权判定，只消费已授权的口碑素材。",
+        "contextId": "CTX-002",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "内容运营服务",
+            "type": "service",
+            "id": "CMP-002",
+            "ownerPbcId": "PBC-002"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-002",
+            "name": "content-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-002",
+            "ownerComponentId": "CMP-002"
+          }
+        ],
+        "middleware": [],
+        "aggregates": [
+          {
+            "id": "AGG-002",
+            "name": "内容聚合",
+            "root": "Content"
+          },
+          {
+            "id": "AGG-003",
+            "name": "客户触点聚合",
+            "root": "Touchpoint"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-002",
+            "name": "content",
+            "aggregateId": "AGG-002",
+            "pbcId": "PBC-002",
+            "columns": [
+              {
+                "id": "COL-005",
+                "name": "content_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-006",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-007",
+                "name": "current_version",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-008",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-002",
+                "name": "idx_content_status",
+                "columns": [
+                  "tenant_id",
+                  "status"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-003",
+                "name": "pk_content",
+                "kind": "primary",
+                "columns": [
+                  "content_id"
+                ]
+              },
+              {
+                "id": "CONS-004",
+                "name": "ck_content_status",
+                "kind": "check",
+                "columns": [
+                  "status"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 2,
+        "tableCount": 1,
+        "apiCount": 1,
+        "eventCount": 0
+      },
+      {
+        "key": "PBC-003",
+        "id": "PBC-003",
+        "name": "线索承接",
+        "responsibility": "登记线索与来源、识别重复提交、分配负责人、记录跟进与状态变更，并保留向售前交接的过程。",
+        "boundary": "不直接创建客户主档，线索归并统一委托客户身份能力完成。",
+        "contextId": "CTX-002",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "线索承接服务",
+            "type": "service",
+            "id": "CMP-003",
+            "ownerPbcId": "PBC-003"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-003",
+            "name": "lead-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-003",
+            "ownerComponentId": "CMP-003"
+          }
+        ],
+        "middleware": [],
+        "aggregates": [
+          {
+            "id": "AGG-004",
+            "name": "线索聚合",
+            "root": "Lead"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-003",
+            "name": "lead",
+            "aggregateId": "AGG-004",
+            "pbcId": "PBC-003",
+            "columns": [
+              {
+                "id": "COL-009",
+                "name": "lead_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-010",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-011",
+                "name": "owner_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-012",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-003",
+                "name": "idx_lead_owner",
+                "columns": [
+                  "tenant_id",
+                  "owner_id",
+                  "status"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-005",
+                "name": "pk_lead",
+                "kind": "primary",
+                "columns": [
+                  "lead_id"
+                ]
+              },
+              {
+                "id": "CONS-006",
+                "name": "ck_lead_status",
+                "kind": "check",
+                "columns": [
+                  "status"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 1,
+        "tableCount": 1,
+        "apiCount": 1,
+        "eventCount": 4
+      },
+      {
+        "key": "PBC-004",
+        "id": "PBC-004",
+        "name": "会员权益与复购",
+        "responsibility": "维护会员账户与权益发放、使用、调整和过期，记录跨店使用门店与业务依据，支持活动参与、复购机会识别与召回。",
+        "contextId": "CTX-003",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "会员权益服务",
+            "type": "service",
+            "id": "CMP-004",
+            "ownerPbcId": "PBC-004"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-004",
+            "name": "member-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-004",
+            "ownerComponentId": "CMP-004"
+          }
+        ],
+        "middleware": [],
+        "aggregates": [
+          {
+            "id": "AGG-005",
+            "name": "会员账户聚合",
+            "root": "MemberAccount"
+          },
+          {
+            "id": "AGG-006",
+            "name": "复购机会聚合",
+            "root": "RepurchaseOpportunity"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-004",
+            "name": "member_benefit",
+            "aggregateId": "AGG-005",
+            "pbcId": "PBC-004",
+            "columns": [
+              {
+                "id": "COL-013",
+                "name": "benefit_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-014",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-015",
+                "name": "remaining_quantity",
+                "type": "int"
+              },
+              {
+                "id": "COL-016",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-004",
+                "name": "idx_benefit_status",
+                "columns": [
+                  "tenant_id",
+                  "status"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-007",
+                "name": "pk_member_benefit",
+                "kind": "primary",
+                "columns": [
+                  "benefit_id"
+                ]
+              },
+              {
+                "id": "CONS-008",
+                "name": "ck_benefit_quantity",
+                "kind": "check",
+                "columns": [
+                  "remaining_quantity"
+                ],
+                "refTable": "0"
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 2,
+        "tableCount": 1,
+        "apiCount": 1,
+        "eventCount": 0
+      },
+      {
+        "key": "PBC-005",
+        "id": "PBC-005",
+        "name": "客诉处理",
+        "responsibility": "客诉登记、分级、分派、升级、处理与关闭，保留处理人与处理结果。",
+        "contextId": "CTX-004",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "客诉处理服务",
+            "type": "service",
+            "id": "CMP-005",
+            "ownerPbcId": "PBC-005"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-005",
+            "name": "complaint-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-005",
+            "ownerComponentId": "CMP-005"
+          }
+        ],
+        "middleware": [],
+        "aggregates": [
+          {
+            "id": "AGG-007",
+            "name": "客诉单聚合",
+            "root": "Complaint"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-005",
+            "name": "complaint",
+            "aggregateId": "AGG-007",
+            "pbcId": "PBC-005",
+            "columns": [
+              {
+                "id": "COL-017",
+                "name": "complaint_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-018",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-019",
+                "name": "level",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-020",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-005",
+                "name": "idx_complaint_status",
+                "columns": [
+                  "tenant_id",
+                  "status"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-009",
+                "name": "pk_complaint",
+                "kind": "primary",
+                "columns": [
+                  "complaint_id"
+                ]
+              },
+              {
+                "id": "CONS-010",
+                "name": "ck_complaint_status",
+                "kind": "check",
+                "columns": [
+                  "status"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 1,
+        "tableCount": 1,
+        "apiCount": 1,
+        "eventCount": 1
+      },
+      {
+        "key": "PBC-006",
+        "id": "PBC-006",
+        "name": "评价与口碑",
+        "responsibility": "客户评价提交、审核与授权管理，向内容侧提供在授权范围内可继续使用的评价与案例。",
+        "contextId": "CTX-004",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "评价口碑服务",
+            "type": "service",
+            "id": "CMP-006",
+            "ownerPbcId": "PBC-006"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-006",
+            "name": "review-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-006",
+            "ownerComponentId": "CMP-006"
+          }
+        ],
+        "middleware": [],
+        "aggregates": [
+          {
+            "id": "AGG-008",
+            "name": "评价聚合",
+            "root": "Review"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-006",
+            "name": "review",
+            "aggregateId": "AGG-008",
+            "pbcId": "PBC-006",
+            "columns": [
+              {
+                "id": "COL-021",
+                "name": "review_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-022",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-023",
+                "name": "customer_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-024",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-006",
+                "name": "idx_review_customer",
+                "columns": [
+                  "customer_id",
+                  "status"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-011",
+                "name": "pk_review",
+                "kind": "primary",
+                "columns": [
+                  "review_id"
+                ]
+              },
+              {
+                "id": "CONS-012",
+                "name": "ck_review_status",
+                "kind": "check",
+                "columns": [
+                  "status"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 1,
+        "tableCount": 1,
+        "apiCount": 2,
+        "eventCount": 0
+      },
+      {
+        "key": "PBC-007",
+        "id": "PBC-007",
+        "name": "售前方案与承诺",
+        "responsibility": "创建客户服务方案，记录服务内容、数量、有效期、适用门店与限制条件，保留客户确认、管家确认、门店接单前核对及承诺版本变更。",
+        "contextId": "CTX-005",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "售前承诺服务",
+            "type": "service",
+            "id": "CMP-007",
+            "ownerPbcId": "PBC-007"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-007",
+            "name": "plan-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-007",
+            "ownerComponentId": "CMP-007"
+          }
+        ],
+        "middleware": [],
+        "aggregates": [
+          {
+            "id": "AGG-009",
+            "name": "服务方案聚合",
+            "root": "ServicePlan"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-007",
+            "name": "service_plan",
+            "aggregateId": "AGG-009",
+            "pbcId": "PBC-007",
+            "columns": [
+              {
+                "id": "COL-025",
+                "name": "plan_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-026",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-027",
+                "name": "customer_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-028",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-007",
+                "name": "idx_plan_customer",
+                "columns": [
+                  "customer_id",
+                  "status"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-013",
+                "name": "pk_service_plan",
+                "kind": "primary",
+                "columns": [
+                  "plan_id"
+                ]
+              },
+              {
+                "id": "CONS-014",
+                "name": "ck_plan_status",
+                "kind": "check",
+                "columns": [
+                  "status"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 1,
+        "tableCount": 1,
+        "apiCount": 2,
+        "eventCount": 5
+      },
+      {
+        "key": "PBC-008",
+        "id": "PBC-008",
+        "name": "商品与订单",
+        "responsibility": "支持商品选择、订单创建与订单状态管理，下单时核对已确认承诺与品项可售条件。",
+        "contextId": "CTX-006",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "商品订单服务",
+            "type": "service",
+            "id": "CMP-008",
+            "ownerPbcId": "PBC-008"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-008",
+            "name": "order-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-008",
+            "ownerComponentId": "CMP-008"
+          }
+        ],
+        "middleware": [],
+        "aggregates": [
+          {
+            "id": "AGG-010",
+            "name": "订单聚合",
+            "root": "Order"
+          },
+          {
+            "id": "AGG-011",
+            "name": "商品聚合",
+            "root": "Product"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-008",
+            "name": "orders",
+            "aggregateId": "AGG-010",
+            "pbcId": "PBC-008",
+            "columns": [
+              {
+                "id": "COL-029",
+                "name": "order_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-030",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-031",
+                "name": "customer_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-032",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-008",
+                "name": "idx_order_status",
+                "columns": [
+                  "tenant_id",
+                  "status"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-015",
+                "name": "pk_orders",
+                "kind": "primary",
+                "columns": [
+                  "order_id"
+                ]
+              },
+              {
+                "id": "CONS-016",
+                "name": "ck_order_status",
+                "kind": "check",
+                "columns": [
+                  "status"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 2,
+        "tableCount": 1,
+        "apiCount": 2,
+        "eventCount": 4
+      },
+      {
+        "key": "PBC-009",
+        "id": "PBC-009",
+        "name": "支付与退款结算",
+        "responsibility": "支付确认与支付结果查询，识别重复支付通知，处理退款申请、复核与结算并保留申请人、处理人、金额、原因与结果。",
+        "boundary": "不改变订单业务事实，只以结果通知驱动订单状态。",
+        "contextId": "CTX-006",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "支付退款服务",
+            "type": "service",
+            "id": "CMP-009",
+            "ownerPbcId": "PBC-009"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-009",
+            "name": "payment-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-009",
+            "ownerComponentId": "CMP-009"
+          }
+        ],
+        "middleware": [],
+        "aggregates": [
+          {
+            "id": "AGG-012",
+            "name": "支付单聚合",
+            "root": "Payment"
+          },
+          {
+            "id": "AGG-013",
+            "name": "退款单聚合",
+            "root": "Refund"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-009",
+            "name": "refund",
+            "aggregateId": "AGG-013",
+            "pbcId": "PBC-009",
+            "columns": [
+              {
+                "id": "COL-033",
+                "name": "refund_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-034",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-035",
+                "name": "order_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-036",
+                "name": "applicant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-037",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-009",
+                "name": "idx_refund_order",
+                "columns": [
+                  "order_id",
+                  "status"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-017",
+                "name": "pk_refund",
+                "kind": "primary",
+                "columns": [
+                  "refund_id"
+                ]
+              },
+              {
+                "id": "CONS-018",
+                "name": "ck_refund_status",
+                "kind": "check",
+                "columns": [
+                  "status"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 2,
+        "tableCount": 1,
+        "apiCount": 3,
+        "eventCount": 3
+      },
+      {
+        "key": "PBC-010",
+        "id": "PBC-010",
+        "name": "预约与到店",
+        "responsibility": "统一维护可预约时间、门店、服务人员与可用容量，处理预约、改期、取消、爽约与到店登记，保证并发预约不超过容量。",
+        "contextId": "CTX-007",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "预约到店服务",
+            "type": "service",
+            "id": "CMP-010",
+            "ownerPbcId": "PBC-010"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-010",
+            "name": "appointment-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-010",
+            "ownerComponentId": "CMP-010"
+          }
+        ],
+        "middleware": [
+          {
+            "id": "MW-002",
+            "name": "容量占用锁",
+            "kind": "redis",
+            "ownerPbcId": "PBC-010",
+            "ownerComponentId": "CMP-010"
+          }
+        ],
+        "aggregates": [
+          {
+            "id": "AGG-014",
+            "name": "预约聚合",
+            "root": "Appointment"
+          },
+          {
+            "id": "AGG-015",
+            "name": "预约时段容量聚合",
+            "root": "ScheduleSlot"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-010",
+            "name": "appointment",
+            "aggregateId": "AGG-014",
+            "pbcId": "PBC-010",
+            "columns": [
+              {
+                "id": "COL-038",
+                "name": "appointment_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-039",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-040",
+                "name": "slot_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-041",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-010",
+                "name": "idx_appointment_slot",
+                "columns": [
+                  "slot_id",
+                  "status"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-019",
+                "name": "pk_appointment",
+                "kind": "primary",
+                "columns": [
+                  "appointment_id"
+                ]
+              },
+              {
+                "id": "CONS-020",
+                "name": "ck_appointment_status",
+                "kind": "check",
+                "columns": [
+                  "status"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 2,
+        "tableCount": 1,
+        "apiCount": 1,
+        "eventCount": 6
+      },
+      {
+        "key": "PBC-011",
+        "id": "PBC-011",
+        "name": "面诊与履约记录",
+        "responsibility": "记录面诊结论、服务方案、执行人员、使用物料与服务过程，服务开始前检查机构、人员、项目与物料是否满足业务条件。",
+        "contextId": "CTX-008",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "履约服务",
+            "type": "service",
+            "id": "CMP-011",
+            "ownerPbcId": "PBC-011"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-011",
+            "name": "service-record-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-011",
+            "ownerComponentId": "CMP-011"
+          }
+        ],
+        "middleware": [
+          {
+            "id": "MW-004",
+            "name": "影像资料存储",
+            "kind": "minio",
+            "ownerPbcId": "PBC-011",
+            "ownerComponentId": "CMP-011"
+          }
+        ],
+        "aggregates": [
+          {
+            "id": "AGG-016",
+            "name": "履约记录聚合",
+            "root": "ServiceRecord"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-011",
+            "name": "service_record",
+            "aggregateId": "AGG-016",
+            "pbcId": "PBC-011",
+            "columns": [
+              {
+                "id": "COL-042",
+                "name": "service_record_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-043",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-044",
+                "name": "appointment_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-045",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-011",
+                "name": "idx_record_appointment",
+                "columns": [
+                  "appointment_id"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-021",
+                "name": "pk_service_record",
+                "kind": "primary",
+                "columns": [
+                  "service_record_id"
+                ]
+              },
+              {
+                "id": "CONS-022",
+                "name": "ck_record_status",
+                "kind": "check",
+                "columns": [
+                  "status"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 1,
+        "tableCount": 1,
+        "apiCount": 1,
+        "eventCount": 3
+      },
+      {
+        "key": "PBC-012",
+        "id": "PBC-012",
+        "name": "随访与问题闭环",
+        "responsibility": "按服务项目与客户情况生成随访事项，记录计划时间、执行人员、客户反馈、风险等级、升级对象与处理证据，高风险按指定人员处理且满足关闭条件后才完成。",
+        "contextId": "CTX-009",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "随访闭环服务",
+            "type": "service",
+            "id": "CMP-012",
+            "ownerPbcId": "PBC-012"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-012",
+            "name": "followup-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-012",
+            "ownerComponentId": "CMP-012"
+          }
+        ],
+        "middleware": [],
+        "aggregates": [
+          {
+            "id": "AGG-017",
+            "name": "随访事项聚合",
+            "root": "FollowUpTask"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-012",
+            "name": "follow_up_task",
+            "aggregateId": "AGG-017",
+            "pbcId": "PBC-012",
+            "columns": [
+              {
+                "id": "COL-046",
+                "name": "follow_up_task_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-047",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-048",
+                "name": "service_record_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-049",
+                "name": "risk_level",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-050",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-012",
+                "name": "idx_followup_risk",
+                "columns": [
+                  "tenant_id",
+                  "risk_level",
+                  "status"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-023",
+                "name": "pk_follow_up_task",
+                "kind": "primary",
+                "columns": [
+                  "follow_up_task_id"
+                ]
+              },
+              {
+                "id": "CONS-024",
+                "name": "ck_followup_status",
+                "kind": "check",
+                "columns": [
+                  "status"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 1,
+        "tableCount": 1,
+        "apiCount": 1,
+        "eventCount": 3
+      },
+      {
+        "key": "PBC-013",
+        "id": "PBC-013",
+        "name": "机构与资质",
+        "responsibility": "维护机构、门店、服务人员、资质与服务条件，为可销售与可执行判断提供资质依据。",
+        "contextId": "CTX-010",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "机构资质服务",
+            "type": "service",
+            "id": "CMP-013",
+            "ownerPbcId": "PBC-013"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-013",
+            "name": "org-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-013",
+            "ownerComponentId": "CMP-013"
+          }
+        ],
+        "middleware": [],
+        "aggregates": [
+          {
+            "id": "AGG-018",
+            "name": "机构聚合",
+            "root": "Organization"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-013",
+            "name": "store",
+            "aggregateId": "AGG-018",
+            "pbcId": "PBC-013",
+            "columns": [
+              {
+                "id": "COL-051",
+                "name": "store_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-052",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-053",
+                "name": "organization_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-054",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-013",
+                "name": "idx_store_org",
+                "columns": [
+                  "organization_id"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-025",
+                "name": "pk_store",
+                "kind": "primary",
+                "columns": [
+                  "store_id"
+                ]
+              },
+              {
+                "id": "CONS-026",
+                "name": "ck_store_status",
+                "kind": "check",
+                "columns": [
+                  "status"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 1,
+        "tableCount": 1,
+        "apiCount": 2,
+        "eventCount": 0
+      },
+      {
+        "key": "PBC-014",
+        "id": "PBC-014",
+        "name": "品项与库存供应",
+        "responsibility": "维护服务品项与供应品项，记录采购、入库、预留、消耗与库存调整过程。",
+        "contextId": "CTX-010",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "品项库存服务",
+            "type": "service",
+            "id": "CMP-014",
+            "ownerPbcId": "PBC-014"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-014",
+            "name": "inventory-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-014",
+            "ownerComponentId": "CMP-014"
+          }
+        ],
+        "middleware": [],
+        "aggregates": [
+          {
+            "id": "AGG-019",
+            "name": "服务品项聚合",
+            "root": "ServiceItem"
+          },
+          {
+            "id": "AGG-020",
+            "name": "库存物料聚合",
+            "root": "InventoryItem"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-014",
+            "name": "inventory_item",
+            "aggregateId": "AGG-020",
+            "pbcId": "PBC-014",
+            "columns": [
+              {
+                "id": "COL-055",
+                "name": "inventory_item_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-056",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-057",
+                "name": "available_quantity",
+                "type": "numeric"
+              },
+              {
+                "id": "COL-058",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-014",
+                "name": "idx_inventory_status",
+                "columns": [
+                  "tenant_id",
+                  "status"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-027",
+                "name": "pk_inventory_item",
+                "kind": "primary",
+                "columns": [
+                  "inventory_item_id"
+                ]
+              },
+              {
+                "id": "CONS-028",
+                "name": "ck_inventory_nonnegative",
+                "kind": "check",
+                "columns": [
+                  "available_quantity"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 2,
+        "tableCount": 1,
+        "apiCount": 2,
+        "eventCount": 2
+      },
+      {
+        "key": "PBC-015",
+        "id": "PBC-015",
+        "name": "业务任务与旅程查询",
+        "responsibility": "按客户旅程与业务状态生成待处理任务并分派角色，提供按客户、门店、服务、订单、任务与问题的状态、历史变化与责任人查询。",
+        "boundary": "只读聚合各上下文事实，不直接修改其业务数据。",
+        "contextId": "CTX-011",
+        "source": "design_draft",
+        "version": "adrun-a962eed3a166",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "旅程任务服务",
+            "type": "service",
+            "id": "CMP-015",
+            "ownerPbcId": "PBC-015"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-015",
+            "name": "journey-db",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-015",
+            "ownerComponentId": "CMP-015"
+          }
+        ],
+        "middleware": [
+          {
+            "id": "MW-001",
+            "name": "事件总线",
+            "kind": "kafka",
+            "ownerPbcId": "PBC-015",
+            "ownerComponentId": "CMP-015"
+          },
+          {
+            "id": "MW-003",
+            "name": "旅程检索索引",
+            "kind": "elasticsearch",
+            "ownerPbcId": "PBC-015",
+            "ownerComponentId": "CMP-015"
+          },
+          {
+            "id": "MW-005",
+            "name": "统一接入网关",
+            "kind": "nginx",
+            "ownerPbcId": "PBC-015",
+            "ownerComponentId": "CMP-015"
+          }
+        ],
+        "aggregates": [
+          {
+            "id": "AGG-021",
+            "name": "业务任务聚合",
+            "root": "BusinessTask"
+          }
+        ],
+        "tables": [
+          {
+            "id": "TBL-015",
+            "name": "business_task",
+            "aggregateId": "AGG-021",
+            "pbcId": "PBC-015",
+            "columns": [
+              {
+                "id": "COL-059",
+                "name": "task_id",
+                "type": "varchar",
+                "primaryKey": true
+              },
+              {
+                "id": "COL-060",
+                "name": "tenant_id",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-061",
+                "name": "source_type",
+                "type": "varchar"
+              },
+              {
+                "id": "COL-062",
+                "name": "status",
+                "type": "varchar"
+              }
+            ],
+            "indexes": [
+              {
+                "id": "IDX-015",
+                "name": "idx_task_status",
+                "columns": [
+                  "tenant_id",
+                  "status"
+                ]
+              }
+            ],
+            "constraints": [
+              {
+                "id": "CONS-029",
+                "name": "pk_business_task",
+                "kind": "primary",
+                "columns": [
+                  "task_id"
+                ]
+              },
+              {
+                "id": "CONS-030",
+                "name": "ck_task_status",
+                "kind": "check",
+                "columns": [
+                  "status"
+                ]
+              }
+            ]
+          }
+        ],
+        "aggregateCount": 1,
+        "tableCount": 1,
+        "apiCount": 1,
+        "eventCount": 8
+      }
+    ],
+    "endpoints": [
+      "未登记端（契约未写消费方）"
+    ],
+    "entryEdges": [
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-001",
+        "name": "客户识别",
+        "method": "POST",
+        "path": "/api/customers/identify",
+        "providerKey": "PBC-001",
+        "providerName": "客户身份与主档",
+        "providerId": "PBC-001",
+        "providerComponentId": "CMP-001",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-003",
+        "name": "内容发布",
+        "method": "POST",
+        "path": "/api/contents/publish",
+        "providerKey": "PBC-002",
+        "providerName": "内容与触点运营",
+        "providerId": "PBC-002",
+        "providerComponentId": "CMP-002",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-004",
+        "name": "线索登记",
+        "method": "POST",
+        "path": "/api/leads",
+        "providerKey": "PBC-003",
+        "providerName": "线索承接",
+        "providerId": "PBC-003",
+        "providerComponentId": "CMP-003",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-005",
+        "name": "权益使用",
+        "method": "POST",
+        "path": "/api/members/benefits/use",
+        "providerKey": "PBC-004",
+        "providerName": "会员权益与复购",
+        "providerId": "PBC-004",
+        "providerComponentId": "CMP-004",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-006",
+        "name": "客诉登记",
+        "method": "POST",
+        "path": "/api/complaints",
+        "providerKey": "PBC-005",
+        "providerName": "客诉处理",
+        "providerId": "PBC-005",
+        "providerComponentId": "CMP-005",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-007",
+        "name": "评价授权",
+        "method": "POST",
+        "path": "/api/reviews/authorizations",
+        "providerKey": "PBC-006",
+        "providerName": "评价与口碑",
+        "providerId": "PBC-006",
+        "providerComponentId": "CMP-006",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-009",
+        "name": "承诺确认",
+        "method": "POST",
+        "path": "/api/plans/confirm",
+        "providerKey": "PBC-007",
+        "providerName": "售前方案与承诺",
+        "providerId": "PBC-007",
+        "providerComponentId": "CMP-007",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-011",
+        "name": "订单创建",
+        "method": "POST",
+        "path": "/api/orders",
+        "providerKey": "PBC-008",
+        "providerName": "商品与订单",
+        "providerId": "PBC-008",
+        "providerComponentId": "CMP-008",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-013",
+        "name": "退款申请",
+        "method": "POST",
+        "path": "/api/refunds/apply",
+        "providerKey": "PBC-009",
+        "providerName": "支付与退款结算",
+        "providerId": "PBC-009",
+        "providerComponentId": "CMP-009",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-014",
+        "name": "退款复核",
+        "method": "POST",
+        "path": "/api/refunds/review",
+        "providerKey": "PBC-009",
+        "providerName": "支付与退款结算",
+        "providerId": "PBC-009",
+        "providerComponentId": "CMP-009",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-015",
+        "name": "退款结算",
+        "method": "POST",
+        "path": "/api/refunds/settle",
+        "providerKey": "PBC-009",
+        "providerName": "支付与退款结算",
+        "providerId": "PBC-009",
+        "providerComponentId": "CMP-009",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-016",
+        "name": "预约创建",
+        "method": "POST",
+        "path": "/api/appointments",
+        "providerKey": "PBC-010",
+        "providerName": "预约与到店",
+        "providerId": "PBC-010",
+        "providerComponentId": "CMP-010",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-017",
+        "name": "服务开始",
+        "method": "POST",
+        "path": "/api/service-records/start",
+        "providerKey": "PBC-011",
+        "providerName": "面诊与履约记录",
+        "providerId": "PBC-011",
+        "providerComponentId": "CMP-011",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-018",
+        "name": "随访关闭",
+        "method": "POST",
+        "path": "/api/follow-ups/close",
+        "providerKey": "PBC-012",
+        "providerName": "随访与问题闭环",
+        "providerId": "PBC-012",
+        "providerComponentId": "CMP-012",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-019",
+        "name": "门店登记",
+        "method": "POST",
+        "path": "/api/organizations/stores",
+        "providerKey": "PBC-013",
+        "providerName": "机构与资质",
+        "providerId": "PBC-013",
+        "providerComponentId": "CMP-013",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-021",
+        "name": "库存预留",
+        "method": "POST",
+        "path": "/api/inventory/reserve",
+        "providerKey": "PBC-014",
+        "providerName": "品项与库存供应",
+        "providerId": "PBC-014",
+        "providerComponentId": "CMP-014",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-023",
+        "name": "旅程时间线",
+        "method": "GET",
+        "path": "/api/journey/timeline",
+        "providerKey": "PBC-015",
+        "providerName": "业务任务与旅程查询",
+        "providerId": "PBC-015",
+        "providerComponentId": "CMP-015",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      }
+    ],
+    "dependencies": [
+      {
+        "kind": "api",
+        "fromKey": "PBC-002",
+        "fromName": "内容与触点运营",
+        "toKey": "PBC-006",
+        "toName": "评价与口碑",
+        "label": "GET /api/reviews/authorized",
+        "method": "GET",
+        "path": "/api/reviews/authorized",
+        "apiId": "API-008"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-003",
+        "fromName": "线索承接",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "GET /api/customers/{customerId}",
+        "method": "GET",
+        "path": "/api/customers/{customerId}",
+        "apiId": "API-002"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-004",
+        "fromName": "会员权益与复购",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "GET /api/customers/{customerId}",
+        "method": "GET",
+        "path": "/api/customers/{customerId}",
+        "apiId": "API-002"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-005",
+        "fromName": "客诉处理",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "GET /api/customers/{customerId}",
+        "method": "GET",
+        "path": "/api/customers/{customerId}",
+        "apiId": "API-002"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-006",
+        "fromName": "评价与口碑",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "GET /api/customers/{customerId}",
+        "method": "GET",
+        "path": "/api/customers/{customerId}",
+        "apiId": "API-002"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-007",
+        "fromName": "售前方案与承诺",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "GET /api/customers/{customerId}",
+        "method": "GET",
+        "path": "/api/customers/{customerId}",
+        "apiId": "API-002"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-008",
+        "fromName": "商品与订单",
+        "toKey": "PBC-007",
+        "toName": "售前方案与承诺",
+        "label": "GET /api/plans/{planId}/commitment",
+        "method": "GET",
+        "path": "/api/plans/{planId}/commitment",
+        "apiId": "API-010"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-008",
+        "fromName": "商品与订单",
+        "toKey": "PBC-013",
+        "toName": "机构与资质",
+        "label": "GET /api/stores/{storeId}/qualification",
+        "method": "GET",
+        "path": "/api/stores/{storeId}/qualification",
+        "apiId": "API-020"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-008",
+        "fromName": "商品与订单",
+        "toKey": "PBC-014",
+        "toName": "品项与库存供应",
+        "label": "GET /api/service-items/{itemId}/availability",
+        "method": "GET",
+        "path": "/api/service-items/{itemId}/availability",
+        "apiId": "API-022"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-009",
+        "fromName": "支付与退款结算",
+        "toKey": "PBC-008",
+        "toName": "商品与订单",
+        "label": "GET /api/orders/{orderId}/refundable",
+        "method": "GET",
+        "path": "/api/orders/{orderId}/refundable",
+        "apiId": "API-012"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-010",
+        "fromName": "预约与到店",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "GET /api/customers/{customerId}",
+        "method": "GET",
+        "path": "/api/customers/{customerId}",
+        "apiId": "API-002"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-010",
+        "fromName": "预约与到店",
+        "toKey": "PBC-007",
+        "toName": "售前方案与承诺",
+        "label": "GET /api/plans/{planId}/commitment",
+        "method": "GET",
+        "path": "/api/plans/{planId}/commitment",
+        "apiId": "API-010"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-010",
+        "fromName": "预约与到店",
+        "toKey": "PBC-013",
+        "toName": "机构与资质",
+        "label": "GET /api/stores/{storeId}/qualification",
+        "method": "GET",
+        "path": "/api/stores/{storeId}/qualification",
+        "apiId": "API-020"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-011",
+        "fromName": "面诊与履约记录",
+        "toKey": "PBC-013",
+        "toName": "机构与资质",
+        "label": "GET /api/stores/{storeId}/qualification",
+        "method": "GET",
+        "path": "/api/stores/{storeId}/qualification",
+        "apiId": "API-020"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-011",
+        "fromName": "面诊与履约记录",
+        "toKey": "PBC-014",
+        "toName": "品项与库存供应",
+        "label": "GET /api/service-items/{itemId}/availability",
+        "method": "GET",
+        "path": "/api/service-items/{itemId}/availability",
+        "apiId": "API-022"
+      },
+      {
+        "kind": "api",
+        "fromKey": "PBC-015",
+        "fromName": "业务任务与旅程查询",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "GET /api/customers/{customerId}",
+        "method": "GET",
+        "path": "/api/customers/{customerId}",
+        "apiId": "API-002"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-003",
+        "fromName": "线索承接",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-003",
+        "fromName": "线索承接",
+        "toKey": "PBC-002",
+        "toName": "内容与触点运营",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-004",
+        "fromName": "会员权益与复购",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-005",
+        "fromName": "客诉处理",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-006",
+        "fromName": "评价与口碑",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-007",
+        "fromName": "售前方案与承诺",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-007",
+        "fromName": "售前方案与承诺",
+        "toKey": "PBC-003",
+        "toName": "线索承接",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-008",
+        "fromName": "商品与订单",
+        "toKey": "PBC-007",
+        "toName": "售前方案与承诺",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-008",
+        "fromName": "商品与订单",
+        "toKey": "PBC-014",
+        "toName": "品项与库存供应",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-009",
+        "fromName": "支付与退款结算",
+        "toKey": "PBC-008",
+        "toName": "商品与订单",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-010",
+        "fromName": "预约与到店",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-010",
+        "fromName": "预约与到店",
+        "toKey": "PBC-008",
+        "toName": "商品与订单",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-010",
+        "fromName": "预约与到店",
+        "toKey": "PBC-013",
+        "toName": "机构与资质",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-011",
+        "fromName": "面诊与履约记录",
+        "toKey": "PBC-010",
+        "toName": "预约与到店",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-011",
+        "fromName": "面诊与履约记录",
+        "toKey": "PBC-013",
+        "toName": "机构与资质",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-011",
+        "fromName": "面诊与履约记录",
+        "toKey": "PBC-014",
+        "toName": "品项与库存供应",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-012",
+        "fromName": "随访与问题闭环",
+        "toKey": "PBC-011",
+        "toName": "面诊与履约记录",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-014",
+        "fromName": "品项与库存供应",
+        "toKey": "PBC-013",
+        "toName": "机构与资质",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-015",
+        "fromName": "业务任务与旅程查询",
+        "toKey": "PBC-001",
+        "toName": "客户身份与主档",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-015",
+        "fromName": "业务任务与旅程查询",
+        "toKey": "PBC-008",
+        "toName": "商品与订单",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-015",
+        "fromName": "业务任务与旅程查询",
+        "toKey": "PBC-011",
+        "toName": "面诊与履约记录",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "depends_on",
+        "fromKey": "PBC-015",
+        "fromName": "业务任务与旅程查询",
+        "toKey": "PBC-012",
+        "toName": "随访与问题闭环",
+        "label": "声明依赖"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-001",
+        "fromName": "客户身份与主档",
+        "toKey": "PBC-003",
+        "toName": "线索承接",
+        "label": "customer.identity.merged",
+        "topic": "customer.identity.merged",
+        "eventId": "EVT-001"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-001",
+        "fromName": "客户身份与主档",
+        "toKey": "PBC-007",
+        "toName": "售前方案与承诺",
+        "label": "customer.identity.merged",
+        "topic": "customer.identity.merged",
+        "eventId": "EVT-001"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-001",
+        "fromName": "客户身份与主档",
+        "toKey": "PBC-010",
+        "toName": "预约与到店",
+        "label": "customer.identity.merged",
+        "topic": "customer.identity.merged",
+        "eventId": "EVT-001"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-003",
+        "fromName": "线索承接",
+        "toKey": "PBC-007",
+        "toName": "售前方案与承诺",
+        "label": "lead.handed.over",
+        "topic": "lead.handed.over",
+        "eventId": "EVT-003"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-003",
+        "fromName": "线索承接",
+        "toKey": "PBC-015",
+        "toName": "业务任务与旅程查询",
+        "label": "lead.handed.over",
+        "topic": "lead.handed.over",
+        "eventId": "EVT-003"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-007",
+        "fromName": "售前方案与承诺",
+        "toKey": "PBC-008",
+        "toName": "商品与订单",
+        "label": "commitment.confirmed",
+        "topic": "commitment.confirmed",
+        "eventId": "EVT-005"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-007",
+        "fromName": "售前方案与承诺",
+        "toKey": "PBC-010",
+        "toName": "预约与到店",
+        "label": "commitment.confirmed",
+        "topic": "commitment.confirmed",
+        "eventId": "EVT-005"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-008",
+        "fromName": "商品与订单",
+        "toKey": "PBC-009",
+        "toName": "支付与退款结算",
+        "label": "order.paid",
+        "topic": "order.paid",
+        "eventId": "EVT-006"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-008",
+        "fromName": "商品与订单",
+        "toKey": "PBC-010",
+        "toName": "预约与到店",
+        "label": "order.paid",
+        "topic": "order.paid",
+        "eventId": "EVT-006"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-008",
+        "fromName": "商品与订单",
+        "toKey": "PBC-015",
+        "toName": "业务任务与旅程查询",
+        "label": "order.paid",
+        "topic": "order.paid",
+        "eventId": "EVT-006"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-009",
+        "fromName": "支付与退款结算",
+        "toKey": "PBC-008",
+        "toName": "商品与订单",
+        "label": "payment.confirmed",
+        "topic": "payment.confirmed",
+        "eventId": "EVT-008"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-010",
+        "fromName": "预约与到店",
+        "toKey": "PBC-011",
+        "toName": "面诊与履约记录",
+        "label": "appointment.arrived",
+        "topic": "appointment.arrived",
+        "eventId": "EVT-009"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-010",
+        "fromName": "预约与到店",
+        "toKey": "PBC-015",
+        "toName": "业务任务与旅程查询",
+        "label": "appointment.arrived",
+        "topic": "appointment.arrived",
+        "eventId": "EVT-009"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-011",
+        "fromName": "面诊与履约记录",
+        "toKey": "PBC-012",
+        "toName": "随访与问题闭环",
+        "label": "service.completed",
+        "topic": "service.completed",
+        "eventId": "EVT-010"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-011",
+        "fromName": "面诊与履约记录",
+        "toKey": "PBC-014",
+        "toName": "品项与库存供应",
+        "label": "service.completed",
+        "topic": "service.completed",
+        "eventId": "EVT-010"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-011",
+        "fromName": "面诊与履约记录",
+        "toKey": "PBC-015",
+        "toName": "业务任务与旅程查询",
+        "label": "service.completed",
+        "topic": "service.completed",
+        "eventId": "EVT-010"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-012",
+        "fromName": "随访与问题闭环",
+        "toKey": "PBC-005",
+        "toName": "客诉处理",
+        "label": "followup.closed",
+        "topic": "followup.closed",
+        "eventId": "EVT-012"
+      },
+      {
+        "kind": "event",
+        "fromKey": "PBC-012",
+        "fromName": "随访与问题闭环",
+        "toKey": "PBC-015",
+        "toName": "业务任务与旅程查询",
+        "label": "followup.closed",
+        "topic": "followup.closed",
+        "eventId": "EVT-012"
+      }
+    ],
+    "eventFlows": [
+      {
+        "topic": "appointment.arrived",
+        "producerKey": "PBC-010",
+        "producerId": "PBC-010",
+        "producerName": "预约与到店",
+        "consumerKey": "PBC-011",
+        "consumerId": "PBC-011",
+        "consumerName": "面诊与履约记录",
+        "eventId": "EVT-009",
+        "payload": "appointmentId 与到店时间"
+      },
+      {
+        "topic": "appointment.arrived",
+        "producerKey": "PBC-010",
+        "producerId": "PBC-010",
+        "producerName": "预约与到店",
+        "consumerKey": "PBC-015",
+        "consumerId": "PBC-015",
+        "consumerName": "业务任务与旅程查询",
+        "eventId": "EVT-009",
+        "payload": "appointmentId 与到店时间"
+      },
+      {
+        "topic": "commitment.confirmed",
+        "producerKey": "PBC-007",
+        "producerId": "PBC-007",
+        "producerName": "售前方案与承诺",
+        "consumerKey": "PBC-008",
+        "consumerId": "PBC-008",
+        "consumerName": "商品与订单",
+        "eventId": "EVT-005",
+        "payload": "planId 与承诺版本"
+      },
+      {
+        "topic": "commitment.confirmed",
+        "producerKey": "PBC-007",
+        "producerId": "PBC-007",
+        "producerName": "售前方案与承诺",
+        "consumerKey": "PBC-010",
+        "consumerId": "PBC-010",
+        "consumerName": "预约与到店",
+        "eventId": "EVT-005",
+        "payload": "planId 与承诺版本"
+      },
+      {
+        "topic": "customer.identity.merged",
+        "producerKey": "PBC-001",
+        "producerId": "PBC-001",
+        "producerName": "客户身份与主档",
+        "consumerKey": "PBC-003",
+        "consumerId": "PBC-003",
+        "consumerName": "线索承接",
+        "eventId": "EVT-001",
+        "payload": "customerId 与归并状态"
+      },
+      {
+        "topic": "customer.identity.merged",
+        "producerKey": "PBC-001",
+        "producerId": "PBC-001",
+        "producerName": "客户身份与主档",
+        "consumerKey": "PBC-007",
+        "consumerId": "PBC-007",
+        "consumerName": "售前方案与承诺",
+        "eventId": "EVT-001",
+        "payload": "customerId 与归并状态"
+      },
+      {
+        "topic": "customer.identity.merged",
+        "producerKey": "PBC-001",
+        "producerId": "PBC-001",
+        "producerName": "客户身份与主档",
+        "consumerKey": "PBC-010",
+        "consumerId": "PBC-010",
+        "consumerName": "预约与到店",
+        "eventId": "EVT-001",
+        "payload": "customerId 与归并状态"
+      },
+      {
+        "topic": "followup.closed",
+        "producerKey": "PBC-012",
+        "producerId": "PBC-012",
+        "producerName": "随访与问题闭环",
+        "consumerKey": "PBC-005",
+        "consumerId": "PBC-005",
+        "consumerName": "客诉处理",
+        "eventId": "EVT-012",
+        "payload": "taskId 与关闭结论"
+      },
+      {
+        "topic": "followup.closed",
+        "producerKey": "PBC-012",
+        "producerId": "PBC-012",
+        "producerName": "随访与问题闭环",
+        "consumerKey": "PBC-015",
+        "consumerId": "PBC-015",
+        "consumerName": "业务任务与旅程查询",
+        "eventId": "EVT-012",
+        "payload": "taskId 与关闭结论"
+      },
+      {
+        "topic": "lead.handed.over",
+        "producerKey": "PBC-003",
+        "producerId": "PBC-003",
+        "producerName": "线索承接",
+        "consumerKey": "PBC-007",
+        "consumerId": "PBC-007",
+        "consumerName": "售前方案与承诺",
+        "eventId": "EVT-003",
+        "payload": "leadId 与售前负责人"
+      },
+      {
+        "topic": "lead.handed.over",
+        "producerKey": "PBC-003",
+        "producerId": "PBC-003",
+        "producerName": "线索承接",
+        "consumerKey": "PBC-015",
+        "consumerId": "PBC-015",
+        "consumerName": "业务任务与旅程查询",
+        "eventId": "EVT-003",
+        "payload": "leadId 与售前负责人"
+      },
+      {
+        "topic": "order.paid",
+        "producerKey": "PBC-008",
+        "producerId": "PBC-008",
+        "producerName": "商品与订单",
+        "consumerKey": "PBC-009",
+        "consumerId": "PBC-009",
+        "consumerName": "支付与退款结算",
+        "eventId": "EVT-006",
+        "payload": "orderId 与支付金额"
+      },
+      {
+        "topic": "order.paid",
+        "producerKey": "PBC-008",
+        "producerId": "PBC-008",
+        "producerName": "商品与订单",
+        "consumerKey": "PBC-010",
+        "consumerId": "PBC-010",
+        "consumerName": "预约与到店",
+        "eventId": "EVT-006",
+        "payload": "orderId 与支付金额"
+      },
+      {
+        "topic": "order.paid",
+        "producerKey": "PBC-008",
+        "producerId": "PBC-008",
+        "producerName": "商品与订单",
+        "consumerKey": "PBC-015",
+        "consumerId": "PBC-015",
+        "consumerName": "业务任务与旅程查询",
+        "eventId": "EVT-006",
+        "payload": "orderId 与支付金额"
+      },
+      {
+        "topic": "payment.confirmed",
+        "producerKey": "PBC-009",
+        "producerId": "PBC-009",
+        "producerName": "支付与退款结算",
+        "consumerKey": "PBC-008",
+        "consumerId": "PBC-008",
+        "consumerName": "商品与订单",
+        "eventId": "EVT-008",
+        "payload": "orderId 与支付结果"
+      },
+      {
+        "topic": "service.completed",
+        "producerKey": "PBC-011",
+        "producerId": "PBC-011",
+        "producerName": "面诊与履约记录",
+        "consumerKey": "PBC-012",
+        "consumerId": "PBC-012",
+        "consumerName": "随访与问题闭环",
+        "eventId": "EVT-010",
+        "payload": "serviceRecordId 与消耗摘要"
+      },
+      {
+        "topic": "service.completed",
+        "producerKey": "PBC-011",
+        "producerId": "PBC-011",
+        "producerName": "面诊与履约记录",
+        "consumerKey": "PBC-014",
+        "consumerId": "PBC-014",
+        "consumerName": "品项与库存供应",
+        "eventId": "EVT-010",
+        "payload": "serviceRecordId 与消耗摘要"
+      },
+      {
+        "topic": "service.completed",
+        "producerKey": "PBC-011",
+        "producerId": "PBC-011",
+        "producerName": "面诊与履约记录",
+        "consumerKey": "PBC-015",
+        "consumerId": "PBC-015",
+        "consumerName": "业务任务与旅程查询",
+        "eventId": "EVT-010",
+        "payload": "serviceRecordId 与消耗摘要"
+      }
+    ],
+    "eventSubscriptions": [
+      {
+        "topic": "appointment.arrived",
+        "consumerKey": "PBC-011",
+        "consumerId": "PBC-011",
+        "consumerName": "面诊与履约记录",
+        "producerKey": "PBC-010",
+        "producerId": "PBC-010",
+        "producerName": "预约与到店",
+        "eventId": "EVT-009",
+        "resolved": true
+      },
+      {
+        "topic": "appointment.arrived",
+        "consumerKey": "PBC-015",
+        "consumerId": "PBC-015",
+        "consumerName": "业务任务与旅程查询",
+        "producerKey": "PBC-010",
+        "producerId": "PBC-010",
+        "producerName": "预约与到店",
+        "eventId": "EVT-009",
+        "resolved": true
+      },
+      {
+        "topic": "commitment.confirmed",
+        "consumerKey": "PBC-008",
+        "consumerId": "PBC-008",
+        "consumerName": "商品与订单",
+        "producerKey": "PBC-007",
+        "producerId": "PBC-007",
+        "producerName": "售前方案与承诺",
+        "eventId": "EVT-005",
+        "resolved": true
+      },
+      {
+        "topic": "commitment.confirmed",
+        "consumerKey": "PBC-010",
+        "consumerId": "PBC-010",
+        "consumerName": "预约与到店",
+        "producerKey": "PBC-007",
+        "producerId": "PBC-007",
+        "producerName": "售前方案与承诺",
+        "eventId": "EVT-005",
+        "resolved": true
+      },
+      {
+        "topic": "customer.identity.merged",
+        "consumerKey": "PBC-003",
+        "consumerId": "PBC-003",
+        "consumerName": "线索承接",
+        "producerKey": "PBC-001",
+        "producerId": "PBC-001",
+        "producerName": "客户身份与主档",
+        "eventId": "EVT-001",
+        "resolved": true
+      },
+      {
+        "topic": "customer.identity.merged",
+        "consumerKey": "PBC-007",
+        "consumerId": "PBC-007",
+        "consumerName": "售前方案与承诺",
+        "producerKey": "PBC-001",
+        "producerId": "PBC-001",
+        "producerName": "客户身份与主档",
+        "eventId": "EVT-001",
+        "resolved": true
+      },
+      {
+        "topic": "customer.identity.merged",
+        "consumerKey": "PBC-010",
+        "consumerId": "PBC-010",
+        "consumerName": "预约与到店",
+        "producerKey": "PBC-001",
+        "producerId": "PBC-001",
+        "producerName": "客户身份与主档",
+        "eventId": "EVT-001",
+        "resolved": true
+      },
+      {
+        "topic": "followup.closed",
+        "consumerKey": "PBC-005",
+        "consumerId": "PBC-005",
+        "consumerName": "客诉处理",
+        "producerKey": "PBC-012",
+        "producerId": "PBC-012",
+        "producerName": "随访与问题闭环",
+        "eventId": "EVT-012",
+        "resolved": true
+      },
+      {
+        "topic": "followup.closed",
+        "consumerKey": "PBC-015",
+        "consumerId": "PBC-015",
+        "consumerName": "业务任务与旅程查询",
+        "producerKey": "PBC-012",
+        "producerId": "PBC-012",
+        "producerName": "随访与问题闭环",
+        "eventId": "EVT-012",
+        "resolved": true
+      },
+      {
+        "topic": "lead.handed.over",
+        "consumerKey": "PBC-007",
+        "consumerId": "PBC-007",
+        "consumerName": "售前方案与承诺",
+        "producerKey": "PBC-003",
+        "producerId": "PBC-003",
+        "producerName": "线索承接",
+        "eventId": "EVT-003",
+        "resolved": true
+      },
+      {
+        "topic": "lead.handed.over",
+        "consumerKey": "PBC-015",
+        "consumerId": "PBC-015",
+        "consumerName": "业务任务与旅程查询",
+        "producerKey": "PBC-003",
+        "producerId": "PBC-003",
+        "producerName": "线索承接",
+        "eventId": "EVT-003",
+        "resolved": true
+      },
+      {
+        "topic": "order.paid",
+        "consumerKey": "PBC-009",
+        "consumerId": "PBC-009",
+        "consumerName": "支付与退款结算",
+        "producerKey": "PBC-008",
+        "producerId": "PBC-008",
+        "producerName": "商品与订单",
+        "eventId": "EVT-006",
+        "resolved": true
+      },
+      {
+        "topic": "order.paid",
+        "consumerKey": "PBC-010",
+        "consumerId": "PBC-010",
+        "consumerName": "预约与到店",
+        "producerKey": "PBC-008",
+        "producerId": "PBC-008",
+        "producerName": "商品与订单",
+        "eventId": "EVT-006",
+        "resolved": true
+      },
+      {
+        "topic": "order.paid",
+        "consumerKey": "PBC-015",
+        "consumerId": "PBC-015",
+        "consumerName": "业务任务与旅程查询",
+        "producerKey": "PBC-008",
+        "producerId": "PBC-008",
+        "producerName": "商品与订单",
+        "eventId": "EVT-006",
+        "resolved": true
+      },
+      {
+        "topic": "payment.confirmed",
+        "consumerKey": "PBC-008",
+        "consumerId": "PBC-008",
+        "consumerName": "商品与订单",
+        "producerKey": "PBC-009",
+        "producerId": "PBC-009",
+        "producerName": "支付与退款结算",
+        "eventId": "EVT-008",
+        "resolved": true
+      },
+      {
+        "topic": "service.completed",
+        "consumerKey": "PBC-012",
+        "consumerId": "PBC-012",
+        "consumerName": "随访与问题闭环",
+        "producerKey": "PBC-011",
+        "producerId": "PBC-011",
+        "producerName": "面诊与履约记录",
+        "eventId": "EVT-010",
+        "resolved": true
+      },
+      {
+        "topic": "service.completed",
+        "consumerKey": "PBC-014",
+        "consumerId": "PBC-014",
+        "consumerName": "品项与库存供应",
+        "producerKey": "PBC-011",
+        "producerId": "PBC-011",
+        "producerName": "面诊与履约记录",
+        "eventId": "EVT-010",
+        "resolved": true
+      },
+      {
+        "topic": "service.completed",
+        "consumerKey": "PBC-015",
+        "consumerId": "PBC-015",
+        "consumerName": "业务任务与旅程查询",
+        "producerKey": "PBC-011",
+        "producerId": "PBC-011",
+        "producerName": "面诊与履约记录",
+        "eventId": "EVT-010",
+        "resolved": true
+      }
+    ],
+    "diagnostics": [],
+    "actorNames": {
+      "ACT-001": "客户",
+      "ACT-002": "市场与内容人员",
+      "ACT-003": "售前管家",
+      "ACT-004": "门店人员",
+      "ACT-005": "会员与客服人员",
+      "ACT-006": "供应链与机构人员",
+      "ACT-007": "平台运营人员",
+      "ACT-008": "财务人员"
+    },
+    "concepts": [
+      {
+        "key": "CON-001",
+        "id": "CON-001",
+        "name": "客户",
+        "definition": "在系统中具有可持续识别统一身份的消费主体。",
+        "color": "party_place_thing",
+        "contextId": "CTX-001",
+        "contextName": "客户身份上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-01 统一客户身份",
+          "anchor": "L96-L96"
+        }
+      },
+      {
+        "key": "CON-002",
+        "id": "CON-002",
+        "name": "客户身份归并记录",
+        "definition": "不同渠道身份识别与归并的过程事实，冲突时进入人工确认。",
+        "color": "description",
+        "contextId": "CTX-001",
+        "contextName": "客户身份上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-01 统一客户身份",
+          "anchor": "L100-L100"
+        }
+      },
+      {
+        "key": "CON-003",
+        "id": "CON-003",
+        "name": "客户触点",
+        "definition": "客户与内容、渠道、活动之间的一次接触记录。",
+        "color": "description",
+        "contextId": "CTX-002",
+        "contextName": "营销获客上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-02 内容与触点管理",
+          "anchor": "L104-L104"
+        }
+      },
+      {
+        "key": "CON-004",
+        "id": "CON-004",
+        "name": "内容",
+        "definition": "可创建、审核、发布、撤回并保留版本的服务传播内容。",
+        "color": "party_place_thing",
+        "contextId": "CTX-002",
+        "contextName": "营销获客上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-02 内容与触点管理",
+          "anchor": "L106-L106"
+        }
+      },
+      {
+        "key": "CON-005",
+        "id": "CON-005",
+        "name": "线索",
+        "definition": "客户留资后形成的待跟进记录，含来源、负责人与状态。",
+        "color": "description",
+        "contextId": "CTX-002",
+        "contextName": "营销获客上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-03 线索承接",
+          "anchor": "L112-L112"
+        }
+      },
+      {
+        "key": "CON-006",
+        "id": "CON-006",
+        "name": "会员账户",
+        "definition": "承载客户会员身份与权益状态的账户。",
+        "color": "description",
+        "contextId": "CTX-003",
+        "contextName": "会员权益上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-09 会员权益与复购",
+          "anchor": "L162-L162"
+        }
+      },
+      {
+        "key": "CON-007",
+        "id": "CON-007",
+        "name": "权益",
+        "definition": "会员账户下可发放、使用、调整、过期并允许跨店使用的服务权利。",
+        "color": "party_place_thing",
+        "contextId": "CTX-003",
+        "contextName": "会员权益上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-09 会员权益与复购",
+          "anchor": "L164-L164"
+        }
+      },
+      {
+        "key": "CON-008",
+        "id": "CON-008",
+        "name": "客诉单",
+        "definition": "客户投诉的登记、分级、分派、升级、处理与关闭记录。",
+        "color": "description",
+        "contextId": "CTX-004",
+        "contextName": "客户之声上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-10 客诉与评价",
+          "anchor": "L170-L170"
+        }
+      },
+      {
+        "key": "CON-009",
+        "id": "CON-009",
+        "name": "评价",
+        "definition": "客户提交并经审核与授权管理的评价内容。",
+        "color": "description",
+        "contextId": "CTX-004",
+        "contextName": "客户之声上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-10 客诉与评价",
+          "anchor": "L172-L172"
+        }
+      },
+      {
+        "key": "CON-010",
+        "id": "CON-010",
+        "name": "服务方案",
+        "definition": "面向客户的服务内容、数量、有效期、适用门店与限制条件组合。",
+        "color": "description",
+        "contextId": "CTX-005",
+        "contextName": "售前承诺上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-04 售前方案与承诺",
+          "anchor": "L120-L120"
+        }
+      },
+      {
+        "key": "CON-011",
+        "id": "CON-011",
+        "name": "承诺",
+        "definition": "对客户作出的服务承诺及其版本变更记录。",
+        "color": "description",
+        "contextId": "CTX-005",
+        "contextName": "售前承诺上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-04 售前方案与承诺",
+          "anchor": "L124-L124"
+        }
+      },
+      {
+        "key": "CON-012",
+        "id": "CON-012",
+        "name": "商品",
+        "definition": "可被选择并下单购买的服务商品。",
+        "color": "party_place_thing",
+        "contextId": "CTX-006",
+        "contextName": "交易结算上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-05 商品、订单与支付",
+          "anchor": "L128-L128"
+        }
+      },
+      {
+        "key": "CON-013",
+        "id": "CON-013",
+        "name": "订单",
+        "definition": "客户购买商品形成的交易单据与状态。",
+        "color": "description",
+        "contextId": "CTX-006",
+        "contextName": "交易结算上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-05 商品、订单与支付",
+          "anchor": "L128-L128"
+        }
+      },
+      {
+        "key": "CON-014",
+        "id": "CON-014",
+        "name": "支付单",
+        "definition": "订单对应的支付确认与结果记录，需识别重复通知。",
+        "color": "description",
+        "contextId": "CTX-006",
+        "contextName": "交易结算上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-05 商品、订单与支付",
+          "anchor": "L130-L130"
+        }
+      },
+      {
+        "key": "CON-015",
+        "id": "CON-015",
+        "name": "退款单",
+        "definition": "退款申请、复核与结算处理记录。",
+        "color": "description",
+        "contextId": "CTX-006",
+        "contextName": "交易结算上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-05 商品、订单与支付",
+          "anchor": "L132-L132"
+        }
+      },
+      {
+        "key": "CON-016",
+        "id": "CON-016",
+        "name": "预约",
+        "definition": "客户在门店与服务时段的预约及改期、取消、爽约状态。",
+        "color": "description",
+        "contextId": "CTX-007",
+        "contextName": "预约到店上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-06 预约与到店",
+          "anchor": "L138-L138"
+        }
+      },
+      {
+        "key": "CON-017",
+        "id": "CON-017",
+        "name": "预约时段",
+        "definition": "可预约时间与容量的时间区间。",
+        "color": "moment_interval",
+        "contextId": "CTX-007",
+        "contextName": "预约到店上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-06 预约与到店",
+          "anchor": "L140-L140"
+        }
+      },
+      {
+        "key": "CON-018",
+        "id": "CON-018",
+        "name": "履约记录",
+        "definition": "面诊与服务执行过程记录，含执行人员、物料与服务内容。",
+        "color": "description",
+        "contextId": "CTX-008",
+        "contextName": "履约服务上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-07 面诊与履约记录",
+          "anchor": "L146-L146"
+        }
+      },
+      {
+        "key": "CON-019",
+        "id": "CON-019",
+        "name": "面诊结论",
+        "definition": "到店面诊形成的服务判断结论。",
+        "color": "description",
+        "contextId": "CTX-008",
+        "contextName": "履约服务上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-07 面诊与履约记录",
+          "anchor": "L146-L146"
+        }
+      },
+      {
+        "key": "CON-020",
+        "id": "CON-020",
+        "name": "随访事项",
+        "definition": "按服务项目与客户情况生成的术后跟进任务，含风险等级与关闭条件。",
+        "color": "description",
+        "contextId": "CTX-009",
+        "contextName": "随访闭环上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-08 随访与问题闭环",
+          "anchor": "L154-L158"
+        }
+      },
+      {
+        "key": "CON-021",
+        "id": "CON-021",
+        "name": "机构",
+        "definition": "具备资质并提供服务的业务机构。",
+        "color": "party_place_thing",
+        "contextId": "CTX-010",
+        "contextName": "机构供应上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-11 机构与供应保障",
+          "anchor": "L178-L178"
+        }
+      },
+      {
+        "key": "CON-022",
+        "id": "CON-022",
+        "name": "门店",
+        "definition": "机构下可预约、接诊与履约的场所。",
+        "color": "party_place_thing",
+        "contextId": "CTX-010",
+        "contextName": "机构供应上下文",
+        "provenance": "derived",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-06 预约与到店",
+          "anchor": "L136-L136"
+        }
+      },
+      {
+        "key": "CON-023",
+        "id": "CON-023",
+        "name": "服务人员",
+        "definition": "在门店执行面诊与治疗的人员。",
+        "color": "party_place_thing",
+        "contextId": "CTX-010",
+        "contextName": "机构供应上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-11 机构与供应保障",
+          "anchor": "L178-L178"
+        }
+      },
+      {
+        "key": "CON-024",
+        "id": "CON-024",
+        "name": "资质",
+        "definition": "机构、人员或项目可开展服务的资格依据。",
+        "color": "description",
+        "contextId": "CTX-010",
+        "contextName": "机构供应上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-11 机构与供应保障",
+          "anchor": "L180-L180"
+        }
+      },
+      {
+        "key": "CON-025",
+        "id": "CON-025",
+        "name": "库存物料",
+        "definition": "履约消耗的物料及其库存与供应记录。",
+        "color": "party_place_thing",
+        "contextId": "CTX-010",
+        "contextName": "机构供应上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-11 机构与供应保障",
+          "anchor": "L182-L182"
+        }
+      },
+      {
+        "key": "CON-026",
+        "id": "CON-026",
+        "name": "业务任务",
+        "definition": "按旅程与业务状态生成并分派给角色的待处理事项。",
+        "color": "description",
+        "contextId": "CTX-011",
+        "contextName": "经营协同上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-12 业务任务与查询",
+          "anchor": "L186-L186"
+        }
+      },
+      {
+        "key": "CON-027",
+        "id": "CON-027",
+        "name": "旅程时间线",
+        "definition": "客户从内容接触到复购的连续业务记录视图。",
+        "color": "description",
+        "contextId": "CTX-011",
+        "contextName": "经营协同上下文",
+        "provenance": "source_fact",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-12 业务任务与查询",
+          "anchor": "L188-L190"
+        }
+      }
+    ],
+    "conceptRelations": [
+      {
+        "id": "CREL-001",
+        "fromKey": "CON-001",
+        "fromName": "客户",
+        "toKey": "CON-006",
+        "toName": "会员账户",
+        "kind": "拥有"
+      },
+      {
+        "id": "CREL-002",
+        "fromKey": "CON-003",
+        "fromName": "客户触点",
+        "toKey": "CON-001",
+        "toName": "客户",
+        "kind": "归集到"
+      },
+      {
+        "id": "CREL-003",
+        "fromKey": "CON-004",
+        "fromName": "内容",
+        "toKey": "CON-003",
+        "toName": "客户触点",
+        "kind": "通过渠道产生触点"
+      },
+      {
+        "id": "CREL-004",
+        "fromKey": "CON-005",
+        "fromName": "线索",
+        "toKey": "CON-001",
+        "toName": "客户",
+        "kind": "识别为"
+      },
+      {
+        "id": "CREL-005",
+        "fromKey": "CON-010",
+        "fromName": "服务方案",
+        "toKey": "CON-001",
+        "toName": "客户",
+        "kind": "面向"
+      },
+      {
+        "id": "CREL-006",
+        "fromKey": "CON-010",
+        "fromName": "服务方案",
+        "toKey": "CON-011",
+        "toName": "承诺",
+        "kind": "生成"
+      },
+      {
+        "id": "CREL-007",
+        "fromKey": "CON-013",
+        "fromName": "订单",
+        "toKey": "CON-011",
+        "toName": "承诺",
+        "kind": "依据"
+      },
+      {
+        "id": "CREL-008",
+        "fromKey": "CON-013",
+        "fromName": "订单",
+        "toKey": "CON-012",
+        "toName": "商品",
+        "kind": "包含"
+      },
+      {
+        "id": "CREL-009",
+        "fromKey": "CON-013",
+        "fromName": "订单",
+        "toKey": "CON-014",
+        "toName": "支付单",
+        "kind": "产生"
+      },
+      {
+        "id": "CREL-010",
+        "fromKey": "CON-014",
+        "fromName": "支付单",
+        "toKey": "CON-015",
+        "toName": "退款单",
+        "kind": "触发"
+      },
+      {
+        "id": "CREL-011",
+        "fromKey": "CON-016",
+        "fromName": "预约",
+        "toKey": "CON-017",
+        "toName": "预约时段",
+        "kind": "占用"
+      },
+      {
+        "id": "CREL-012",
+        "fromKey": "CON-016",
+        "fromName": "预约",
+        "toKey": "CON-013",
+        "toName": "订单",
+        "kind": "依据"
+      },
+      {
+        "id": "CREL-013",
+        "fromKey": "CON-016",
+        "fromName": "预约",
+        "toKey": "CON-007",
+        "toName": "权益",
+        "kind": "使用"
+      },
+      {
+        "id": "CREL-014",
+        "fromKey": "CON-018",
+        "fromName": "履约记录",
+        "toKey": "CON-016",
+        "toName": "预约",
+        "kind": "由到店触发"
+      },
+      {
+        "id": "CREL-015",
+        "fromKey": "CON-018",
+        "fromName": "履约记录",
+        "toKey": "CON-019",
+        "toName": "面诊结论",
+        "kind": "记录"
+      },
+      {
+        "id": "CREL-016",
+        "fromKey": "CON-020",
+        "fromName": "随访事项",
+        "toKey": "CON-018",
+        "toName": "履约记录",
+        "kind": "依据"
+      },
+      {
+        "id": "CREL-017",
+        "fromKey": "CON-008",
+        "fromName": "客诉单",
+        "toKey": "CON-018",
+        "toName": "履约记录",
+        "kind": "引用证据"
+      },
+      {
+        "id": "CREL-018",
+        "fromKey": "CON-009",
+        "fromName": "评价",
+        "toKey": "CON-018",
+        "toName": "履约记录",
+        "kind": "针对"
+      },
+      {
+        "id": "CREL-019",
+        "fromKey": "CON-009",
+        "fromName": "评价",
+        "toKey": "CON-004",
+        "toName": "内容",
+        "kind": "授权后用于传播"
+      },
+      {
+        "id": "CREL-020",
+        "fromKey": "CON-021",
+        "fromName": "机构",
+        "toKey": "CON-022",
+        "toName": "门店",
+        "kind": "包含"
+      },
+      {
+        "id": "CREL-021",
+        "fromKey": "CON-023",
+        "fromName": "服务人员",
+        "toKey": "CON-022",
+        "toName": "门店",
+        "kind": "归属"
+      },
+      {
+        "id": "CREL-022",
+        "fromKey": "CON-024",
+        "fromName": "资质",
+        "toKey": "CON-021",
+        "toName": "机构",
+        "kind": "属于"
+      },
+      {
+        "id": "CREL-023",
+        "fromKey": "CON-025",
+        "fromName": "库存物料",
+        "toKey": "CON-018",
+        "toName": "履约记录",
+        "kind": "被消耗于"
+      },
+      {
+        "id": "CREL-024",
+        "fromKey": "CON-026",
+        "fromName": "业务任务",
+        "toKey": "CON-001",
+        "toName": "客户",
+        "kind": "围绕"
+      },
+      {
+        "id": "CREL-025",
+        "fromKey": "CON-026",
+        "fromName": "业务任务",
+        "toKey": "CON-027",
+        "toName": "旅程时间线",
+        "kind": "汇入"
+      }
+    ],
+    "sequences": [
+      {
+        "key": "SSEQ-001",
+        "id": "SSEQ-001",
+        "name": "留资至线索转交与售前承接",
+        "scenarioId": "SCN-003",
+        "messages": [
+          {
+            "id": "MSG-001",
+            "from": "ACT-001",
+            "to": "CMP-003",
+            "kind": "sync",
+            "ref": "POST /api/leads",
+            "branch": "客户留资提交"
+          },
+          {
+            "id": "MSG-002",
+            "from": "CMP-003",
+            "to": "CMP-001",
+            "kind": "sync",
+            "ref": "POST /api/customers/identify",
+            "branch": "识别或新建统一身份"
+          },
+          {
+            "id": "MSG-003",
+            "from": "CMP-003",
+            "to": "CMP-007",
+            "kind": "async",
+            "ref": "lead.handed.over",
+            "branch": "重复线索归并后转交"
+          },
+          {
+            "id": "MSG-004",
+            "from": "ACT-003",
+            "to": "CMP-007",
+            "kind": "sync",
+            "ref": "POST /api/plans/confirm",
+            "branch": "管家形成并确认服务方案"
+          }
+        ],
+        "details": [
+          {
+            "index": 0,
+            "messageId": "MSG-001",
+            "ref": "POST /api/leads",
+            "objectType": "api",
+            "objectId": "API-004",
+            "objectName": "线索登记",
+            "ats": []
+          },
+          {
+            "index": 1,
+            "messageId": "MSG-002",
+            "ref": "POST /api/customers/identify",
+            "objectType": "api",
+            "objectId": "API-001",
+            "objectName": "客户识别",
+            "ats": []
+          },
+          {
+            "index": 2,
+            "messageId": "MSG-003",
+            "ref": "lead.handed.over",
+            "objectType": "event",
+            "objectId": "EVT-004",
+            "ats": []
+          },
+          {
+            "index": 3,
+            "messageId": "MSG-004",
+            "ref": "POST /api/plans/confirm",
+            "objectType": "api",
+            "objectId": "API-009",
+            "objectName": "承诺确认",
+            "ats": []
+          }
+        ],
+        "names": {
+          "ACT-001": "客户",
+          "ACT-002": "市场与内容人员",
+          "ACT-003": "售前管家",
+          "ACT-004": "门店人员",
+          "ACT-005": "会员与客服人员",
+          "ACT-006": "供应链与机构人员",
+          "ACT-007": "平台运营人员",
+          "ACT-008": "财务人员",
+          "AGG-001": "客户主档聚合",
+          "AGG-002": "内容聚合",
+          "AGG-003": "客户触点聚合",
+          "AGG-004": "线索聚合",
+          "AGG-005": "会员账户聚合",
+          "AGG-006": "复购机会聚合",
+          "AGG-007": "客诉单聚合",
+          "AGG-008": "评价聚合",
+          "AGG-009": "服务方案聚合",
+          "AGG-010": "订单聚合",
+          "AGG-011": "商品聚合",
+          "AGG-012": "支付单聚合",
+          "AGG-013": "退款单聚合",
+          "AGG-014": "预约聚合",
+          "AGG-015": "预约时段容量聚合",
+          "AGG-016": "履约记录聚合",
+          "AGG-017": "随访事项聚合",
+          "AGG-018": "机构聚合",
+          "AGG-019": "服务品项聚合",
+          "AGG-020": "库存物料聚合",
+          "AGG-021": "业务任务聚合",
+          "CMP-001": "客户身份服务",
+          "CMP-002": "内容运营服务",
+          "CMP-003": "线索承接服务",
+          "CMP-004": "会员权益服务",
+          "CMP-005": "客诉处理服务",
+          "CMP-006": "评价口碑服务",
+          "CMP-007": "售前承诺服务",
+          "CMP-008": "商品订单服务",
+          "CMP-009": "支付退款服务",
+          "CMP-010": "预约到店服务",
+          "CMP-011": "履约服务",
+          "CMP-012": "随访闭环服务",
+          "CMP-013": "机构资质服务",
+          "CMP-014": "品项库存服务",
+          "CMP-015": "旅程任务服务",
+          "DST-001": "customer-db",
+          "DST-002": "content-db",
+          "DST-003": "lead-db",
+          "DST-004": "member-db",
+          "DST-005": "complaint-db",
+          "DST-006": "review-db",
+          "DST-007": "plan-db",
+          "DST-008": "order-db",
+          "DST-009": "payment-db",
+          "DST-010": "appointment-db",
+          "DST-011": "service-record-db",
+          "DST-012": "followup-db",
+          "DST-013": "org-db",
+          "DST-014": "inventory-db",
+          "DST-015": "journey-db",
+          "MW-001": "事件总线",
+          "MW-002": "容量占用锁",
+          "MW-003": "旅程检索索引",
+          "MW-004": "影像资料存储",
+          "MW-005": "统一接入网关",
+          "PBC-001": "客户身份与主档",
+          "PBC-002": "内容与触点运营",
+          "PBC-003": "线索承接",
+          "PBC-004": "会员权益与复购",
+          "PBC-005": "客诉处理",
+          "PBC-006": "评价与口碑",
+          "PBC-007": "售前方案与承诺",
+          "PBC-008": "商品与订单",
+          "PBC-009": "支付与退款结算",
+          "PBC-010": "预约与到店",
+          "PBC-011": "面诊与履约记录",
+          "PBC-012": "随访与问题闭环",
+          "PBC-013": "机构与资质",
+          "PBC-014": "品项与库存供应",
+          "PBC-015": "业务任务与旅程查询"
+        }
+      },
+      {
+        "key": "SSEQ-002",
+        "id": "SSEQ-002",
+        "name": "预约到店至履约开始",
+        "scenarioId": "SCN-005",
+        "messages": [
+          {
+            "id": "MSG-005",
+            "from": "ACT-001",
+            "to": "CMP-010",
+            "kind": "sync",
+            "ref": "POST /api/appointments",
+            "branch": "并发容量校验"
+          },
+          {
+            "id": "MSG-006",
+            "from": "CMP-010",
+            "to": "CMP-013",
+            "kind": "sync",
+            "ref": "GET /api/stores/{storeId}/qualification",
+            "branch": "门店与项目资质校验"
+          },
+          {
+            "id": "MSG-007",
+            "from": "CMP-010",
+            "to": "CMP-011",
+            "kind": "async",
+            "ref": "appointment.arrived",
+            "branch": "到店登记后进入接诊"
+          },
+          {
+            "id": "MSG-008",
+            "from": "ACT-004",
+            "to": "CMP-011",
+            "kind": "sync",
+            "ref": "POST /api/service-records/start",
+            "branch": "资质与物料满足才可开始"
+          }
+        ],
+        "details": [
+          {
+            "index": 0,
+            "messageId": "MSG-005",
+            "ref": "POST /api/appointments",
+            "objectType": "api",
+            "objectId": "API-016",
+            "objectName": "预约创建",
+            "ats": []
+          },
+          {
+            "index": 1,
+            "messageId": "MSG-006",
+            "ref": "GET /api/stores/{storeId}/qualification",
+            "objectType": "api",
+            "objectId": "API-020",
+            "objectName": "门店资质校验",
+            "ats": []
+          },
+          {
+            "index": 2,
+            "messageId": "MSG-007",
+            "ref": "appointment.arrived",
+            "objectType": "event",
+            "objectId": "EVT-009",
+            "ats": []
+          },
+          {
+            "index": 3,
+            "messageId": "MSG-008",
+            "ref": "POST /api/service-records/start",
+            "objectType": "api",
+            "objectId": "API-017",
+            "objectName": "服务开始",
+            "ats": []
+          }
+        ],
+        "names": {
+          "ACT-001": "客户",
+          "ACT-002": "市场与内容人员",
+          "ACT-003": "售前管家",
+          "ACT-004": "门店人员",
+          "ACT-005": "会员与客服人员",
+          "ACT-006": "供应链与机构人员",
+          "ACT-007": "平台运营人员",
+          "ACT-008": "财务人员",
+          "AGG-001": "客户主档聚合",
+          "AGG-002": "内容聚合",
+          "AGG-003": "客户触点聚合",
+          "AGG-004": "线索聚合",
+          "AGG-005": "会员账户聚合",
+          "AGG-006": "复购机会聚合",
+          "AGG-007": "客诉单聚合",
+          "AGG-008": "评价聚合",
+          "AGG-009": "服务方案聚合",
+          "AGG-010": "订单聚合",
+          "AGG-011": "商品聚合",
+          "AGG-012": "支付单聚合",
+          "AGG-013": "退款单聚合",
+          "AGG-014": "预约聚合",
+          "AGG-015": "预约时段容量聚合",
+          "AGG-016": "履约记录聚合",
+          "AGG-017": "随访事项聚合",
+          "AGG-018": "机构聚合",
+          "AGG-019": "服务品项聚合",
+          "AGG-020": "库存物料聚合",
+          "AGG-021": "业务任务聚合",
+          "CMP-001": "客户身份服务",
+          "CMP-002": "内容运营服务",
+          "CMP-003": "线索承接服务",
+          "CMP-004": "会员权益服务",
+          "CMP-005": "客诉处理服务",
+          "CMP-006": "评价口碑服务",
+          "CMP-007": "售前承诺服务",
+          "CMP-008": "商品订单服务",
+          "CMP-009": "支付退款服务",
+          "CMP-010": "预约到店服务",
+          "CMP-011": "履约服务",
+          "CMP-012": "随访闭环服务",
+          "CMP-013": "机构资质服务",
+          "CMP-014": "品项库存服务",
+          "CMP-015": "旅程任务服务",
+          "DST-001": "customer-db",
+          "DST-002": "content-db",
+          "DST-003": "lead-db",
+          "DST-004": "member-db",
+          "DST-005": "complaint-db",
+          "DST-006": "review-db",
+          "DST-007": "plan-db",
+          "DST-008": "order-db",
+          "DST-009": "payment-db",
+          "DST-010": "appointment-db",
+          "DST-011": "service-record-db",
+          "DST-012": "followup-db",
+          "DST-013": "org-db",
+          "DST-014": "inventory-db",
+          "DST-015": "journey-db",
+          "MW-001": "事件总线",
+          "MW-002": "容量占用锁",
+          "MW-003": "旅程检索索引",
+          "MW-004": "影像资料存储",
+          "MW-005": "统一接入网关",
+          "PBC-001": "客户身份与主档",
+          "PBC-002": "内容与触点运营",
+          "PBC-003": "线索承接",
+          "PBC-004": "会员权益与复购",
+          "PBC-005": "客诉处理",
+          "PBC-006": "评价与口碑",
+          "PBC-007": "售前方案与承诺",
+          "PBC-008": "商品与订单",
+          "PBC-009": "支付与退款结算",
+          "PBC-010": "预约与到店",
+          "PBC-011": "面诊与履约记录",
+          "PBC-012": "随访与问题闭环",
+          "PBC-013": "机构与资质",
+          "PBC-014": "品项与库存供应",
+          "PBC-015": "业务任务与旅程查询"
+        }
+      },
+      {
+        "key": "SSEQ-003",
+        "id": "SSEQ-003",
+        "name": "下单支付与结果回传",
+        "scenarioId": "SCN-009",
+        "messages": [
+          {
+            "id": "MSG-009",
+            "from": "ACT-001",
+            "to": "CMP-008",
+            "kind": "sync",
+            "ref": "POST /api/orders",
+            "branch": "选择商品并创建订单"
+          },
+          {
+            "id": "MSG-010",
+            "from": "CMP-008",
+            "to": "CMP-007",
+            "kind": "sync",
+            "ref": "GET /api/plans/{planId}/commitment",
+            "branch": "承诺核对与可售校验"
+          },
+          {
+            "id": "MSG-011",
+            "from": "CMP-008",
+            "to": "CMP-009",
+            "kind": "async",
+            "ref": "order.paid",
+            "branch": "支付结果只驱动一次"
+          },
+          {
+            "id": "MSG-012",
+            "from": "CMP-009",
+            "to": "CMP-008",
+            "kind": "async",
+            "ref": "payment.confirmed",
+            "branch": "幂等入账后回传订单"
+          }
+        ],
+        "details": [
+          {
+            "index": 0,
+            "messageId": "MSG-009",
+            "ref": "POST /api/orders",
+            "objectType": "api",
+            "objectId": "API-011",
+            "objectName": "订单创建",
+            "ats": []
+          },
+          {
+            "index": 1,
+            "messageId": "MSG-010",
+            "ref": "GET /api/plans/{planId}/commitment",
+            "objectType": "api",
+            "objectId": "API-010",
+            "objectName": "承诺核对",
+            "ats": []
+          },
+          {
+            "index": 2,
+            "messageId": "MSG-011",
+            "ref": "order.paid",
+            "objectType": "event",
+            "objectId": "EVT-007",
+            "ats": []
+          },
+          {
+            "index": 3,
+            "messageId": "MSG-012",
+            "ref": "payment.confirmed",
+            "objectType": "event",
+            "objectId": "EVT-008",
+            "ats": []
+          }
+        ],
+        "names": {
+          "ACT-001": "客户",
+          "ACT-002": "市场与内容人员",
+          "ACT-003": "售前管家",
+          "ACT-004": "门店人员",
+          "ACT-005": "会员与客服人员",
+          "ACT-006": "供应链与机构人员",
+          "ACT-007": "平台运营人员",
+          "ACT-008": "财务人员",
+          "AGG-001": "客户主档聚合",
+          "AGG-002": "内容聚合",
+          "AGG-003": "客户触点聚合",
+          "AGG-004": "线索聚合",
+          "AGG-005": "会员账户聚合",
+          "AGG-006": "复购机会聚合",
+          "AGG-007": "客诉单聚合",
+          "AGG-008": "评价聚合",
+          "AGG-009": "服务方案聚合",
+          "AGG-010": "订单聚合",
+          "AGG-011": "商品聚合",
+          "AGG-012": "支付单聚合",
+          "AGG-013": "退款单聚合",
+          "AGG-014": "预约聚合",
+          "AGG-015": "预约时段容量聚合",
+          "AGG-016": "履约记录聚合",
+          "AGG-017": "随访事项聚合",
+          "AGG-018": "机构聚合",
+          "AGG-019": "服务品项聚合",
+          "AGG-020": "库存物料聚合",
+          "AGG-021": "业务任务聚合",
+          "CMP-001": "客户身份服务",
+          "CMP-002": "内容运营服务",
+          "CMP-003": "线索承接服务",
+          "CMP-004": "会员权益服务",
+          "CMP-005": "客诉处理服务",
+          "CMP-006": "评价口碑服务",
+          "CMP-007": "售前承诺服务",
+          "CMP-008": "商品订单服务",
+          "CMP-009": "支付退款服务",
+          "CMP-010": "预约到店服务",
+          "CMP-011": "履约服务",
+          "CMP-012": "随访闭环服务",
+          "CMP-013": "机构资质服务",
+          "CMP-014": "品项库存服务",
+          "CMP-015": "旅程任务服务",
+          "DST-001": "customer-db",
+          "DST-002": "content-db",
+          "DST-003": "lead-db",
+          "DST-004": "member-db",
+          "DST-005": "complaint-db",
+          "DST-006": "review-db",
+          "DST-007": "plan-db",
+          "DST-008": "order-db",
+          "DST-009": "payment-db",
+          "DST-010": "appointment-db",
+          "DST-011": "service-record-db",
+          "DST-012": "followup-db",
+          "DST-013": "org-db",
+          "DST-014": "inventory-db",
+          "DST-015": "journey-db",
+          "MW-001": "事件总线",
+          "MW-002": "容量占用锁",
+          "MW-003": "旅程检索索引",
+          "MW-004": "影像资料存储",
+          "MW-005": "统一接入网关",
+          "PBC-001": "客户身份与主档",
+          "PBC-002": "内容与触点运营",
+          "PBC-003": "线索承接",
+          "PBC-004": "会员权益与复购",
+          "PBC-005": "客诉处理",
+          "PBC-006": "评价与口碑",
+          "PBC-007": "售前方案与承诺",
+          "PBC-008": "商品与订单",
+          "PBC-009": "支付与退款结算",
+          "PBC-010": "预约与到店",
+          "PBC-011": "面诊与履约记录",
+          "PBC-012": "随访与问题闭环",
+          "PBC-013": "机构与资质",
+          "PBC-014": "品项与库存供应",
+          "PBC-015": "业务任务与旅程查询"
+        }
+      },
+      {
+        "key": "SSEQ-004",
+        "id": "SSEQ-004",
+        "name": "履约后随访、客诉与口碑",
+        "scenarioId": "SCN-008",
+        "messages": [
+          {
+            "id": "MSG-013",
+            "from": "CMP-011",
+            "to": "CMP-012",
+            "kind": "async",
+            "ref": "service.completed",
+            "branch": "按项目生成随访事项"
+          },
+          {
+            "id": "MSG-014",
+            "from": "ACT-005",
+            "to": "CMP-012",
+            "kind": "sync",
+            "ref": "POST /api/follow-ups/close",
+            "branch": "高风险需指定人员并满足关闭条件"
+          },
+          {
+            "id": "MSG-015",
+            "from": "ACT-001",
+            "to": "CMP-005",
+            "kind": "sync",
+            "ref": "POST /api/complaints",
+            "branch": "客户投诉升级处理"
+          },
+          {
+            "id": "MSG-016",
+            "from": "CMP-006",
+            "to": "CMP-002",
+            "kind": "sync",
+            "ref": "GET /api/reviews/authorized",
+            "branch": "仅授权评价可复用"
+          }
+        ],
+        "details": [
+          {
+            "index": 0,
+            "messageId": "MSG-013",
+            "ref": "service.completed",
+            "objectType": "event",
+            "objectId": "EVT-011",
+            "ats": []
+          },
+          {
+            "index": 1,
+            "messageId": "MSG-014",
+            "ref": "POST /api/follow-ups/close",
+            "objectType": "api",
+            "objectId": "API-018",
+            "objectName": "随访关闭",
+            "ats": []
+          },
+          {
+            "index": 2,
+            "messageId": "MSG-015",
+            "ref": "POST /api/complaints",
+            "objectType": "api",
+            "objectId": "API-006",
+            "objectName": "客诉登记",
+            "ats": []
+          },
+          {
+            "index": 3,
+            "messageId": "MSG-016",
+            "ref": "GET /api/reviews/authorized",
+            "objectType": "api",
+            "objectId": "API-008",
+            "objectName": "已授权评价查询",
+            "ats": []
+          }
+        ],
+        "names": {
+          "ACT-001": "客户",
+          "ACT-002": "市场与内容人员",
+          "ACT-003": "售前管家",
+          "ACT-004": "门店人员",
+          "ACT-005": "会员与客服人员",
+          "ACT-006": "供应链与机构人员",
+          "ACT-007": "平台运营人员",
+          "ACT-008": "财务人员",
+          "AGG-001": "客户主档聚合",
+          "AGG-002": "内容聚合",
+          "AGG-003": "客户触点聚合",
+          "AGG-004": "线索聚合",
+          "AGG-005": "会员账户聚合",
+          "AGG-006": "复购机会聚合",
+          "AGG-007": "客诉单聚合",
+          "AGG-008": "评价聚合",
+          "AGG-009": "服务方案聚合",
+          "AGG-010": "订单聚合",
+          "AGG-011": "商品聚合",
+          "AGG-012": "支付单聚合",
+          "AGG-013": "退款单聚合",
+          "AGG-014": "预约聚合",
+          "AGG-015": "预约时段容量聚合",
+          "AGG-016": "履约记录聚合",
+          "AGG-017": "随访事项聚合",
+          "AGG-018": "机构聚合",
+          "AGG-019": "服务品项聚合",
+          "AGG-020": "库存物料聚合",
+          "AGG-021": "业务任务聚合",
+          "CMP-001": "客户身份服务",
+          "CMP-002": "内容运营服务",
+          "CMP-003": "线索承接服务",
+          "CMP-004": "会员权益服务",
+          "CMP-005": "客诉处理服务",
+          "CMP-006": "评价口碑服务",
+          "CMP-007": "售前承诺服务",
+          "CMP-008": "商品订单服务",
+          "CMP-009": "支付退款服务",
+          "CMP-010": "预约到店服务",
+          "CMP-011": "履约服务",
+          "CMP-012": "随访闭环服务",
+          "CMP-013": "机构资质服务",
+          "CMP-014": "品项库存服务",
+          "CMP-015": "旅程任务服务",
+          "DST-001": "customer-db",
+          "DST-002": "content-db",
+          "DST-003": "lead-db",
+          "DST-004": "member-db",
+          "DST-005": "complaint-db",
+          "DST-006": "review-db",
+          "DST-007": "plan-db",
+          "DST-008": "order-db",
+          "DST-009": "payment-db",
+          "DST-010": "appointment-db",
+          "DST-011": "service-record-db",
+          "DST-012": "followup-db",
+          "DST-013": "org-db",
+          "DST-014": "inventory-db",
+          "DST-015": "journey-db",
+          "MW-001": "事件总线",
+          "MW-002": "容量占用锁",
+          "MW-003": "旅程检索索引",
+          "MW-004": "影像资料存储",
+          "MW-005": "统一接入网关",
+          "PBC-001": "客户身份与主档",
+          "PBC-002": "内容与触点运营",
+          "PBC-003": "线索承接",
+          "PBC-004": "会员权益与复购",
+          "PBC-005": "客诉处理",
+          "PBC-006": "评价与口碑",
+          "PBC-007": "售前方案与承诺",
+          "PBC-008": "商品与订单",
+          "PBC-009": "支付与退款结算",
+          "PBC-010": "预约与到店",
+          "PBC-011": "面诊与履约记录",
+          "PBC-012": "随访与问题闭环",
+          "PBC-013": "机构与资质",
+          "PBC-014": "品项与库存供应",
+          "PBC-015": "业务任务与旅程查询"
+        }
+      }
+    ],
+    "checks": [
+      {
+        "code": "AT_HIGH_RISK_UNCOVERED",
+        "path": "acceptanceScenarios[20].then",
+        "severity": "warn",
+        "text": "高风险类别「异步、重试与补偿」有缺口：场景 AT-021 涉及异步或重试，但 Then 没有可核对的断言",
+        "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+      },
+      {
+        "code": "COVERAGE_MISSING",
+        "path": "structure.atWaivers",
+        "severity": "warn",
+        "text": "未登记设计块：atWaivers"
+      },
+      {
+        "code": "COVERAGE_MISSING",
+        "path": "structure.constraints",
+        "severity": "warn",
+        "text": "未登记设计块：constraints"
+      },
+      {
+        "code": "COVERAGE_MISSING",
+        "path": "structure.indexes",
+        "severity": "warn",
+        "text": "未登记设计块：indexes"
+      }
+    ],
+    "summary": {
+      "units": 1,
+      "pbcs": 15,
+      "endpoints": 1,
+      "entryEdges": 17,
+      "edges": 56,
+      "eventFlows": 18,
+      "concepts": 27,
+      "sequences": 4,
+      "checks": 4,
+      "blocking": 0,
+      "subscriptions": 18,
+      "diagnostics": 0
+    }
+  },
+  "proj": "p5b95",
+  "runs": [
+    {
+      "status": "done",
+      "statusText": "完成",
+      "runId": "adrun-a962eed3a166",
+      "projectId": "p5b95",
+      "scope": "system",
+      "state": "done",
+      "stage": "F",
+      "stageLabel": "整体收敛",
+      "stageText": "阶段 F · 整体收敛",
+      "brdVersion": "v0.1",
+      "brdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+      "currentBrdVersion": "v0.1",
+      "currentBrdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+      "model": "claude-code",
+      "specVersion": "ad-spec-2026-12-1",
+      "skillVersion": "1.0.5",
+      "skillDigest": "sha256:4fb4e956683ae41f",
+      "startedAt": "12-21 12:01",
+      "finishedAt": "2026-12-21T04:10:45Z",
+      "suggestion": "设计已完成：可只读预览候选 PBC 卡片；需要编辑时先显式确认绑定到交付单元，绑定不会自动确认或授权。",
+      "designAvailable": true,
+      "stages": [
+        {
+          "stage": "A",
+          "label": "BRD 归一",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 2,
+          "at": "2026-12-21T04:01:27Z",
+          "promptVersion": "a-2026-12-1",
+          "schemaId": "ad-stage-a-output/v1",
+          "issueCount": 10,
+          "issues": [
+            {
+              "code": "ACTOR_UNRESOLVED",
+              "path": "brd:line-98",
+              "severity": "warn",
+              "text": "第 98 行的动作句里出现执行者「业务人员」，但角色章节没有登记它",
+              "hint": "在「角色/参与方」章节补上这个角色；若它其实是业务实体而不是人，改成主谓明确的人称写法"
+            },
+            {
+              "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+              "path": "brd:line-106",
+              "severity": "confirm",
+              "text": "第 106 行提到验收/审批，但没有写明由谁负责",
+              "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+            },
+            {
+              "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+              "path": "brd:line-132",
+              "severity": "confirm",
+              "text": "第 132 行提到验收/审批，但没有写明由谁负责",
+              "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[10]",
+              "severity": "warn",
+              "text": "章节《6.4 服务后持续经营》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[11]",
+              "severity": "warn",
+              "text": "章节《6.5 复购与权益使用》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[12]",
+              "severity": "warn",
+              "text": "章节《6.6 供应与可兑现性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[1]",
+              "severity": "warn",
+              "text": "章节《1. 文档目的》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[7]",
+              "severity": "warn",
+              "text": "章节《6.1 身份连续性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[8]",
+              "severity": "warn",
+              "text": "章节《6.2 售前承诺一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[9]",
+              "severity": "warn",
+              "text": "章节《6.3 预约与履约一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            }
+          ]
+        },
+        {
+          "stage": "B",
+          "label": "业务本体与 DDD 战略模型",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 3,
+          "at": "2026-12-21T04:02:50Z",
+          "promptVersion": "b-2026-12-20-2",
+          "schemaId": "ad-stage-b-output/v1",
+          "model": "deepseek-v4.1-flash[1m]",
+          "tokens": 51824,
+          "modelAttempts": 1
+        },
+        {
+          "stage": "C",
+          "label": "战术模型",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 4,
+          "at": "2026-12-21T04:03:59Z",
+          "promptVersion": "c-2026-12-20-2",
+          "schemaId": "ad-stage-c-output/v1",
+          "model": "deepseek-v4.1-flash[1m]",
+          "tokens": 57598,
+          "modelAttempts": 1
+        },
+        {
+          "stage": "D",
+          "label": "技术投影",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 5,
+          "at": "2026-12-21T04:05:36Z",
+          "promptVersion": "d-2026-12-20-5",
+          "schemaId": "ad-stage-d-output/v1",
+          "model": "deepseek-v4.1-flash[1m]",
+          "tokens": 77625,
+          "modelAttempts": 1
+        },
+        {
+          "stage": "E",
+          "label": "AT 推导",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 6,
+          "at": "2026-12-21T04:09:03Z",
+          "promptVersion": "e-2026-12-20-4",
+          "schemaId": "ad-stage-e-output/v1",
+          "model": "deepseek-v4.1-flash[1m]",
+          "tokens": 236055,
+          "modelAttempts": 2,
+          "issueCount": 1,
+          "issues": [
+            {
+              "code": "AT_HIGH_RISK_UNCOVERED",
+              "path": "acceptanceScenarios[20].then",
+              "severity": "warn",
+              "text": "高风险类别「异步、重试与补偿」有缺口：场景 AT-021 涉及异步或重试，但 Then 没有可核对的断言",
+              "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+            }
+          ]
+        },
+        {
+          "stage": "F",
+          "label": "整体收敛",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 7,
+          "at": "2026-12-21T04:10:45Z",
+          "promptVersion": "f-2026-12-20-5",
+          "schemaId": "ad-stage-f-output/v1",
+          "model": "deepseek-v4.1-flash[1m]",
+          "tokens": 92196,
+          "modelAttempts": 1
+        }
+      ]
+    }
+  ]
+}

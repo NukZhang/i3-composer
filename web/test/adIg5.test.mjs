@@ -9,6 +9,7 @@ import {
 } from '../src/adOverviewGraph.js';
 import {
   conceptGroupsOf,
+  layoutConceptBoard,
   layoutConceptGroup,
   parseRelationKind,
   conceptRelationsOf,
@@ -259,4 +260,30 @@ test('时序图：同步/异步、失败分支、契约引用与可追溯 AT；�
   assert.equal(ovModel.messages[0].ats[0].id, 'AT-1');
   assert.equal(findMessageObject(design, 'nope').missing, true);
   assert.equal(traceATsFor(design, 'api', 'API-1')[0].id, 'AT-201');
+});
+
+test('概念图：域数量超过 5 时按 3 列网格顺延，分组不重叠且事件面板不与分组抢位', () => {
+  const concepts = [];
+  const relations = [];
+  for (let i = 1; i <= 6; i++) {
+    concepts.push({ key: `u#CON-${i}`, id: `CON-${i}`, name: `对象${i}`, color: 'description', contextId: `CTX-${i}`, contextName: `上下文${i}`, unit: 'u', unitName: `域${i}` });
+  }
+  relations.push({ id: 'R1', fromKey: 'u#CON-1', toKey: 'u#CON-2', fromName: '对象1', toName: '对象2', kind: '使用 · 1:N' });
+  const { groups, flowPanel } = layoutConceptBoard(concepts, relations, {
+    flows: [{ producerKey: 'u#PBC-1', consumerKey: 'u#PBC-2', topic: 't', producerName: '域1', consumerName: '域2' }],
+    pbcs: concepts.map((c, i) => ({ key: `u#PBC-${i + 1}`, unit: 'u', contextId: c.contextId, name: c.unitName })),
+  });
+  assert.equal(groups.length, 6, '六个上下文都得到分组');
+  const key = (g) => g.col + ',' + g.row;
+  assert.equal(new Set(groups.map(key)).size, groups.length, '分组槽位唯一');
+  for (let i = 0; i < groups.length; i++) {
+    for (let j = i + 1; j < groups.length; j++) {
+      const a = groups[i], b = groups[j];
+      const overlap = !(a.x + a.w <= b.x + 1 || b.x + b.w <= a.x + 1 || a.y + a.h <= b.y + 1 || b.y + b.h <= a.y + 1);
+      assert.equal(overlap, false, `${a.unitName} 与 ${b.unitName} 不应重叠`);
+    }
+  }
+  const panelHit = groups.some((g) => flowPanel && !(g.x + g.w <= flowPanel.x + 1 || flowPanel.x + flowPanel.w <= g.x + 1 || g.y + g.h <= flowPanel.y + 1 || flowPanel.y + flowPanel.h <= g.y + 1));
+  assert.equal(panelHit, false, '跨域事件面板不应压住任何域分组');
+  assert.ok(flowPanel.y > Math.max(...groups.map((g) => g.y)), '多域时事件面板排在分组下方');
 });
