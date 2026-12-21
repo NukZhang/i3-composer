@@ -1,0 +1,11 @@
+PROJECT p5b95 BRD v0.1 9545
+BEFORE available= false run= not_started canStart= true
+START 202 {"brdVersion":"v0.1","instance":"adrun-a962eed3a166","proj":"p5b95","runId":"adrun-a962eed3a166","scope":"system","skillDigest":"sha256:4fb4e956683ae41f","skillVersion":"1.0.5","started":true}
+FINAL done/F
+STAGE A finished attempts= tokens=null issues=10
+STAGE B finished attempts=1 tokens=51824 issues=0
+STAGE C finished attempts=1 tokens=57598 issues=0
+STAGE D finished attempts=1 tokens=77625 issues=0
+STAGE E finished attempts=2 tokens=236055 issues=1
+STAGE F finished attempts=1 tokens=92196 issues=0
+OVERVIEW available= true pbcs= 15 concepts= 27 rels= 25 eventFlows= 18 checks= 4 diagnostics= 0 candidates= 15

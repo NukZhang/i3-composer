@@ -1,0 +1,55 @@
+{
+  "actions": {
+    "writable": true,
+    "canStart": true,
+    "canResume": false,
+    "canCancel": false,
+    "startBrdVersion": "v0.1"
+  },
+  "brd": {
+    "changed": false,
+    "digest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "version": "v0.1"
+  },
+  "candidates": [],
+  "designRun": {
+    "status": "not_started",
+    "statusText": "未开始",
+    "state": "not_started",
+    "currentBrdVersion": "v0.1",
+    "currentBrdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "suggestion": "选择已确认的 BRD 版本发起系统级设计运行；A 阶段由确定性解析完成，B–F 阶段调用架构师模型。"
+  },
+  "overview": {
+    "available": false,
+    "reason": "项目内还没有已确认或草稿形态的结构化 AD 契约，也没有可用的分阶段设计快照",
+    "sources": [],
+    "pbcs": [],
+    "endpoints": [],
+    "entryEdges": [],
+    "dependencies": [],
+    "eventFlows": [],
+    "eventSubscriptions": [],
+    "diagnostics": [],
+    "concepts": [],
+    "conceptRelations": [],
+    "sequences": [],
+    "checks": [],
+    "summary": {
+      "units": 0,
+      "pbcs": 0,
+      "endpoints": 0,
+      "entryEdges": 0,
+      "edges": 0,
+      "eventFlows": 0,
+      "concepts": 0,
+      "sequences": 0,
+      "checks": 0,
+      "blocking": 0,
+      "subscriptions": 0,
+      "diagnostics": 0
+    }
+  },
+  "proj": "p5b95",
+  "runs": []
+}

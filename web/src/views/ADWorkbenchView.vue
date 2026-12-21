@@ -269,7 +269,17 @@ watch(sequences, (list) => {
 
 // 下钻到 PBC 的单元 AD：先压入当前整体 AD 的 URL 快照，浏览器后退可回到原视图；
 // 再设置当前项目/单元并进入方案 · AD（默认 PBC AD 视图）。
-function enterPBC(card) {
+function enterPBCFromConcept(card) {
+  // 分阶段设计快照还没有交付单元：点域名/概念抽屉不能静默无反应，
+  // 直接打开该候选 PBC 的只读预览（与总览卡片同一路径）；确认绑定后才可编辑。
+  if (card && card.source === 'design_draft' && !card.unit) {
+    openPreview(card);
+    toast('设计快照尚未绑定交付单元，先打开只读预览；确认绑定后可编辑', 'warn');
+    return;
+  }
+  enterPBC(card, 'aggregate');
+}
+function enterPBC(card, tabKey) {
   if (!card || !card.unit) return;
   if (typeof window !== 'undefined' && window.history) {
     window.history.pushState(window.history.state, '', window.location.href);
@@ -283,6 +293,7 @@ function enterPBC(card) {
   }
   S.editArt = 'ad';
   S.planTab = 'edit';
+  S.adPbcTab = tabKey || '';
   S.view = 'plan';
   refresh();
 }
@@ -582,7 +593,13 @@ function kindLabel(kind) {
 
         <!-- 顶层概念模型：可点选关系图 -->
         <section v-else-if="tab === 'concept'" class="ov-sec" data-testid="ad-overview-concept">
-          <ADConceptGraph :concepts="concepts" :relations="relations" />
+          <ADConceptGraph
+            :concepts="concepts"
+            :relations="relations"
+            :flows="graph.flows"
+            :pbcs="graph.pbcs"
+            @enter-pbc="enterPBCFromConcept"
+          />
         </section>
 
         <!-- 跨域业务时序 -->

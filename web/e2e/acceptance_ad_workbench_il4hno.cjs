@@ -247,9 +247,12 @@ async function main() {
     const pbcAd = page.locator('[data-testid="ad-pbc-ad"]');
     await pbcAd.waitFor();
     await pbcAd.locator('[data-testid="ad-pbc-topology"]').waitFor();
-    assert.equal(await page.locator('[data-testid="ad-unit-tab-pbc"]').evaluate((el) => el.classList.contains('on')), true, '下钻默认选 PBC AD');
-    assert.equal(await page.locator('[data-testid="ad-design"]').count(), 0, '下钻默认不显示旧文档/治理面板');
-    assert.equal(await page.locator('[data-testid="ad-structure"]').count(), 0, '下钻默认不显示文档结构卡片');
+    assert.equal(await page.locator('[data-testid="ad-unit-tabs"]').count(), 0, 'PBC 下钻不再有治理/文档与版本并列入口');
+    assert.equal(await page.locator('[data-testid="ad-unit-tab-governance"]').count(), 0, '治理并列入口已移除');
+    assert.equal(await page.locator('[data-testid="ad-unit-tab-doc"]').count(), 0, '文档与版本并列入口已移除');
+    assert.equal(await page.locator('[data-testid="ad-design"]').count(), 0, '下钻不显示旧治理面板');
+    assert.equal(await page.locator('[data-testid="ad-structure"]').count(), 0, '下钻不显示旧文档结构卡片');
+    assert.ok(await pbcAd.locator('[data-testid="ad-back-overview"]').count(), 'PBC 下钻保留返回项目 AD 入口');
     assert.equal(await pbcAd.locator('[data-testid="ad-pbc-auth-state"]').textContent().then((t) => t.includes('已授权')), true, '授权状态显示已授权');
     console.log('PASS 点击 PBC 卡片下钻默认进入 PBC AD 视图');
 
@@ -529,24 +532,35 @@ async function main() {
     }
     console.log('PASS 版本历史与回退可用，未授权状态保持且不进入构建上下文');
 
-    // 6. 既有能力不丢失：治理 tab 与文档与版本 tab。
-    await page.locator('[data-testid="ad-unit-tab-governance"]').click();
-    const gov = page.locator('[data-testid="ad-design"]');
-    await gov.waitFor();
-    await gov.locator('[data-testid="ad-tab-decisions"]').waitFor();
-    for (const tab of ['decisions', 'evaluation', 'rounds', 'traceback', 'check', 'design']) {
-      assert.ok(await gov.locator(`[data-testid="ad-tab-${tab}"]`).count(), '治理 tab 保留 ' + tab);
-    }
-    await gov.locator('[data-testid="ad-tab-decisions"]').click();
-    await gov.locator('[data-testid="ad-sec-decisions"]').waitFor();
-    await shot('13-governance-tab');
-    await page.locator('[data-testid="ad-unit-tab-doc"]').click();
-    await page.locator('[data-testid="ad-structure"]').waitFor();
-    assert.ok((await page.locator('[data-testid="ad-structure"]').textContent()).includes('AD'), '文档与结构抽取能力保留');
-    assert.ok((await page.locator('.vline').count()) > 0, '版本线保留');
-    assert.ok(await page.locator('.dc').count(), 'Docmost 文档编辑器保留');
-    await shot('14-doc-version-tab');
-    console.log('PASS 授权治理/决策/评测/反查与文档编辑器/版本线/结构抽取均保留在次要入口');
+    // 6. 从 PBC 下钻移除治理/文档与版本并列入口；旧深链仍落 PBC AD，底层记录与必要操作仍在。
+    assert.equal(await page.locator('[data-testid="ad-unit-tabs"]').count(), 0, '不再有治理/文档二级页签条');
+    assert.equal(await page.locator('[data-testid="ad-unit-tab-governance"]').count(), 0, '治理并列入口已移除');
+    assert.equal(await page.locator('[data-testid="ad-unit-tab-doc"]').count(), 0, '文档与版本并列入口已移除');
+    const pbcAllText = await pbcAd.textContent();
+    assert.ok(!pbcAllText.includes('治理（授权 / 评测 / 决策）') && !pbcAllText.includes('文档与版本'), 'PBC 下钻不再渲染两个并列入口');
+    // 旧深链 view=plan&artifact=ad 仍直达 PBC AD（刷新不落回文档/治理页）
+    await page.goto(`/?view=plan&artifact=ad&project=${proj}&unit=${u1}`, { waitUntil: 'domcontentloaded' });
+    await pbcAd.waitFor();
+    await pbcAd.locator('[data-testid="ad-pbc-topology"]').waitFor();
+    assert.equal(await page.locator('[data-testid="ad-unit-tab-governance"]').count(), 0, '旧深链也进入合并后的 PBC AD');
+    assert.equal(new URL(page.url()).searchParams.get('artifact'), 'ad');
+    // 底层记录仍在：设计视图、授权/回退历史与治理接口仍可读，未因移除入口而删数据。
+    const designApi = await page.request.get('/api/artifacts/ad-design?pbc=' + u1);
+    assert.equal(designApi.status(), 200, 'ad-design 底层视图仍可读');
+    const designView = await designApi.json();
+    assert.ok(designView && designView.design, '设计契约记录仍在');
+    assert.ok(Array.isArray(designView.grants), '授权/回退审计历史仍在');
+    const evalApi = await page.request.get('/api/artifacts/ad-evaluation?pbc=' + u1);
+    assert.ok([200, 404].includes(evalApi.status()), '评测底层接口仍在（无记录也不报 500）：' + evalApi.status());
+    // 必要操作仍在：契约治理（授权/撤销/回退）与编辑入口仍位于 PBC AD 内。
+    await pbcAd.locator('[data-testid="ad-pbc-tab-api-ns"]').click();
+    await pbcAd.locator('[data-testid="ad-contract-governance"]').waitFor();
+    assert.ok(await pbcAd.locator('[data-testid="ad-contract-authorize"]').count(), 'PBC AD 保留授权入口');
+    await pbcAd.locator('[data-testid="ad-pbc-tab-arch"]').click();
+    await pbcAd.locator('[data-testid="ad-add-service"]').waitFor();
+    assert.equal(await pbcAd.locator('[data-testid="ad-add-service"]').isEnabled(), true, 'PBC AD 保留编辑入口（新增服务）');
+    await shot('13-pbc-ad-consolidated');
+    console.log('PASS 从 PBC 下钻移除治理/文档与版本并列入口；旧深链仍落 PBC AD，底层记录与授权/编辑/回退操作仍在');
 
     assert.deepEqual(errors, [], '页面不应有未捕获错误：' + errors.join('; '));
     console.log('SUMMARY IL4HNO AD 工作台验收通过');

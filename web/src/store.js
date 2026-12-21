@@ -23,6 +23,7 @@ export const S = reactive({
   homeTab: 'todo',
   planTab: 'edit',
   editArt: 'prd',
+  adPbcTab: '',
   protoMode: 'live',
   bpTab: '',
   agTab: '0',

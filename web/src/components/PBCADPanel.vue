@@ -11,6 +11,7 @@ import { S, refresh, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import ADSequenceDiagram from './ADSequenceDiagram.vue';
+import PBCArchGraph from './PBCArchGraph.vue';
 import { pbcSequenceModel } from '../adSequence.js';
 import {
   authorizationSummary,
@@ -45,7 +46,10 @@ const props = defineProps({
   previewSource: { type: Object, default: null },
   brdVersions: { type: Array, default: () => [] },
   brdVersion: { type: String, default: '' },
+  // 从整体 AD 概念模型下钻时指定默认分区（如 aggregate）；普通下钻保持 arch。
+  initialTab: { type: String, default: '' },
 });
+const emit = defineEmits(['tab-applied']);
 
 const TABS = [
   { key: 'arch', label: 'PBC 架构' },
@@ -63,6 +67,18 @@ const error = ref('');
 const busy = ref(false);
 const pbcId = ref('');
 const tab = ref('arch');
+// 从「PBC 架构」连线/标签进入接口或事件详情后，详情页展示「返回 PBC 架构」。
+const archReturn = ref(false);
+const externalApiDetail = ref(null);
+const externalEventDetail = ref(null);
+if (props.initialTab && TABS.some((t) => t.key === props.initialTab)) {
+  tab.value = props.initialTab;
+}
+watch(() => props.initialTab, (t) => {
+  if (!t) return;
+  if (TABS.some((x) => x.key === t)) tab.value = t;
+  emit('tab-applied');
+}, { immediate: true });
 const relationFilter = ref('all');
 const selApiId = ref('');
 const selEventId = ref('');
@@ -259,6 +275,88 @@ function focusEvent(e) {
   if (!e) return;
   selEventId.value = eventKey(e);
   tab.value = 'event';
+}
+function backToOverview() {
+  S.view = 'ad';
+}
+function openTab(key) {
+  tab.value = key;
+  archReturn.value = false;
+  externalApiDetail.value = null;
+  externalEventDetail.value = null;
+}
+function backToArch() {
+  tab.value = 'arch';
+  archReturn.value = false;
+  externalApiDetail.value = null;
+  externalEventDetail.value = null;
+}
+function focusArchApi(payload) {
+  const api = (payload && payload.api) || null;
+  const edge = (payload && payload.edge) || {};
+  const cands = [...nsApis.value.items, ...ewApis.value.items, ...ewApis.value.unlabeled, ...nsApis.value.unlabeled];
+  const hit = api && (
+    cands.find((a) => apiKey(a) === apiKey(api))
+    || cands.find((a) => a.id && a.id === api.id)
+    || cands.find((a) => a.method === api.method && a.path === api.path)
+  );
+  if (hit) {
+    selApiId.value = apiKey(hit);
+    tab.value = hit.direction === 'east_west' ? 'api-ew' : 'api-ns';
+    externalApiDetail.value = null;
+    externalEventDetail.value = null;
+    archReturn.value = true;
+    return;
+  }
+  const dep = (payload && payload.edge && payload.edge.dep) || {};
+  const src = api || dep || {};
+  externalApiDetail.value = {
+    name: src.name || edge.label || src.path || '未登记接口',
+    apiId: src.id || dep.apiId || edge.apiId || '',
+    method: src.method || dep.method || edge.method || '',
+    path: src.path || dep.path || edge.path || '',
+    fromName: edge.fromName || dep.fromName || currentPBC.value.name || currentPBC.value.id || '',
+    toName: edge.toName || dep.toName || '',
+    direction: edge.kind === 'outbound' ? '东西向（外部提供方）' : (src.direction === 'north_south' ? '南北向' : src.direction === 'east_west' ? '东西向' : (edge.kind === 'north' ? '南北向' : '东西向')),
+    title: edge.title || '',
+    sourceText: edge.externalDetail || !edge.local
+      ? '外部 PBC / 系统提供；本 PBC 只登记调用依赖摘要，完整契约未在本 PBC 投影中展开（判不了）'
+      : '本 PBC 提供；契约详情未在当前投影中展开（判不了）',
+  };
+  externalEventDetail.value = null;
+  tab.value = 'api-ew';
+  archReturn.value = true;
+}
+function focusArchEvent(payload) {
+  const row = (payload && payload.row) || null;
+  const event = (payload && payload.event) || (row && row.event) || null;
+  const flow = (payload && payload.flow) || (row && row.flow) || null;
+  const topic = (row && row.topic) || (event && event.topic) || (flow && flow.topic) || '';
+  const all = [...evs.value.published, ...evs.value.subscribed, ...evs.value.unlabeled];
+  let hit = null;
+  if (event && event.id) hit = all.find((x) => x.id === event.id) || null;
+  if (!hit && topic) {
+    if (row && row.direction === 'in') hit = evs.value.subscribed.find((x) => x.topic === topic) || all.find((x) => x.topic === topic) || null;
+    else hit = evs.value.published.find((x) => x.topic === topic) || all.find((x) => x.topic === topic) || null;
+  }
+  if (hit) {
+    selEventId.value = eventKey(hit);
+    externalEventDetail.value = null;
+  } else {
+    externalEventDetail.value = {
+      name: (event && event.name) || (row && row.name) || topic || '未登记事件',
+      topic: topic || '未登记',
+      direction: row && row.direction === 'out' ? '发布流向（本 PBC → 外部）' : '订阅（外部 → 本 PBC）',
+      producer: (row && row.producerName) || (flow && flow.producerName) || '未登记',
+      consumer: (row && row.consumerName) || (flow && flow.consumerName) || '未登记',
+      payload: (event && event.payload) || (flow && flow.payload) || '未登记',
+      eventId: (event && event.id) || (row && row.id) || '未登记',
+      sourceText: '该事件未在本 PBC 的发布/订阅条目中展开（判不了）',
+    };
+  }
+  externalApiDetail.value = null;
+  tab.value = 'event';
+  archReturn.value = true;
 }
 
 // ---------- 抽屉：详情 ----------
@@ -818,6 +916,14 @@ function onErResize() { nextTick(computeErEdges); }
 <template>
   <div class="ad-pbc" data-testid="ad-pbc-ad">
     <div class="ch ad-pbc-head">
+      <button
+        v-if="!previewSource"
+        type="button"
+        class="btn tiny ad-pbc-back"
+        data-testid="ad-back-overview"
+        title="返回项目级整体 AD 视图"
+        @click="backToOverview"
+      >← 返回项目 AD</button>
       <span v-html="icon('layers')" />
       <h3>PBC AD · {{ currentPBC.name || '本单元' }}</h3>
       <span class="spacer" />
@@ -861,164 +967,22 @@ function onErResize() { nextTick(computeErEdges); }
           :class="{ on: tab === t.key }"
           role="tab"
           :data-testid="'ad-pbc-tab-' + t.key"
-          @click="tab = t.key"
+          @click="openTab(t.key)"
         >{{ t.label }}<small v-if="t.key === 'check'"> {{ checks.rows.length }}</small></button>
       </nav>
 
-      <!-- 1. PBC 架构：北向入口 / 东西向依赖 / 本 PBC 服务组件 / 南向基础设施 -->
+      <!-- 1. PBC 架构：边界系统图（服务与资源在边界内，调用端/外部系统/东西向依赖在边界外） -->
       <section v-if="tab === 'arch'" class="ad-sec" data-testid="ad-sec-arch">
-        <div class="pbc-topology" data-testid="ad-pbc-topology">
-          <div class="topo-head">
-            <div>
-              <small class="muted">独立部署单元 · {{ currentPBC.name || '本单元' }}</small>
-              <h4>上下游契约拓扑</h4>
-            </div>
-            <small class="muted">端在 PBC 外 · 服务、数据与中间件归属本 PBC</small>
-          </div>
-          <div class="topo-grid">
-            <section class="topo-zone north" data-testid="ad-arch-north">
-              <header><b>北向入口</b><small>端 / 外部系统 → 本 PBC</small></header>
-              <div class="topo-items">
-                <button
-                  v-for="a in arch.northSouth"
-                  :key="'n-' + apiKey(a)"
-                  type="button"
-                  class="topo-card"
-                  data-testid="ad-arch-north-api"
-                  @click="focusApi(a)"
-                >
-                  <i>{{ a.method || 'API' }}</i>
-                  <strong>{{ a.name || a.path }}</strong>
-                  <small>{{ a.path }}</small>
-                  <span>→ {{ a.providerComponentId ? svcName(a.providerComponentId) : (a.providerPbcId || currentPBC.name) }}</span>
-                  <small data-testid="ad-arch-north-consumers">调用方：{{ consumerText(a) }}</small>
-                </button>
-                <div v-if="!arch.northSouth.length" class="topo-empty">尚未登记南北向接口</div>
-              </div>
-            </section>
-            <section class="topo-zone east" data-testid="ad-arch-east">
-              <header><b>东西向依赖</b><small>调用方 → 提供方（含项目内入站 / 出站）</small></header>
-              <div class="topo-items">
-                <button
-                  v-for="a in arch.eastWest"
-                  :key="'e-' + apiKey(a)"
-                  type="button"
-                  class="topo-card"
-                  data-testid="ad-arch-east-api"
-                  @click="focusApi(a)"
-                >
-                  <i>{{ a.providerPbcId === currentPbcID ? '被调用' : '调用' }}</i>
-                  <strong>{{ a.name || a.path }}</strong>
-                  <small>{{ a.providerPbcId === currentPbcID ? '本 PBC → ' + listOf(a.consumers).join('、') : listOf(a.consumers).join('、') + ' → ' + (a.providerPbcId || '未登记') }}</small>
-                  <span>{{ a.method }} {{ a.path }}</span>
-                </button>
-                <button
-                  v-for="(d, i) in outboundApis"
-                  :key="'outb-' + (d.apiId || d.label || i)"
-                  type="button"
-                  class="topo-card outbound"
-                  data-testid="ad-arch-outbound-api"
-                  :data-from="d.fromKey"
-                  :data-to="d.toKey"
-                  :data-path="d.path || ''"
-                  :title="'出站依赖：' + (d.fromName || '本 PBC') + ' → ' + (d.toName || '')"
-                >
-                  <i>出站 → {{ d.toName || d.toKey }}</i>
-                  <strong>{{ d.label || (d.method + ' ' + d.path) }}</strong>
-                  <small>{{ d.fromName || currentPBC.name }} → {{ d.toName || d.toKey }}</small>
-                  <span>{{ d.method }} {{ d.path }}</span>
-                </button>
-                <button
-                  v-for="(d, i) in inboundApis"
-                  :key="'inb-' + (d.apiId || d.label || i)"
-                  type="button"
-                  class="topo-card inbound"
-                  data-testid="ad-arch-inbound-api"
-                  :data-from="d.fromKey"
-                  :data-to="d.toKey"
-                  :data-path="d.path || ''"
-                  :title="'入站调用：' + (d.fromName || '') + ' → ' + (d.toName || '本 PBC')"
-                >
-                  <i>入站 ← {{ d.fromName || d.fromKey }}</i>
-                  <strong>{{ d.label || (d.method + ' ' + d.path) }}</strong>
-                  <small>{{ d.fromName || d.fromKey }} → {{ d.toName || currentPBC.name }}</small>
-                  <span>{{ d.method }} {{ d.path }}</span>
-                </button>
-                <button
-                  v-for="e in arch.subscriptions"
-                  :key="'sub-' + eventKey(e)"
-                  type="button"
-                  class="topo-card"
-                  data-testid="ad-arch-east-sub"
-                  :data-topic="e.topic || ''"
-                  :data-producer="subscriptionProducerText(e)"
-                  @click="focusEvent(e)"
-                >
-                  <i>订阅</i>
-                  <strong>{{ e.topic }}</strong>
-                  <small>来自 {{ subscriptionProducerText(e) }} PBC</small>
-                  <span>→ 本 PBC 消费</span>
-                </button>
-                <button
-                  v-for="(f, i) in outboundEventFlows"
-                  :key="'evout-' + i"
-                  type="button"
-                  class="topo-card"
-                  data-testid="ad-arch-event-outbound"
-                  :data-topic="f.topic || ''"
-                  :data-consumer="f.consumerKey || ''"
-                >
-                  <i>发布 → {{ f.consumerName || f.consumerKey }}</i>
-                  <strong>{{ f.topic }}</strong>
-                  <small>本 PBC → {{ f.consumerName || f.consumerKey }}</small>
-                  <span>异步事件流向</span>
-                </button>
-                <div v-if="!arch.eastWest.length && !arch.subscriptions.length && !outboundApis.length && !inboundApis.length && !outboundEventFlows.length" class="topo-empty">尚未登记跨 PBC 调用或事件订阅</div>
-                <div v-if="projectDiagnostics.length" class="topo-empty" data-testid="ad-arch-project-diagnostics">
-                  <span class="tag t-warn" style="font-size: 9px">诊断</span>
-                  <span v-for="(d, i) in projectDiagnostics" :key="'pd-' + i" class="small muted">{{ d.code }}：{{ d.text }}</span>
-                </div>
-              </div>
-            </section>
-            <section class="topo-zone core" data-testid="ad-arch-core">
-              <header>
-                <b>本 PBC 服务组件</b>
-                <small>{{ arch.components.length }} 个独立服务</small>
-                <button
-                  type="button"
-                  class="btn tiny"
-                  :disabled="readonly"
-                  data-testid="ad-add-service"
-                  @click="openEdit('service', null)"
-                >＋ 新增服务</button>
-              </header>
-              <div class="topo-services">
-                <button
-                  v-for="(c, i) in arch.components"
-                  :key="'svc-' + itemKey(c, i)"
-                  type="button"
-                  class="topo-card svc"
-                  data-testid="ad-arch-service"
-                  @click="!readonly && openEdit('service', c)"
-                >
-                  <span>◇</span>
-                  <strong>{{ c.name || c.id }}</strong>
-                  <small>{{ c.type || 'service' }}{{ c.port ? ' :' + c.port : '' }}</small>
-                  <em>{{ c.responsibility || '未登记职责' }}</em>
-                </button>
-                <div v-if="!arch.components.length" class="topo-empty">未登记服务组件</div>
-              </div>
-            </section>
-            <section class="topo-zone south" data-testid="ad-arch-south">
-              <header><b>南向基础设施</b><small>本 PBC 自有资源</small></header>
-              <div class="topo-resources">
-                <span v-for="(d, i) in arch.datastores" :key="'ds-' + itemKey(d, i)" data-testid="ad-arch-datastore">▱ {{ d.name || d.id }}<small v-if="d.kind"> · {{ d.kind }}</small></span>
-                <span v-for="(m, i) in arch.middleware" :key="'mw-' + itemKey(m, i)" data-testid="ad-arch-middleware">⇢ {{ m.name || m.id }}<small v-if="m.kind"> · {{ m.kind }}</small></span>
-                <span v-if="!arch.datastores.length && !arch.middleware.length" class="small muted">未登记数据与中间件</span>
-              </div>
-            </section>
-          </div>
-        </div>
+        <PBCArchGraph
+          :view="view"
+          :pbc-id="currentPbcID"
+          :actor-name="actorName"
+          :readonly="readonly"
+          @focus-api="focusArchApi"
+          @focus-event="focusArchEvent"
+          @edit-service="openEdit('service', $event)"
+          @add-service="openEdit('service', null)"
+        />
         <div v-if="(view.unowned && ((view.unowned.datastores || []).length || (view.unowned.middleware || []).length))" class="ad-warn" data-testid="ad-pbc-unowned">
           无主资源（不属于任何 PBC）：
           {{ (view.unowned.datastores || []).map((d) => d.name || d.id).join('、') }}
@@ -1223,6 +1187,7 @@ function onErResize() { nextTick(computeErEdges); }
             @click="openEdit('api', null)"
           >＋ 新增接口</button>
         </div>
+        <template v-if="!externalApiDetail">
         <div class="ad-catalog">
           <div class="ad-directory" data-testid="ad-api-catalog">
             <template v-for="src in [tab === 'api-ew' ? ewApis : nsApis]" :key="'dir-' + tab">
@@ -1252,6 +1217,7 @@ function onErResize() { nextTick(computeErEdges); }
           </div>
           <article v-if="selectedApi" class="ad-detail" data-testid="ad-api-detail" :data-api="apiKey(selectedApi)">
             <div class="row wrap" style="gap: 6px">
+              <button v-if="archReturn" type="button" class="btn tiny" data-testid="ad-arch-back" @click="backToArch">← 返回 PBC 架构</button>
               <span class="tag t-gray mono" style="font-size: 9px">{{ selectedApi.method || '—' }}</span>
               <b>{{ selectedApi.name || selectedApi.path }}</b>
               <span class="spacer" style="flex: 1" />
@@ -1291,6 +1257,22 @@ function onErResize() { nextTick(computeErEdges); }
           </article>
           <div v-else class="ad-detail small muted">尚未登记{{ tab === 'api-ns' ? '南北向' : '东西向' }}接口，可从右上角新增。</div>
         </div>
+        </template>
+        <article v-else class="ad-detail" data-testid="ad-api-detail" :data-api="externalApiDetail.apiId || externalApiDetail.path">
+          <div class="row wrap" style="gap: 6px">
+            <button type="button" class="btn tiny" data-testid="ad-arch-back" @click="backToArch">← 返回 PBC 架构</button>
+            <span class="tag t-gray mono" style="font-size: 9px">{{ externalApiDetail.method || '—' }}</span>
+            <b>{{ externalApiDetail.name || externalApiDetail.path || '未登记接口' }}</b>
+            <span class="spacer" style="flex: 1" />
+          </div>
+          <div class="ad-field-row"><small class="muted">名称</small><span>{{ externalApiDetail.name || '未登记' }}</span></div>
+          <div class="ad-field-row"><small class="muted">方法与路径</small><span>{{ (externalApiDetail.method || '—') + ' ' + (externalApiDetail.path || '') }}</span></div>
+          <div class="ad-field-row"><small class="muted">方向</small><span>{{ externalApiDetail.direction || '未登记' }}</span></div>
+          <div class="ad-field-row"><small class="muted">调用方 → 提供方</small><span>{{ externalApiDetail.fromName || '未登记' }} → {{ externalApiDetail.toName || '未登记' }}</span></div>
+          <div class="ad-field-row"><small class="muted">接口 ID</small><span>{{ externalApiDetail.apiId || '未登记' }}</span></div>
+          <div class="ad-field-row"><small class="muted">契约来源</small><span>{{ externalApiDetail.sourceText }}</span></div>
+          <div class="small muted" style="margin-top: 8px">未在本 PBC 投影里登记的字段不补造，保持「未登记 / 判不了」。</div>
+        </article>
       </section>
 
       <!-- 6. 事件清单 -->
@@ -1301,6 +1283,7 @@ function onErResize() { nextTick(computeErEdges); }
           <button type="button" class="btn tiny primary" :disabled="readonly" data-testid="ad-add-event" @click="openEdit('event', null)">＋ 新增事件</button>
           <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-add-sub" @click="openEdit('event', null, 'sub')">＋ 订阅</button>
         </div>
+        <template v-if="!externalEventDetail">
         <div class="ad-catalog">
           <div class="ad-directory" data-testid="ad-event-catalog">
             <div class="dir-group">
@@ -1345,6 +1328,7 @@ function onErResize() { nextTick(computeErEdges); }
           </div>
           <article v-if="selectedEvent" class="ad-detail" data-testid="ad-event-detail" :data-topic="selectedEvent.topic || ''">
             <div class="row wrap" style="gap: 6px">
+              <button v-if="archReturn" type="button" class="btn tiny" data-testid="ad-arch-back" @click="backToArch">← 返回 PBC 架构</button>
               <b>{{ selectedEvent.name || selectedEvent.topic || selectedEvent.id }}</b>
               <span class="spacer" style="flex: 1" />
               <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-event-edit" @click="openEdit('event', selectedEvent)">编辑</button>
@@ -1376,6 +1360,22 @@ function onErResize() { nextTick(computeErEdges); }
           </article>
           <div v-else class="ad-detail small muted">尚未登记事件，可从右上角新增。</div>
         </div>
+        </template>
+        <article v-else class="ad-detail" data-testid="ad-event-detail" :data-topic="externalEventDetail.topic">
+          <div class="row wrap" style="gap: 6px">
+            <button type="button" class="btn tiny" data-testid="ad-arch-back" @click="backToArch">← 返回 PBC 架构</button>
+            <b>{{ externalEventDetail.name }}</b>
+            <span class="spacer" style="flex: 1" />
+          </div>
+          <div class="ad-field-row"><small class="muted">事件名称</small><span>{{ externalEventDetail.name }}</span></div>
+          <div class="ad-field-row"><small class="muted">Topic</small><span>{{ externalEventDetail.topic }}</span></div>
+          <div class="ad-field-row"><small class="muted">方向</small><span>{{ externalEventDetail.direction }}</span></div>
+          <div class="ad-field-row"><small class="muted">发布方</small><span>{{ externalEventDetail.producer }}</span></div>
+          <div class="ad-field-row"><small class="muted">消费方</small><span>{{ externalEventDetail.consumer }}</span></div>
+          <div class="ad-field-row"><small class="muted">Payload</small><span>{{ externalEventDetail.payload }}</span></div>
+          <div class="ad-field-row"><small class="muted">事件 ID</small><span>{{ externalEventDetail.eventId }}</span></div>
+          <div class="small muted" style="margin-top: 8px">{{ externalEventDetail.sourceText }}</div>
+        </article>
       </section>
 
       <!-- 7. 时序：系统层（端 → 服务 → 跨域）+ 域内层（服务 → 存储 / 消息） -->
@@ -1629,6 +1629,7 @@ function onErResize() { nextTick(computeErEdges); }
 .ad-pbc { min-width: 0; color: var(--ad-ink, var(--tx-2)); }
 .ad-pbc button { font-family: inherit; }
 .ad-pbc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+.ad-pbc-head .ad-pbc-back { flex: 0 0 auto; margin-right: 2px; }
 .ad-pbc-head h3 { font-size: 19px; color: var(--ad-ink, var(--tx-2)); font-weight: 650; }
 .ad-pbc-strip {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -1671,58 +1672,6 @@ function onErResize() { nextTick(computeErEdges); }
 .ad-pbc-tab.on { background: transparent; color: var(--ad-accent, #c45120); border-bottom-color: var(--ad-accent, #c45120); font-weight: 600; }
 .ad-sec { min-width: 0; font-size: 13px; }
 .ad-pbc .small { font-size: 12px; }
-.pbc-topology {
-  border: 1px solid var(--ad-line, var(--line-e));
-  border-radius: 10px;
-  padding: 16px;
-  background: var(--ad-wash, var(--bg-inset));
-}
-.topo-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
-.topo-head h4 { margin: 2px 0 0; font-size: 16px; color: var(--ad-ink, var(--tx-2)); }
-.topo-head small { font-size: 12px; color: var(--ad-dim, var(--tx-7)); }
-.topo-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
-  grid-template-areas: "north east" "core east" "south south";
-  gap: 12px;
-}
-.topo-zone {
-  border: 1px solid var(--ad-line, var(--line-e));
-  border-radius: 8px;
-  background: var(--ad-paper, var(--bg-card));
-  overflow: hidden;
-  min-width: 0;
-}
-.topo-zone.north { grid-area: north; }
-.topo-zone.core { grid-area: core; }
-.topo-zone.east { grid-area: east; }
-.topo-zone.south { grid-area: south; }
-.topo-zone > header {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 9px 12px; background: var(--ad-ice, var(--bg-inset));
-  border-bottom: 1px solid var(--ad-line, var(--line-e));
-  color: var(--ad-ink, var(--tx-2));
-}
-.topo-zone > header b { font-size: 12.5px; }
-.topo-zone > header small { margin-right: auto; color: var(--ad-dim, var(--tx-7)); font-size: 11.5px; }
-.topo-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 9px; padding: 10px; }
-.topo-services { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 9px; padding: 10px; }
-.topo-card {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
-  text-align: left; padding: 10px 12px; border: 1px solid var(--ad-line, var(--line-e)); border-radius: 7px;
-  background: var(--ad-paper, var(--bg-card)); color: var(--ad-ink, var(--tx-2)); cursor: pointer; min-width: 0;
-}
-.topo-card:hover { border-color: var(--ad-accent, #c45120); }
-.topo-card.svc { border-top: 2px solid var(--ad-accent, #c45120); }
-.topo-card strong { font-size: 13px; color: var(--ad-ink, var(--tx-2)); }
-.topo-card small, .topo-card span, .topo-card em { font-size: 12px; color: var(--ad-dim, var(--tx-7)); font-style: normal; }
-.topo-card i { font-style: normal; font-size: 11px; color: var(--ad-blue, var(--tx-6)); }
-.topo-empty { padding: 10px; color: var(--ad-dim, var(--tx-7)); font-size: 12px; }
-.topo-resources { display: flex; flex-wrap: wrap; gap: 9px; padding: 12px; }
-.topo-resources > span {
-  padding: 7px 10px; border-radius: 6px; background: var(--ad-ice, var(--bg-inset));
-  color: var(--ad-blue, var(--tx-4)); font-size: 12px;
-}
 .legend4 { gap: 10px; align-items: center; margin: 4px 0 8px; font-size: 12px; }
 .legend4 span { border-left: 5px solid var(--tone); padding: 0 9px; }
 .legend4 .tone0 { --tone: #dc6797; }
@@ -1888,7 +1837,6 @@ function onErResize() { nextTick(computeErEdges); }
   white-space: pre-wrap;
 }
 @media (max-width: 820px) {
-  .topo-grid { grid-template-columns: 1fr; grid-template-areas: "north" "core" "east" "south"; }
   .ad-catalog { grid-template-columns: 1fr; }
   .ad-directory { border-right: 0; border-bottom: 1px solid var(--ad-line, var(--line-e)); }
   .ad-detail { padding: 14px; }
@@ -1896,7 +1844,6 @@ function onErResize() { nextTick(computeErEdges); }
   .ad-field-row { grid-template-columns: 1fr; gap: 3px; }
   .ad-drawer { width: 100vw; max-width: 100vw; border-left: 0; padding: 14px; }
   .er-board { overflow-x: auto; }
-  .pbc-topology { padding: 10px; }
   .ad-pbc-tabs { gap: 16px; }
 }
 </style>

@@ -93,83 +93,120 @@ async function main() {
     assert.equal(wrote.status(), 201, await wrote.text());
     console.log('PASS 项目、三个单元与 AD 契约通过真实接口建好');
 
-    // 2. 进方案页的 AD：系统层图必须画出来。
+    // 2. 进方案页的 AD：PBC AD 默认是 PBC 架构边界系统图；旧的治理/文档并列入口已移除。
     await page.goto(`/?view=plan&unit=${unit}&project=${proj}&artifact=ad`, { waitUntil: 'domcontentloaded' });
-    // Gitee #IL4HNO：方案 · AD 默认是 PBC AD；原有设计视图移到页内「治理」子页，能力保留。
-    await page.locator('[data-testid="ad-unit-tab-governance"]').click();
-    const card = page.locator('[data-testid="ad-design"]');
-    await card.waitFor();
-    await card.locator('[data-testid="ad-tab-system"]').click();
-    const diag = card.locator('[data-testid="ad-system-diagram"]');
-    await diag.locator('svg').waitFor();
-
-    // 计数字样来自同一份图源：3 个 PBC、3 个端、2 条东西向、2 条事件。
-    const sysText = (await card.locator('[data-testid="ad-system-text"]').textContent()).trim();
-    assert.match(sysText, /3 个 PBC/, sysText);
-    assert.match(sysText, /3 个端/, sysText);
-    assert.match(sysText, /2 条东西向/, sysText);
-    assert.match(sysText, /2 条事件/, sysText);
-
-    // 3. 端节点：三个中文角色各是一个节点（原先三个都塌成 end____）。
-    const nodeInfo = await diag.evaluate((el) => [...el.querySelectorAll('svg g.node')].map((g) => ({
-      id: g.getAttribute('id') || '',
-      text: (g.textContent || '').trim(),
-      pbc: g.getAttribute('data-ad-pbc') || '',
-      cursor: g.style.cursor || '',
-    })));
-    const endNodes = nodeInfo.filter((n) => /-flowchart-end_\d+-\d+$/.test(n.id));
-    assert.equal(endNodes.length, 3, '三个端要画成三个节点：' + JSON.stringify(endNodes));
+    const pbcAd = page.locator('[data-testid="ad-pbc-ad"]');
+    await pbcAd.waitFor();
+    assert.equal(await page.locator('[data-testid="ad-unit-tabs"]').count(), 0, 'PBC 下钻不再有治理/文档并列入口');
+    assert.equal(await page.locator('[data-testid="ad-design"]').count(), 0, '不再渲染旧治理面板');
+    const topo = pbcAd.locator('[data-testid="ad-pbc-topology"]');
+    await topo.waitFor();
+    const boundary = pbcAd.locator('[data-testid="ad-arch-boundary"]');
+    await boundary.waitFor();
+    assert.ok((await boundary.textContent()).includes('报修服务'), '本 PBC 服务节点应在边界内');
+    // 3. 端节点：三个中文角色各自是边界外的独立节点（不再塌成一个）。
+    const callers = await pbcAd.locator('[data-testid="ad-arch-caller"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-caller')));
+    assert.equal(callers.length, 3, '三个端各是独立外部节点：' + JSON.stringify(callers));
     for (const who of ['承包商', '质检员', '监理方']) {
-      assert.ok(endNodes.some((n) => n.text === who), '端节点缺 ' + who + '：' + JSON.stringify(endNodes));
+      assert.ok(callers.includes(who), '北向调用端缺 ' + who + '：' + JSON.stringify(callers));
     }
-    console.log('PASS 三个中文端各成一个节点：' + endNodes.map((n) => n.text).join('、'));
-
-    // 4. 东西向与事件：图源里有，渲染后的边也在（边数与图源一致）。
-    const src = await card.locator('.ad-pre').first().textContent();
-    assert.ok(src.includes('GET /api/dispatch/pending'), '东西向接口要进图源：\n' + src);
-    assert.ok(src.includes('repair.submitted'), '事件 topic 要进图源：\n' + src);
-    const edgePaths = await diag.evaluate((el) => el.querySelectorAll('svg .flowchart-link').length);
-    assert.ok(edgePaths >= 2 + 2 + 3, '渲染后的边数不对：' + edgePaths);
-    // 事件边真的画成了边：渲染后的边标签里有 topic（pub / sub 分写时也必须画出来）。
-    const labels = await diag.evaluate((el) => [...el.querySelectorAll('svg .edgeLabel')]
-      .map((l) => (l.textContent || '').trim()));
-    for (const topic of ['repair.submitted', 'repair.dispatched']) {
-      assert.ok(labels.some((t) => t.includes(topic)), '渲染后的边标签缺 ' + topic + '：' + JSON.stringify(labels));
+    const northLabels = await pbcAd.locator('[data-testid="ad-arch-north-api"]').evaluateAll((els) => els.map((el) => ({
+      text: (el.querySelector('.edge-text')?.textContent || '').trim(),
+      full: (el.textContent || '').trim(),
+      from: el.getAttribute('data-from'),
+      path: el.getAttribute('data-path'),
+      label: el.getAttribute('data-label'),
+    })));
+    assert.equal(northLabels.length, 3, '3 条北向接口连线');
+    for (const [name, path] of [['提交报修', '/api/repair/submit'], ['验收查询', '/api/repair/status'], ['监理签认', '/api/repair/sign']]) {
+      const e = northLabels.find((x) => x.text === name);
+      assert.ok(e, '北向连线线上只标接口名 ' + name + '：' + JSON.stringify(northLabels));
+      assert.equal(e.path, path, '连线对应接口路径');
+      assert.ok(e.full.includes(path), '无障碍/详情文本保留路径');
     }
-    await shot('01-system-diagram');
-    console.log('PASS 东西向与事件进系统图，渲染出 ' + edgePaths + ' 条边，事件标签：' + labels.filter((t) => t.includes('repair.')).join('、'));
+    console.log('PASS 三个中文端各成边界外节点，北向 3 条连线只标接口名且对应具体接口');
 
-    // 5. 点 PBC 节点下钻：必须切到 PBC 下钻并选中该 PBC。
-    const pbcNode = diag.locator('svg g.node[data-ad-pbc="PBC-002"]').first();
-    await pbcNode.waitFor();
-    assert.equal(await pbcNode.evaluate((g) => g.style.cursor), 'pointer', 'PBC 节点要有可点光标');
-    await pbcNode.click();
+    // 4. 点连线标签进接口详情并可返回。
+    await pbcAd.locator('[data-testid="ad-arch-north-api"]').filter({ hasText: '提交报修' }).first().click();
+    const apiDetail = pbcAd.locator('[data-testid="ad-api-detail"]');
+    await apiDetail.waitFor();
+    const apiDetailText = await apiDetail.textContent();
+    assert.ok(apiDetailText.includes('/api/repair/submit') && apiDetailText.includes('提交报修'), '接口详情应是提交报修 /api/repair/submit：' + apiDetailText.slice(0, 120));
+    assert.ok(await pbcAd.locator('[data-testid="ad-arch-back"]').count(), '接口详情带返回 PBC 架构入口');
+    await pbcAd.locator('[data-testid="ad-arch-back"]').click();
+    await topo.waitFor();
+    console.log('PASS 连线标签进入正确接口详情并可返回 PBC 架构');
+
+    // 5. 切到 PBC-002：东西向依赖 PBC 在边界外，方向按真实调用方→提供方；事件在清单中保留真实 topic。
+    await pbcAd.locator('[data-testid="ad-pbc-select"]').filter({ hasText: '派单调度' }).first().click();
     await page.waitForFunction(() => {
-      const on = document.querySelector('[data-testid="ad-design"] .ad-tab.on');
-      return on && on.textContent.trim() === 'PBC 下钻';
+      const h = document.querySelector('.ad-pbc-head h3');
+      return h && h.textContent.includes('派单调度');
     });
-    const pbcTitle = (await card.locator('[data-testid="ad-pbc-title"]').textContent()).trim();
-    assert.ok(pbcTitle.startsWith('派单调度'), '点 PBC-002 应选中「派单调度」：' + pbcTitle);
-    await shot('02-pbc-after-node-click');
-    console.log('PASS 点 PBC 节点切到 PBC 下钻：' + pbcTitle.slice(0, 20));
+    await topo.waitFor();
+    assert.ok((await pbcAd.locator('[data-testid="ad-arch-boundary"]').textContent()).includes('调度服务'), '切到 PBC-002 后边界内应是调度服务');
+    const externals = await pbcAd.locator('[data-testid="ad-arch-external"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-external')));
+    assert.ok(externals.includes('报修受理') && externals.includes('归档通知'), '东西向依赖 PBC 应在边界外：' + JSON.stringify(externals));
+    const eastLabels = await pbcAd.locator('[data-testid="ad-arch-east-api"], [data-testid="ad-arch-outbound-api"]').evaluateAll((els) => els.map((el) => ({
+      testid: el.getAttribute('data-testid'),
+      text: (el.querySelector('.edge-text')?.textContent || '').trim(),
+      from: el.getAttribute('data-from'),
+      to: el.getAttribute('data-to'),
+      path: el.getAttribute('data-path'),
+      label: el.getAttribute('data-label'),
+    })));
+    const takePending = eastLabels.find((x) => x.label === '取待派工单');
+    assert.ok(takePending, '东西向接口取待派工单应进图：' + JSON.stringify(eastLabels));
+    assert.equal(takePending.path, '/api/dispatch/pending');
+    assert.equal(takePending.from, '报修受理');
+    assert.equal(takePending.to, '派单调度');
+    const archiveReceipt = eastLabels.find((x) => x.label === '归档回执');
+    assert.ok(archiveReceipt, '跨 PBC 调用归档回执应进图：' + JSON.stringify(eastLabels));
+    assert.equal(archiveReceipt.from, '派单调度');
+    assert.equal(archiveReceipt.to, '归档通知');
+    // 点东西向接口连线进详情并可返回。
+    await pbcAd.locator('[data-testid="ad-arch-east-api"]').filter({ hasText: '取待派工单' }).first().click();
+    await apiDetail.waitFor();
+    assert.ok((await apiDetail.textContent()).includes('/api/dispatch/pending'), '东西向接口详情应对应 POST/GET 路径');
+    await pbcAd.locator('[data-testid="ad-arch-back"]').click();
+    await topo.waitFor();
+    // 事件流向：订阅/发布真实 topic 保留，点入事件详情可返回。
+    const subRows = await pbcAd.locator('[data-testid="ad-arch-east-sub"]').evaluateAll((els) => els.map((el) => ({
+      topic: el.getAttribute('data-topic'), producer: el.getAttribute('data-producer'), text: el.textContent,
+    })));
+    assert.ok(subRows.some((x) => x.topic === 'repair.submitted' && x.producer === '报修受理'), 'PBC-002 订阅 repair.submitted 应解析来自报修受理：' + JSON.stringify(subRows));
+    const outRows = await pbcAd.locator('[data-testid="ad-arch-event-outbound"]').evaluateAll((els) => els.map((el) => ({
+      topic: el.getAttribute('data-topic'), consumer: el.getAttribute('data-consumer'), text: el.textContent,
+    })));
+    assert.ok(outRows.some((x) => x.topic === 'repair.dispatched' && x.consumer === '归档通知'), 'PBC-002 发布 repair.dispatched 流向归档通知：' + JSON.stringify(outRows));
+    await pbcAd.locator('[data-testid="ad-arch-east-sub"]').filter({ hasText: 'repair.submitted' }).first().click();
+    const evDetail = pbcAd.locator('[data-testid="ad-event-detail"]');
+    await evDetail.waitFor();
+    assert.ok((await evDetail.textContent()).includes('repair.submitted'), '事件详情显示真实 topic');
+    await pbcAd.locator('[data-testid="ad-arch-back"]').click();
+    await topo.waitFor();
+    await shot('01-pbc-boundary-diagram');
+    console.log('PASS 东西向 PBC/系统在边界外、方向真实、事件 topic 保留、详情可返回');
 
-    // 6. 四色概念：四个节点填色互不相同。
-    await card.locator('[data-testid="ad-tab-concept"]').click();
-    const concept = card.locator('[data-testid="ad-concept-diagram"]');
-    await concept.locator('svg').waitFor();
-    const fills = await concept.evaluate((el) => [...el.querySelectorAll('svg g.node')].map((g) => {
-      const r = g.querySelector('rect');
-      const m = r && /fill:([^;!]+)/.exec(r.getAttribute('style') || '');
-      return { text: (g.textContent || '').trim(), fill: m ? m[1].trim() : '' };
+    // 6. 四色概念：整体 AD 概念模型里四个概念颜色语义互不相同。
+    await page.goto(`/?view=ad&project=${proj}`, { waitUntil: 'domcontentloaded' });
+    await page.locator('[data-testid="ad-overview"]').waitFor();
+    await page.locator('[data-testid="ad-overview-tab-concept"]').click();
+    const concept = page.locator('[data-testid="ad-concept-graph"]');
+    await concept.waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="ad-overview-concept-item"]').length === 4);
+    const fills = await concept.locator('[data-testid="ad-overview-concept-item"]').evaluateAll((els) => els.map((el) => {
+      const cs = getComputedStyle(el);
+      return { text: el.querySelector('b')?.textContent || el.textContent, color: el.getAttribute('data-color'), border: cs.borderLeftColor, bg: cs.backgroundColor };
     }));
-    const distinct = new Set(fills.map((f) => f.fill).filter(Boolean));
     assert.equal(fills.length, 4, '四个概念要画四个节点：' + JSON.stringify(fills));
-    assert.equal(distinct.size, 4, '四色填色必须互不相同：' + JSON.stringify(fills));
-    await shot('03-concept-colors');
-    console.log('PASS 四色概念填色互不相同：' + fills.map((f) => f.text + '=' + f.fill).join(' / '));
+    assert.equal(new Set(fills.map((f) => f.border)).size, 4, '四个概念的色彩语义必须互不相同：' + JSON.stringify(fills));
+    assert.equal(new Set(fills.map((f) => f.bg)).size, 4, '四个概念底色互不相同：' + JSON.stringify(fills));
+    await shot('02-concept-colors');
+    console.log('PASS 四色概念互不相同：' + fills.map((f) => f.text + '=' + f.border).join(' / '));
 
     assert.deepEqual(errors, [], '页面不应有脚本错误：' + errors.join(' | '));
-    console.log('ALL PASS 系统图与原型对齐（东西向、事件、端节点、四色、点节点下钻）');
+    console.log('ALL PASS PBC 架构边界系统图与原型对齐（边界/端节点/东西向/事件/详情返回/四色）');
   } finally {
     await browser.close();
   }

@@ -306,24 +306,62 @@ async function main() {
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="ad-overview-pbc"]').length === 5);
     console.log('PASS 下钻后浏览器后退/前进保持项目 AD 原视图与下钻视图');
 
-    // ---------- 3. 概念模型图 ----------
+    // ---------- 3. 概念模型图（按原型：5 域 3 上 2 下 + 左下跨域事件 + 四色/语义/详情/下钻） ----------
     await page.locator('[data-testid="ad-overview-tab-concept"]').click();
     await page.locator('[data-testid="ad-concept-graph"]').waitFor();
     const groupCount = await page.locator('[data-testid="ad-concept-group"]').count();
     assert.equal(groupCount, 5, '5 个限界上下文分区');
-    const collapsed = await page.locator('[data-testid="ad-concept-group-toggle"]').evaluateAll((els) => els.every((el) => el.getAttribute('aria-expanded') === 'false'));
-    assert.equal(collapsed, true, '37 个概念时分区默认折叠');
+    const conceptLegend = await page.locator('[data-testid="ad-concept-graph"] .legend4').textContent();
+    for (const word of ['时标与凭证', '角色', '参与方、地点与物品', '描述']) {
+      assert.ok(conceptLegend.includes(word), '四色图例应含 ' + word + '：' + conceptLegend);
+    }
+    const expandedAll = await page.locator('[data-testid="ad-concept-group-toggle"]').evaluateAll((els) => els.every((el) => el.getAttribute('aria-expanded') === 'true'));
+    assert.equal(expandedAll, true, '概念模型分区默认全部展开（原型不做折叠）');
     assert.equal(await page.locator('[data-testid="ad-overview-concept-item"]').count(), 37, '37 张概念卡片都在投影里');
-    const relRows = await page.locator('[data-testid="ad-overview-concept-relation"]').count();
-    assert.equal(relRows, 31, '31 条概念关系');
-    const relText = await page.locator('[data-testid="ad-overview-concept-relations"]').textContent();
-    assert.ok(relText.includes('承载') && relText.includes('1:N'), '关系标注关系名与基数：' + relText.slice(0, 120));
-    const tradeGroup = page.locator('[data-testid="ad-concept-group"]').filter({ hasText: '交易域上下文' }).first();
-    await tradeGroup.locator('[data-testid="ad-concept-group-toggle"]').click();
-    await tradeGroup.locator('[data-testid="ad-overview-concept-item"]').filter({ hasText: '订单' }).first().waitFor();
-    const edgeWithin = await tradeGroup.locator('[data-testid="ad-concept-edge"]').count();
-    assert.ok(edgeWithin >= 1, '展开后有可点选关系边');
-    await tradeGroup.locator('[data-testid="ad-overview-concept-item"]').filter({ hasText: /^订单/ }).first().click();
+    const visibleNodes = await page.locator('[data-testid="ad-overview-concept-item"]').evaluateAll((els) => els.every((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 20 && r.height > 20;
+    }));
+    assert.equal(visibleNodes, true, '37 个概念节点在画布上都可见（非隐藏折叠）');
+    const groupRects = await page.locator('[data-testid="ad-concept-group"]').evaluateAll((els) => els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { text: el.textContent, x: r.x, y: r.y, w: r.width, h: r.height };
+    }));
+    const topRow = groupRects.filter((g) => Math.abs(g.y - Math.min(...groupRects.map((x) => x.y))) < 4);
+    const bottomRow = groupRects.filter((g) => Math.abs(g.y - Math.min(...groupRects.map((x) => x.y))) >= 4);
+    assert.equal(topRow.length, 3, '上排 3 个域：' + JSON.stringify(groupRects.map((g) => g.text.slice(0, 12))));
+    assert.equal(bottomRow.length, 2, '下排 2 个域 + 左下跨域事件面板');
+    for (let i = 0; i < groupRects.length; i++) {
+      for (let j = i + 1; j < groupRects.length; j++) {
+        const a = groupRects[i], b = groupRects[j];
+        const overlap = !(a.x + a.w <= b.x + 1 || b.x + b.w <= a.x + 1 || a.y + a.h <= b.y + 1 || b.y + b.h <= a.y + 1);
+        assert.equal(overlap, false, '域分组不应重叠：' + a.text.slice(0, 8) + ' / ' + b.text.slice(0, 8));
+      }
+    }
+    const edgeCount = await page.locator('[data-testid="ad-concept-edge"]').count();
+    assert.equal(edgeCount, 31, '31 条概念关系都画成可点选连线');
+    const edgeLabelCount = await page.locator('[data-testid="ad-concept-edge-label"]').count();
+    assert.equal(edgeLabelCount, 31, '31 条关系标签单独成层，可逐个点开');
+    const edgeTexts = await page.locator('[data-testid="ad-concept-edge-label"] text').allTextContents();
+    assert.ok(edgeTexts.some((t) => t.includes('承载 · 1:N')), '关系连线标注语义与基数：' + edgeTexts.slice(0, 8).join(' / '));
+    assert.ok(edgeTexts.some((t) => t.includes('提交 · 1:N') && !t.includes('关系')), '关系标签应是具体语义而不是泛化的「关系」');
+    const arcCount = await page.locator('[data-testid="ad-concept-flow-arc"]').count();
+    assert.equal(arcCount, 7, '7 组跨域事件方向弧（11 条事件按生产域→消费域归并）');
+    const flowPanel = page.locator('[data-testid="ad-overview-concept-flows"]');
+    await flowPanel.waitFor();
+    assert.equal(await flowPanel.locator('button').count(), 11, '左下跨域事件面板列出 11 条真实事件');
+    const flowText = await flowPanel.textContent();
+    for (const word of ['投放域', '交易域', '履约域', '会员域', '供应链域', 'lead.captured.v1', 'trade.order.paid.v1']) {
+      assert.ok(flowText.includes(word), '跨域事件面板应含 ' + word);
+    }
+    const relDetails = page.locator('[data-testid="ad-overview-concept-relations"]');
+    assert.equal(await relDetails.locator('[data-testid="ad-overview-concept-relation"]').count(), 31, '31 条概念关系清单保留');
+    const relText = await relDetails.textContent();
+    assert.ok(relText.includes('承载') && relText.includes('1:N'), '关系清单包含关系语义与基数：' + relText.slice(0, 120));
+    // 概念详情：点击交易域的「订单」概念
+    const tradeGroup = page.locator('[data-testid="ad-concept-group"]').filter({ hasText: '交易域' }).first();
+    await tradeGroup.waitFor();
+    await page.locator('[data-testid="ad-overview-concept-item"]').filter({ hasText: /^订单/ }).first().click();
     const drawer = page.locator('[data-testid="ad-overview-concept-drawer"]');
     await drawer.waitFor();
     const drawerText = await drawer.textContent();
@@ -332,8 +370,35 @@ async function main() {
     }
     await shot('02-overview-concept-expanded');
     await page.locator('[data-testid="ad-concept-drawer-close"]').click();
-    console.log('PASS 概念模型：四色语义/限界上下文分区、默认折叠可展开、关系名与基数、点击概念查看定义/来源/关联对象');
-
+    // 关系详情：点击交易域内一条关系连线
+    const tradeEdge = page.locator('[data-testid="ad-concept-edge-label"][data-from^="md20-trade#"]').filter({ hasText: '提交 · 1:N' }).first();
+    await tradeEdge.locator('text').click();
+    const relDrawer = page.locator('[data-testid="ad-overview-concept-relation-drawer"]');
+    await relDrawer.waitFor();
+    const relDrawerText = await relDrawer.textContent();
+    for (const word of ['关系语义', '基数', '1:N', '起点', '终点', '客户', '订单']) {
+      assert.ok(relDrawerText.includes(word), '关系抽屉应包含 ' + word + '：' + relDrawerText.slice(0, 200));
+    }
+    await page.locator('[data-testid="ad-concept-relation-drawer-close"]').click();
+    // 跨域事件详情：点击左下事件面板第一条
+    await flowPanel.locator('button').first().click();
+    const flowDrawer = page.locator('[data-testid="ad-overview-concept-flow-drawer"]');
+    await flowDrawer.waitFor();
+    assert.ok((await flowDrawer.textContent()).includes('发布方') && (await flowDrawer.textContent()).includes('消费方'), '事件抽屉显示方向双方');
+    await page.locator('[data-testid="ad-concept-flow-drawer-close"]').click();
+    // 下钻入口：点击交易域标题进入 PBC AD 的领域模型
+    await tradeGroup.locator('[data-testid="ad-concept-group-toggle"]').click();
+    await page.locator('[data-testid="ad-pbc-ad"]').waitFor();
+    await page.waitForFunction(() => {
+      const on = document.querySelector('.ad-pbc-tab.on');
+      return on && on.textContent.includes('领域模型');
+    });
+    await page.locator('[data-testid="ad-domain-board"]').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('view'), 'plan', '概念域分组下钻进入 plan PBC AD');
+    await page.locator('[data-testid="ad-back-overview"]').click();
+    await page.locator('[data-testid="ad-overview-pbc"]').first().waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="ad-overview-pbc"]').length === 5);
+    console.log('PASS 概念模型：5 域 3 上 2 下布局、37 节点/31 关系连线、四色语义与关系基数、跨域事件面板/弧、概念/关系/事件详情、域名下钻 PBC AD 领域模型');
     // ---------- 4. 跨域运行时序 ----------
     await page.locator('[data-testid="ad-overview-tab-sequence"]').click();
     await page.locator('[data-testid="ad-overview-sequence-body"]').waitFor();

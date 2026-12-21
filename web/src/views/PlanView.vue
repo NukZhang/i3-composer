@@ -2,7 +2,6 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import DocmostEditor from '../components/DocmostEditor.vue';
-import ADDesignPanel from '../components/ADDesignPanel.vue';
 import PBCADPanel from '../components/PBCADPanel.vue';
 import { S, refresh, currentUnit, unitKind, currentAgent, toast } from '../store.js';
 import { api } from '../api.js';
@@ -28,10 +27,8 @@ const unit = computed(() => currentUnit() || {});
 const kind = computed(() => unitKind());
 const agent = computed(() => currentAgent());
 const editing = computed(() => S.planTab !== 'history');
-// AD 子页（Gitee #IL4HNO）：默认 PBC AD 视图；文档编辑器与治理降为同页次要入口。
-const adSub = ref('pbc');
-watch(() => S.pbcId, () => { adSub.value = 'pbc'; });
-watch(() => S.editArt, (v) => { if (v === 'ad') adSub.value = 'pbc'; });
+// AD 下钻只保留 PBC AD 一个主视图；旧「治理 / 文档与版本」子页入口已移除，
+// 底层账本记录与授权/编辑/回退能力保留在 PBC AD 与后端接口中。
 const ws = computed(() => drafts(versions.value));
 const stale = computed(() => staleList(versions.value));
 const head = computed(() => commits.value[0] || null);
@@ -52,6 +49,10 @@ const dirty = ref(false);
 const reading = ref('');
 const readText = ref('');
 const readMeta = ref(null);
+// readStructure 是正在阅读的那一版的结构结论；不在阅读态时为 null。
+// 必须在下面 watch({immediate:true}) 之前声明：回调里的 backToLatest() 会在 setup 阶段同步写入它，
+// 声明在 watch 之后会触发 TDZ（ReferenceError: Cannot access '...' before initialization）。
+const readStructure = ref(null);
 const uploadInput = ref(null);
 
 // 切换制品 / 换单元时才强制回到「编辑最新版」。
@@ -139,9 +140,6 @@ async function openVersion(v) {
   // 而不是继续显示最新版——否则「正文是 1.0.1、结构是 1.0.3」会被读成一份契约。
   await loadReadStructure();
 }
-
-// readStructure 是正在阅读的那一版的结构结论；不在阅读态时为 null。
-const readStructure = ref(null);
 
 async function loadReadStructure() {
   if (!isAD.value || !reading.value) {
@@ -638,31 +636,17 @@ onUnmounted(stopAIPoll);
   </template>
 
   <template v-else>
-    <div v-if="isAD" class="ptabs ad-subtabs" data-testid="ad-unit-tabs">
-      <button type="button" class="btn small ad-back-link" data-testid="ad-back-overview" title="返回项目级整体 AD 视图（浏览器后退同样保留原视图）" @click="S.view = 'ad'">← 返回项目 AD</button>
-      <div class="ptab" :class="{ on: adSub === 'pbc' }" data-testid="ad-unit-tab-pbc" @click="adSub = 'pbc'">PBC AD</div>
-      <div class="ptab" :class="{ on: adSub === 'governance' }" data-testid="ad-unit-tab-governance" @click="adSub = 'governance'">治理（授权 / 评测 / 决策）</div>
-      <div class="ptab" :class="{ on: adSub === 'doc' }" data-testid="ad-unit-tab-doc" @click="adSub = 'doc'">文档与版本</div>
-      <div class="spacer" />
-      <span class="small muted">下钻默认进入 PBC AD；文档编辑器、版本线与结构抽取在「文档与版本」保留</span>
-    </div>
     <PBCADPanel
-      v-if="isAD && adSub === 'pbc'"
+      v-if="isAD"
       :unit="S.pbcId"
       :project="S.projId"
       :readonly="!!reading || !canWriteDoc"
       :brd-versions="brdVersions"
       :brd-version="brdVersion"
+      :initial-tab="S.adPbcTab"
+      @tab-applied="S.adPbcTab = ''"
     />
-    <ADDesignPanel
-      v-if="isAD && adSub === 'governance'"
-      :unit="S.pbcId"
-      :project="S.projId"
-      :readonly="!!reading || !canWriteDoc"
-      :brd-versions="brdVersions"
-      :brd-version="brdVersion"
-    />
-    <template v-if="!isAD || adSub === 'doc'">
+    <template v-if="!isAD">
     <div class="card">
       <div class="ch">
         <span v-html="icon('doc')" /><h3>{{ ART[S.editArt].n }} · 文档</h3><span class="spacer" />
@@ -988,24 +972,4 @@ onUnmounted(stopAIPoll);
 .ws.ad-ws > .row .small { font-size: 11px; }
 .ad-top-tabs { margin-bottom: 0; min-height: 0; }
 .ad-top-tabs .ptab { padding: 3px 9px; font-size: 11.5px; }
-.ad-subtabs {
-  border-bottom: 1px solid var(--ad-line, var(--line-1));
-  margin-bottom: 8px; gap: 16px; padding-bottom: 0; min-height: 0;
-}
-.ad-subtabs .ad-back-link {
-  border: 0; background: transparent; color: var(--ad-accent, #c45120);
-  padding: 3px 2px; margin-right: 4px; font-size: 11.5px;
-}
-.ad-subtabs .ad-back-link:hover { text-decoration: underline; color: var(--ad-accent, #c45120); }
-.ad-subtabs .ptab {
-  padding: 4px 1px; font-size: 12px; color: var(--ad-dim, var(--tx-7));
-  border-bottom: 2px solid transparent; margin-bottom: -1px;
-}
-.ad-subtabs .ptab.on { color: var(--ad-accent, #c45120); border-bottom-color: var(--ad-accent, #c45120); font-weight: 600; }
-.ad-subtabs > .small.muted { font-size: 11px; color: var(--ad-dim, var(--tx-8)); }
-@media (max-width: 820px) {
-  .ad-subtabs { gap: 12px; }
-  .ad-subtabs > .small.muted { display: none; }
-  .ad-unitbar { display: none; }
-}
 </style>

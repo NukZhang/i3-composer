@@ -1,0 +1,152 @@
+[
+  {
+    "stage": "A",
+    "state": "finished",
+    "at": "2026-12-21T04:01:27Z",
+    "promptVersion": "a-2026-12-1",
+    "schemaId": "ad-stage-a-output/v1",
+    "skillVersion": "1.0.5",
+    "skillDigest": "sha256:4fb4e956683ae41f",
+    "issues": [
+      {
+        "code": "ACTOR_UNRESOLVED",
+        "path": "brd:line-98",
+        "severity": "warn",
+        "text": "第 98 行的动作句里出现执行者「业务人员」，但角色章节没有登记它",
+        "hint": "在「角色/参与方」章节补上这个角色；若它其实是业务实体而不是人，改成主谓明确的人称写法"
+      },
+      {
+        "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+        "path": "brd:line-106",
+        "severity": "confirm",
+        "text": "第 106 行提到验收/审批，但没有写明由谁负责",
+        "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+      },
+      {
+        "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+        "path": "brd:line-132",
+        "severity": "confirm",
+        "text": "第 132 行提到验收/审批，但没有写明由谁负责",
+        "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+      },
+      {
+        "code": "BRD_SECTION_UNKNOWN",
+        "path": "sections[10]",
+        "severity": "warn",
+        "text": "章节《6.4 服务后持续经营》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+        "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+      },
+      {
+        "code": "BRD_SECTION_UNKNOWN",
+        "path": "sections[11]",
+        "severity": "warn",
+        "text": "章节《6.5 复购与权益使用》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+        "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+      },
+      {
+        "code": "BRD_SECTION_UNKNOWN",
+        "path": "sections[12]",
+        "severity": "warn",
+        "text": "章节《6.6 供应与可兑现性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+        "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+      },
+      {
+        "code": "BRD_SECTION_UNKNOWN",
+        "path": "sections[1]",
+        "severity": "warn",
+        "text": "章节《1. 文档目的》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+        "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+      },
+      {
+        "code": "BRD_SECTION_UNKNOWN",
+        "path": "sections[7]",
+        "severity": "warn",
+        "text": "章节《6.1 身份连续性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+        "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+      },
+      {
+        "code": "BRD_SECTION_UNKNOWN",
+        "path": "sections[8]",
+        "severity": "warn",
+        "text": "章节《6.2 售前承诺一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+        "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+      },
+      {
+        "code": "BRD_SECTION_UNKNOWN",
+        "path": "sections[9]",
+        "severity": "warn",
+        "text": "章节《6.3 预约与履约一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+        "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+      }
+    ]
+  },
+  {
+    "stage": "B",
+    "state": "finished",
+    "at": "2026-12-21T04:02:50Z",
+    "promptVersion": "b-2026-12-20-2",
+    "schemaId": "ad-stage-b-output/v1",
+    "skillVersion": "1.0.5",
+    "skillDigest": "sha256:4fb4e956683ae41f",
+    "model": "deepseek-v4.1-flash[1m]",
+    "modelAttempts": 1,
+    "tokens": 51824
+  },
+  {
+    "stage": "C",
+    "state": "finished",
+    "at": "2026-12-21T04:03:59Z",
+    "promptVersion": "c-2026-12-20-2",
+    "schemaId": "ad-stage-c-output/v1",
+    "skillVersion": "1.0.5",
+    "skillDigest": "sha256:4fb4e956683ae41f",
+    "model": "deepseek-v4.1-flash[1m]",
+    "modelAttempts": 1,
+    "tokens": 57598
+  },
+  {
+    "stage": "D",
+    "state": "finished",
+    "at": "2026-12-21T04:05:36Z",
+    "promptVersion": "d-2026-12-20-5",
+    "schemaId": "ad-stage-d-output/v1",
+    "skillVersion": "1.0.5",
+    "skillDigest": "sha256:4fb4e956683ae41f",
+    "model": "deepseek-v4.1-flash[1m]",
+    "modelAttempts": 1,
+    "tokens": 77625
+  },
+  {
+    "stage": "E",
+    "state": "finished",
+    "at": "2026-12-21T04:09:03Z",
+    "promptVersion": "e-2026-12-20-4",
+    "schemaId": "ad-stage-e-output/v1",
+    "skillVersion": "1.0.5",
+    "skillDigest": "sha256:4fb4e956683ae41f",
+    "model": "deepseek-v4.1-flash[1m]",
+    "modelAttempts": 2,
+    "tokens": 236055,
+    "issues": [
+      {
+        "code": "AT_HIGH_RISK_UNCOVERED",
+        "path": "acceptanceScenarios[20].then",
+        "severity": "warn",
+        "text": "高风险类别「异步、重试与补偿」有缺口：场景 AT-021 涉及异步或重试，但 Then 没有可核对的断言",
+        "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+      }
+    ]
+  },
+  {
+    "stage": "F",
+    "state": "finished",
+    "at": "2026-12-21T04:10:45Z",
+    "promptVersion": "f-2026-12-20-5",
+    "schemaId": "ad-stage-f-output/v1",
+    "skillVersion": "1.0.5",
+    "skillDigest": "sha256:4fb4e956683ae41f",
+    "model": "deepseek-v4.1-flash[1m]",
+    "modelAttempts": 1,
+    "tokens": 92196
+  }
+]
