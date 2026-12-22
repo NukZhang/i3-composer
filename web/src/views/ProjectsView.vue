@@ -1,7 +1,8 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import { S, refresh, toast, currentProject, currentWorkspace, unitsOfProject, ISSUE_SOURCE_FILTERS, sourceFilterMatches } from '../store.js';
+import { createUnitDraft, canSubmitUnitDraft, buildUnitCreatePayload, isActiveUnitDraft } from '../unitDraft.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { kindCls, kindText, WORKER_NAME } from '../derive.js';
@@ -32,9 +33,10 @@ const canBacklog = computed(() => (S.acts || []).includes('backlog'));
 const canPbc = computed(() => (S.acts || []).includes('pbc'));
 const canBrd = computed(() => (S.acts || []).includes('brd'));
 
-const creating = ref(false);
-const savingUnit = ref(false);
-const nf = ref({ id: '', name: '', kind: 'pbc', agentId: '', profile: '', responsibility: '' });
+const unitDraft = ref(null);
+const nf = computed(() => unitDraft.value?.fields);
+// 项目页会复用组件。同步清除可覆盖同一轮 A → B → A，刷新同一项目的投影则保留输入。
+watch(() => S.projId, () => { unitDraft.value = null; }, { flush: 'sync' });
 
 // 作废单元：账本只追加，作废是一条 unit.removed 事实，单元自己的日志一条不动（#40）。
 // createdSeq 是 CAS：作废只针对「列表里看到的那一版登记」，登记换过就 409，让调用方刷新重来。
@@ -130,32 +132,30 @@ async function restoreProj() {
 }
 
 function startCreate() {
-  creating.value = true;
-  nf.value = { id: '', name: '', kind: 'pbc', agentId: '', profile: '', responsibility: '' };
+  unitDraft.value = createUnitDraft(S.projId);
 }
 async function submitUnit() {
-  if (savingUnit.value) return;
-  const f = nf.value;
+  const draft = unitDraft.value;
+  if (!canSubmitUnitDraft(draft, S.projId)) return;
+  const f = draft.fields;
   if (!f.name.trim() || (f.kind === 'agent' && !f.id.trim())) {
     toast(f.kind === 'pbc' ? '请填写 PBC 名称' : '单元编号与名称都要填', 'err');
     return;
   }
-  const projectID = S.projId;
-  savingUnit.value = true;
+  const payload = buildUnitCreatePayload(draft);
+  draft.saving = true;
   try {
-    await api.createUnit({
-      ...f,
-      profile: f.kind === 'pbc' ? f.profile : '',
-      responsibility: f.kind === 'pbc' ? f.responsibility : '',
-      proj: projectID,
-    });
-    toast('已建交付单元：' + f.name, 'ok');
-    creating.value = false;
+    await api.createUnit(payload);
+    // 取消重开时项目可能相同，只有发起请求的那份草稿可以被回执关闭。
+    if (isActiveUnitDraft(unitDraft.value, draft)) {
+      toast('已建交付单元：' + payload.name, 'ok');
+      unitDraft.value = null;
+    }
     await refresh();
   } catch (e) {
-    toast(e.message, 'err');
+    if (isActiveUnitDraft(unitDraft.value, draft)) toast(e.message, 'err');
   } finally {
-    savingUnit.value = false;
+    draft.saving = false;
   }
 }
 
@@ -297,7 +297,7 @@ async function submitTask() {
     </div>
 
     <!-- 手动新建交付单元 -->
-    <div v-if="creating" class="card">
+    <div v-if="unitDraft && unitDraft.proj === S.projId" class="card">
       <div class="ch"><span v-html="icon('plus')" /><h3>新建交付单元</h3><span class="spacer" /><span class="small muted">挂在项目「{{ proj.name }}」下</span></div>
       <div class="row wrap" style="gap: 8px; align-items: flex-end">
         <div class="field" style="margin: 0"><label for="new-unit-id">{{ nf.kind === 'pbc' ? '编号（留空自动生成）' : '编号' }}</label><input id="new-unit-id" v-model="nf.id" placeholder="例如：gate" style="width: 140px" /></div>
@@ -327,8 +327,8 @@ async function submitTask() {
             <option v-for="a in S.agents.filter((x) => x.product)" :key="a.id" :value="a.id">{{ a.name }}</option>
           </select>
         </div>
-        <button class="btn small primary" :disabled="savingUnit" @click="submitUnit">创建</button>
-        <button class="btn small" @click="creating = false">取消</button>
+        <button class="btn small primary" :disabled="unitDraft.saving" @click="submitUnit">创建</button>
+        <button class="btn small" @click="unitDraft = null">取消</button>
       </div>
     </div>
 
