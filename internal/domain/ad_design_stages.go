@@ -37,8 +37,9 @@ const (
 	// CodeDomainTechnicalComponent 是「把技术组件当领域」的最小确定性判据：
 	// 名称里出现明确的实现词就报，判不了的不报。
 	CodeDomainTechnicalComponent = "DOMAIN_TECHNICAL_COMPONENT"
-	// 以下两条是 C 阶段的确定性判据：聚合没有归属、迁移没有规则来源。
+	// 以下三条是 C 阶段的确定性判据：聚合没有归属、PBC 漏建聚合、迁移/不变量没有规则来源。
 	CodeAggregatePBCMissing      = "AGGREGATE_PBC_MISSING"
+	CodePBCAggregateMissing      = "PBC_AGGREGATE_MISSING"
 	CodeStateTransitionRuleEmpty = "STATE_TRANSITION_RULE_MISSING"
 	CodeInvariantRuleEmpty       = "INVARIANT_RULE_MISSING"
 	// 以下两条是 D 阶段的确定性判据：接口没有方向、表与聚合不同域。
@@ -46,7 +47,7 @@ const (
 	CodeTablePBCMismatch    = "TABLE_PBC_MISMATCH"
 	// CodeAPISpecMissing 表示接口没有对应的 apiSpecs 归属记录（同接口键）。
 	CodeAPISpecMissing = "API_SPEC_MISSING"
-	// CodeTablePBCMissing 表示拥有聚合或数据存储的 PBC 没有任何物理表。
+	// CodeTablePBCMissing 表示拥有聚合的 PBC 没有任何物理表。
 	CodeTablePBCMissing = "TABLE_PBC_MISSING"
 )
 
@@ -315,14 +316,17 @@ func idRef(id string) []string {
 // 战术模型没有规则来源，就是凭空加的限制，构建出来没人认得出它对应哪条业务规则。
 func adValidateStageC(c ADContract) []DesignIssue {
 	var out []DesignIssue
+	pbcHasAgg := map[string]bool{}
 	for i, a := range c.Aggregates {
 		p := fmt.Sprintf("aggregates[%d]", i)
-		if strings.TrimSpace(a.PBCID) == "" {
+		if pbcID := strings.TrimSpace(a.PBCID); pbcID == "" {
 			out = append(out, DesignIssue{
 				Code: CodeAggregatePBCMissing, Path: p, Severity: ADSeverityBlock,
 				Text: fmt.Sprintf("聚合 %q 没有归属的 PBC", strings.TrimSpace(a.Name)),
 				Hint: "聚合的一致性边界必须落在某个 PBC 内，否则数据归属漂移", Refs: idRef(a.ID),
 			})
+		} else {
+			pbcHasAgg[pbcID] = true
 		}
 		for j, st := range a.StateMachine {
 			if strings.TrimSpace(st.RuleID) == "" {
@@ -364,6 +368,20 @@ func adValidateStageC(c ADContract) []DesignIssue {
 				Hint:     "状态迁移必须回指业务规则", Refs: idRef(st.ID),
 			})
 		}
+	}
+	// 每个 PBC 在阶段 C 必须至少有 1 个聚合：阶段 D 不允许修改 aggregates，
+	// 若此处漏掉某个 PBC 的聚合，阶段 D 落物理表会因无法关联同 PBC 聚合而死锁（#IL53N2）。
+	for i, p := range c.PBCs {
+		id := strings.TrimSpace(p.ID)
+		if id == "" || pbcHasAgg[id] {
+			continue
+		}
+		out = append(out, DesignIssue{
+			Code: CodePBCAggregateMissing, Path: fmt.Sprintf("pbcs[%d]", i),
+			Severity: ADSeverityBlock,
+			Text:     fmt.Sprintf("PBC %s《%s》没有任何聚合", id, strings.TrimSpace(p.Name)),
+			Hint:     "为该 PBC 至少划分 1 个聚合（写清 pbcId、聚合根与实体），否则进入阶段 D 无法落物理表", Refs: idRef(id),
+		})
 	}
 	return out
 }
@@ -439,7 +457,10 @@ func adValidateStageD(c ADContract) []DesignIssue {
 			Hint:     "apiSpecs 必须与 apis 一一对应（同一接口键、同方向、归属 PBC/组件一致、消费方列全）", Refs: idRef(a.ID),
 		})
 	}
-	// 物理表覆盖：拥有聚合或数据存储的 PBC 至少要有一张表，否则数据所有权没有落点。
+	// 物理表覆盖：拥有聚合的 PBC 至少要有一张表，否则数据所有权没有落点。
+	// 不对「仅建了 datastore 但阶段 C 没有任何聚合」的存量快照强行报缺表：
+	// 表必须指向同 PBC 的聚合（TABLE_AGGREGATE_MISSING / TABLE_PBC_MISMATCH），
+	// 而阶段 D 禁止改写 aggregates，对无聚合 PBC 强行要求建表会制造不可解死锁（#IL53N2）。
 	pbcHasTable := map[string]bool{}
 	for _, t := range c.Tables {
 		if p := strings.TrimSpace(t.PBCID); p != "" {
@@ -452,11 +473,6 @@ func adValidateStageD(c ADContract) []DesignIssue {
 			pbcNeedsTable[p] = true
 		}
 	}
-	for _, d := range c.Datastores {
-		if p := strings.TrimSpace(d.OwnerPBCID); p != "" {
-			pbcNeedsTable[p] = true
-		}
-	}
 	for i, p := range c.PBCs {
 		id := strings.TrimSpace(p.ID)
 		if id == "" || !pbcNeedsTable[id] || pbcHasTable[id] {
@@ -465,8 +481,8 @@ func adValidateStageD(c ADContract) []DesignIssue {
 		out = append(out, DesignIssue{
 			Code: CodeTablePBCMissing, Path: fmt.Sprintf("pbcs[%d]", i),
 			Severity: ADSeverityBlock,
-			Text:     fmt.Sprintf("PBC %s《%s》拥有聚合/数据存储但没有物理表", id, strings.TrimSpace(p.Name)),
-			Hint:     "每个拥有聚合或数据存储的 PBC 至少有一张表（写主键、关键业务列、约束与索引及迁移）", Refs: idRef(id),
+			Text:     fmt.Sprintf("PBC %s《%s》拥有聚合但没有物理表", id, strings.TrimSpace(p.Name)),
+			Hint:     "每个拥有聚合的 PBC 至少有一张表（写主键、关键业务列、约束与索引及迁移）", Refs: idRef(id),
 		})
 	}
 	return out
@@ -878,9 +894,11 @@ func ADDesignCorrectionTargets(c ADContract, issues []DesignIssue) []string {
 		for _, r := range is.Refs {
 			add(r)
 		}
-		if len(is.Refs) == 0 {
-			add(ADObjectIDAtPath(c, is.Path))
-		}
+		// 始终按诊断路径定位实际出错对象及其顶层归属对象（例如 aggregates[12].commands[0]
+		// 的 REF_TARGET_MISSING 在 Refs 里只带了不存在的 RUL-032，不补路径对象会导致修正
+		// 请求的 targets/objects 丢失真正需要修改的聚合，#IL53N2）。
+		add(ADObjectIDAtPath(c, is.Path))
+		add(adTopLevelObjectIDAtPath(c, is.Path))
 	}
 	sort.Strings(out)
 	return out
@@ -1089,6 +1107,20 @@ func adDecisionChildID(d ADDecision, sub string) string {
 		return d.Options[idx].ID
 	}
 	return ""
+}
+
+// adTopLevelObjectIDAtPath 从嵌套路径（如 aggregates[2].commands[0].ruleIds[0]）
+// 提取顶层对象 ID（如 AGG-003），使 ADDesignCorrectionPayload 能把完整父对象带给修正轮。
+func adTopLevelObjectIDAtPath(c ADContract, path string) string {
+	block, rest, ok := cutPathBlock(path)
+	if !ok {
+		return ""
+	}
+	idx, sub, hasSub := cutPathIndex(rest)
+	if !hasSub || sub == "" || idx < 0 {
+		return ""
+	}
+	return ADObjectIDAtPath(c, fmt.Sprintf("%s[%d]", block, idx))
 }
 
 // cutPathBlock 把 "aggregates[0].commands[1]" 拆成块名与剩余部分。

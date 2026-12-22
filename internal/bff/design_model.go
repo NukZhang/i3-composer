@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"strconv"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
@@ -23,10 +25,26 @@ import (
 //     累计 tokens 与尝试次数随输出返回并落入阶段事实；到上限仍失败才交 Activity
 //     按 blocked 处理，不静默截断，也不把半截输出当成功。
 
-// designStageMaxTokens 是单阶段输出的 token 预算。D 阶段（组件/接口/表/时序）最大，
-// 8k 对结构化 JSON 够用；超了会被 agentexec 报 ErrOutputTruncated，按失败处理。
-// CLI 后端不读取这个值（沿用本机 claude 的默认上限），仅 HTTP 后端使用。
-const designStageMaxTokens = 8192
+// designStageMaxTokens 是单阶段输出的默认 token 预算（#IL53N2）。
+// 真实 BRD 的 D/E/F 阶段结构化 JSON 容易超过 8k，默认给到 16k，遇截断重试再放宽到 24k；
+// 可用 I3_DESIGN_MAX_TOKENS 覆盖基线预算。CLI 后端不读取这个值，仅 HTTP 后端使用。
+const (
+	designStageMaxTokens      = 16384
+	designStageRetryMaxTokens = 24576
+)
+
+func designStageTokenBudget(truncatedBefore bool) int {
+	base := designStageMaxTokens
+	if raw := strings.TrimSpace(os.Getenv("I3_DESIGN_MAX_TOKENS")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v >= 2048 && v <= 65536 {
+			base = v
+		}
+	}
+	if truncatedBefore && base < designStageRetryMaxTokens {
+		return designStageRetryMaxTokens
+	}
+	return base
+}
 
 // designStageMaxAttempts 是单次阶段调用的模型格式尝试上限：首次 + 最多 2 次重问。
 // 连续达到上限仍不是合法 JSON 时返回 ADStageModelFailure（含尝试次数与累计 tokens），
@@ -90,18 +108,29 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 	totalTokens := 0
 	attempts := 0
 	modelName := ""
+	truncatedBefore := false
 	var lastErr error
 	for attempt := 1; attempt <= designStageMaxAttempts; attempt++ {
 		attempts = attempt
-		comp, callErr := callModel.CompleteWithMaxTokens(ctx, systemPrompt, task, designStageMaxTokens)
+		budget := designStageTokenBudget(truncatedBefore)
+		comp, callErr := callModel.CompleteWithMaxTokens(ctx, systemPrompt, task, budget)
 		if callErr != nil {
 			if errors.Is(callErr, agentexec.ErrOutputTruncated) {
-				var truncated *agentexec.CLIOutputTruncatedError
-				if errors.As(callErr, &truncated) {
-					totalTokens += truncated.Tokens
+				truncatedBefore = true
+				var cliTrunc *agentexec.CLIOutputTruncatedError
+				if errors.As(callErr, &cliTrunc) {
+					totalTokens += cliTrunc.Tokens
 					tokens = totalTokens
-					if truncated.Model != "" {
-						modelName = truncated.Model
+					if cliTrunc.Model != "" {
+						modelName = cliTrunc.Model
+					}
+				}
+				var httpTrunc *agentexec.OutputTruncatedError
+				if errors.As(callErr, &httpTrunc) {
+					totalTokens += httpTrunc.Tokens
+					tokens = totalTokens
+					if httpTrunc.Model != "" {
+						modelName = httpTrunc.Model
 					}
 				}
 				lastErr = callErr
@@ -128,6 +157,16 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 			modelName = comp.Model
 		}
 		raw, perr := designJSON(comp.Text)
+		if perr == nil {
+			// 同时按 domain.ADContract 预解码，拦截「JSON 语法合法但字段类型不匹配」
+			//（如 decisions.options.pros 输出为 string 而非 []string），使其直接走本轮
+			// 有界格式重问，而不是绕过重试到 Activity 一次就判 DESIGN_OUTPUT_UNPARSABLE（#IL53N2）。
+			if _, serr := domain.ParseADStageDesign(raw); serr != nil {
+				perr = fmt.Errorf("JSON 字段类型不符合 AD 契约 Schema（%v）；"+
+					"请严格按本阶段输出字段契约修正数组/对象/字符串类型（例如 pros/cons/consequences/affects 必须是字符串数组 []string）",
+					serr)
+			}
+		}
 		if perr == nil {
 			if missing := designStageMissingRequiredBlocks(raw, in.Stage); len(missing) > 0 {
 				perr = fmt.Errorf("模型回答缺少本阶段必产块 %s（可能只输出了部分 JSON 或被截断）；"+

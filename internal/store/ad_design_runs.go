@@ -26,6 +26,7 @@ import (
 
 const (
 	FactADDesignRunStarted     = "ad.design.run.started"
+	FactADDesignRunResumed     = "ad.design.run.resumed"
 	FactADDesignStageFinished  = "ad.design.stage.finished"
 	FactADDesignStageFailed    = "ad.design.stage.failed"
 	FactADDesignStageCorrected = "ad.design.stage.corrected"
@@ -171,6 +172,21 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 			}
 			idx[r.RunID] = len(v.Runs)
 			v.Runs = append(v.Runs, ADDesignRunView{Run: r, State: r.State, Stage: r.Stage, Seq: f.Seq})
+
+		case FactADDesignRunResumed:
+			var p domain.ADDesignStageFact
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			r := get(p.RunID)
+			if r == nil || !keep(p.ProjectID) {
+				continue
+			}
+			r.State = domain.ADDesignStateRunning
+			if p.Stage != "" {
+				r.Stage = p.Stage
+			}
+			r.Issues, r.Detail, r.FinishedAt = nil, "", ""
 
 		case FactADDesignStageFinished, FactADDesignStageFailed, FactADDesignStageCorrected:
 			var p domain.ADDesignStageFact

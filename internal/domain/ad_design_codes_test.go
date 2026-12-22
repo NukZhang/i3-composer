@@ -262,6 +262,7 @@ func TestIssueCodeMatrix(t *testing.T) {
 
 	stageC := func() []DesignIssue {
 		c := cleanDesign()
+		c.PBCs = append(c.PBCs, ADPBC{ID: "PBC-009", Name: "结算", Responsibility: "结算", ContextID: "CTX-001"})
 		c.Aggregates = append(c.Aggregates, ADAggregate{
 			ID: "AGG-009", Name: "结算单", Root: "结算单",
 			Entities:     []ADAggregateEntity{{ID: "ENT-009", Name: "结算单"}},
@@ -330,6 +331,7 @@ func TestIssueCodeMatrix(t *testing.T) {
 		{name: "孤立概念", code: CodeConceptOrphan, path: "concepts[2]", issues: stageB},
 		{name: "技术组件当领域", code: CodeDomainTechnicalComponent, path: "subdomains[2].name", issues: stageB},
 		{name: "聚合没归属 PBC", code: CodeAggregatePBCMissing, path: "aggregates[1]", issues: stageC},
+		{name: "PBC 没有聚合", code: CodePBCAggregateMissing, path: "pbcs[1]", issues: stageC},
 		{name: "不变量没规则来源", code: CodeInvariantRuleEmpty, path: "aggregates[1].invariants[0]", issues: stageC},
 		{name: "状态迁移没规则来源", code: CodeStateTransitionRuleEmpty, path: "aggregates[1].stateMachine[0]", issues: stageC},
 		{name: "接口没方向", code: CodeAPIDirectionMissing, path: "apis[1].direction", issues: stageD},

@@ -188,6 +188,19 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		s.publish(store.ADDesignLedger, store.FactADDesignRunStarted, map[string]any{
 			"runId": runID, "proj": proj, "brdVersion": version, "scope": in.Scope,
 		})
+	} else {
+		// 续跑受理即落 resumed 事实：不改写原始输入快照、也不追加阶段完成记录，只把运行
+		// 状态立即从 blocked 翻回 running，让页面马上进入轮询、禁用重复点击「继续」（#IL53N2）。
+		if _, err := s.sharedLog().AppendOp(r.Context(), store.ADDesignLedger, instance+"/resumed",
+			store.FactADDesignRunResumed, in2.AgentID, domain.ADDesignStageFact{
+				RunID: runID, ProjectID: proj, Stage: in.ResumeFrom,
+				At: nowStamp(), Detail: fmt.Sprintf("从阶段 %s 续跑", in.ResumeFrom),
+			}); err != nil {
+			return fmt.Errorf("记录续跑状态失败：%w", err)
+		}
+		s.publish(store.ADDesignLedger, store.FactADDesignRunResumed, map[string]any{
+			"runId": runID, "proj": proj, "resumeFrom": in.ResumeFrom,
+		})
 	}
 	out := map[string]any{
 		"runId": runID, "proj": proj, "started": true, "brdVersion": version, "scope": in.Scope,

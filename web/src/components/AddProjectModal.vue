@@ -154,7 +154,7 @@ async function submitNew() {
       S.projId = j.id;
       S.wsId = draft.ws;
       S.pbcId = '';
-      S.view = 'projects';
+      S.view = draft.start === 'brd' ? 'brd' : 'projects';
     }
     close();
     await refresh();

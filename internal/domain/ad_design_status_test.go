@@ -191,6 +191,9 @@ func scopeFixture(t *testing.T) ADContract {
 			{ID: "ADR-001", Kind: ADDecisionKindPBCBoundary, Title: "边界", Status: ADDecisionStatusAccepted, Affects: []string{"PBC-001"}},
 			{ID: "ADR-002", Kind: ADDecisionKindPBCBoundary, Title: "结算边界", Status: ADDecisionStatusAccepted, Affects: []string{"PBC-002"}},
 		},
+		OpenQuestions: []ADOpenQuestion{
+			{ID: "OQ-001", Question: "跨 PBC 结算口径待确认", Refs: []string{"PBC-001", "PBC-002", "AGG-002"}},
+		},
 	}
 }
 
@@ -237,6 +240,9 @@ func TestScopeADContractToPBCKeepsTraceAndAvoidsDanglingRefs(t *testing.T) {
 	if len(scoped.Decisions) != 1 || scoped.Decisions[0].ID != "ADR-001" {
 		t.Fatalf("只保留命中本作用域的决策：%+v", scoped.Decisions)
 	}
+	if len(scoped.OpenQuestions) != 1 || len(scoped.OpenQuestions[0].Refs) != 1 || scoped.OpenQuestions[0].Refs[0] != "PBC-001" {
+		t.Fatalf("待确认问题的跨 PBC refs 应裁剪到当前作用域：%+v", scoped.OpenQuestions)
+	}
 	// 业务事实与来源元数据原样保留（追溯 ID 不改写）。
 	if len(scoped.Requirements) != 1 || scoped.Requirements[0].ID != "REQ-001" ||
 		len(scoped.Actors) != 1 || len(scoped.Scenarios) != 1 ||
@@ -249,5 +255,51 @@ func TestScopeADContractToPBCKeepsTraceAndAvoidsDanglingRefs(t *testing.T) {
 	}
 	if _, ok := ScopeADContractToPBC(c, "PBC-404"); ok {
 		t.Fatal("不存在的 PBC 必须返回 false，不能编造")
+	}
+
+	// 跨 PBC 依赖沉淀：PBC-001 消费 PBC-002 的 POST /settle，PBC-002 消费 PBC-001 的
+	// POST /apply 与事件 apply.submitted；独立绑定成两个单元后，整体 AD 聚合仍能还原
+	// 跨 PBC 调用、事件流向与唯一端节点（PBC ID 不冒充顶层端节点），且同一次运行的概念不翻倍。
+	scoped2, ok := ScopeADContractToPBC(c, "PBC-002")
+	if !ok {
+		t.Fatal("应能裁剪 PBC-002")
+	}
+	if len(scoped.Dependencies) != 1 || scoped.Dependencies[0] != (ADDependency{Unit: "PBC-002", Kind: ADDepAPI, Ref: "POST /settle"}) {
+		t.Fatalf("PBC-001 应沉淀对 PBC-002 的 API 依赖：%+v", scoped.Dependencies)
+	}
+	if len(scoped2.Dependencies) != 2 {
+		t.Fatalf("PBC-002 应沉淀对 PBC-001 的 API 与事件依赖：%+v", scoped2.Dependencies)
+	}
+	scoped.ExtractedFrom = "design-run:adrun-scope/PBC-001"
+	scoped2.ExtractedFrom = "design-run:adrun-scope/PBC-002"
+	scoped.Concepts = []ADConcept{{ID: "CON-001", Name: "申请", ContextID: "CTX-001"}}
+	scoped2.Concepts = []ADConcept{{ID: "CON-001", Name: "申请", ContextID: "CTX-001"}}
+	v1, ok1 := BuildADDesignWorkbenchView("u-pbc1", Version{T: AD, V: "1.0.1", Structured: &scoped}, nil, nil, nil, nil)
+	v2, ok2 := BuildADDesignWorkbenchView("u-pbc2", Version{T: AD, V: "1.0.1", Structured: &scoped2}, nil, nil, nil, nil)
+	if !ok1 || !ok2 {
+		t.Fatalf("构建绑定单元视图失败：%v %v", ok1, ok2)
+	}
+	ov := BuildADProjectOverview([]ADProjectUnitInput{
+		{Unit: "u-pbc1", UnitName: "受理", View: v1, Source: ADProjectSourceDraft, Version: "1.0.1"},
+		{Unit: "u-pbc2", UnitName: "结算", View: v2, Source: ADProjectSourceDraft, Version: "1.0.1"},
+	})
+	if len(ov.Endpoints) != 1 || ov.Endpoints[0] != "客户" {
+		t.Fatalf("顶层端节点只应保留真实角色，不含 PBC ID：%+v", ov.Endpoints)
+	}
+	if len(ov.EventFlows) != 1 || ov.EventFlows[0].Topic != "apply.submitted" ||
+		ov.EventFlows[0].ProducerKey != "u-pbc1#PBC-001" || ov.EventFlows[0].ConsumerKey != "u-pbc2#PBC-002" {
+		t.Fatalf("绑定后跨单元事件流应保留：%+v", ov.EventFlows)
+	}
+	hasSettle := false
+	for _, d := range ov.Dependencies {
+		if d.Kind == "api" && d.FromKey == "u-pbc1#PBC-001" && d.ToKey == "u-pbc2#PBC-002" && d.Path == "/settle" {
+			hasSettle = true
+		}
+	}
+	if !hasSettle {
+		t.Fatalf("绑定后跨单元东西向 API 依赖应保留：%+v", ov.Dependencies)
+	}
+	if len(ov.Concepts) != 1 {
+		t.Fatalf("同一次设计运行绑定出的多单元不应重复概念：%+v", ov.Concepts)
 	}
 }
