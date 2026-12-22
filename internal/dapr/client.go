@@ -14,11 +14,20 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 // ErrConflict 表示状态写入的 etag 不匹配（并发写输家）。
 var ErrConflict = errors.New("dapr: state etag conflict")
+
+// ErrWriteBlocked 表示当前实例已失去写入授权（如私有演示实例未持证或失证），拒绝发出写请求。
+// 它不是 sidecar 失联，调用方与 store.Append 不得把它当作瞬态网络错误重试。
+var ErrWriteBlocked = errors.New("dapr: 写入已被实例租约拦截")
+
+// WriteGuard 在每次写操作发出前校验写权，并返回绑定租约生命周期的上下文与收尾函数。
+// 为 nil 时不设额外写拦截，保持默认部署行为不变。
+type WriteGuard func(ctx context.Context) (writeCtx context.Context, release func(), err error)
 
 // ErrDown 表示重试之后仍然连不上 sidecar（#55）。
 // 它与「账本坏了」（哈希链断裂等）是两件事：前者等一会儿就好，后者等多久都好不了。
@@ -29,7 +38,7 @@ var ErrDown = errors.New("dapr: sidecar 失联")
 // 连接被拒、sidecar 在重启、3xx/5xx 都属于可重试；业务语义错误（409 等）不算。
 // 调用方据此决定等一下再试，而不是当成账本坏了。
 func Unreachable(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, ErrWriteBlocked) {
 		return false
 	}
 	var ue *url.Error
@@ -49,8 +58,9 @@ func Unreachable(err error) bool {
 
 // Client 是 Dapr sidecar 的 HTTP 客户端。
 type Client struct {
-	base string
-	http *http.Client
+	base       string
+	http       *http.Client
+	writeGuard atomic.Pointer[WriteGuard]
 }
 
 func New(baseURL string) *Client {
@@ -58,6 +68,43 @@ func New(baseURL string) *Client {
 		base: baseURL,
 		http: &http.Client{Timeout: 30 * time.Second},
 	}
+}
+
+// SetWriteGuard 为所有写路径（状态写/删/事务、发布事件、工作流变更）安装写权闸门。
+func (c *Client) SetWriteGuard(fn WriteGuard) {
+	if fn == nil {
+		c.writeGuard.Store(nil)
+		return
+	}
+	c.writeGuard.Store(&fn)
+}
+
+// CloseIdleConnections 主动关闭空闲连接，配合失证后的断写与收尾。
+func (c *Client) CloseIdleConnections() {
+	if c != nil && c.http != nil {
+		c.http.CloseIdleConnections()
+	}
+}
+
+func (c *Client) beginWrite(ctx context.Context) (context.Context, func(), error) {
+	g := c.writeGuard.Load()
+	if g == nil || *g == nil {
+		return ctx, func() {}, nil
+	}
+	return (*g)(ctx)
+}
+
+// unwrapWriteErr 在写请求因租约失证被中断时解包 *url.Error，避免被 Unreachable 误判为可重试抖动。
+func unwrapWriteErr(wctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if wctx != nil && wctx.Err() != nil {
+		if cause := context.Cause(wctx); errors.Is(cause, ErrWriteBlocked) {
+			return cause
+		}
+	}
+	return err
 }
 
 // GetState 读一个键，返回原始 JSON 与 etag。键不存在时 etag 为空、raw 为 nil。
@@ -142,9 +189,14 @@ func (c *Client) SetState(ctx context.Context, store, key string, value any, eta
 	if err := c.putState(ctx, store, key, value, etag); err != nil {
 		return "", err
 	}
+	wctx, release, err := c.beginWrite(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	// Dapr 在写入响应里不回 etag，读回一次拿到新 etag。
-	_, newETag, err := c.GetState(ctx, store, key)
-	return newETag, err
+	_, newETag, err := c.GetState(wctx, store, key)
+	return newETag, unwrapWriteErr(wctx, err)
 }
 
 // CreateState 使用初始 ETag 0 领取单键写入权。调用方无需继续更新 ETag，也不依赖写后 GET。
@@ -153,6 +205,11 @@ func (c *Client) CreateState(ctx context.Context, store, key string, value any) 
 }
 
 func (c *Client) putState(ctx context.Context, store, key string, value any, etag string) error {
+	wctx, release, err := c.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	item := map[string]any{
 		"key":   key,
 		"value": value,
@@ -169,14 +226,14 @@ func (c *Client) putState(ctx context.Context, store, key string, value any, eta
 		return err
 	}
 	u := fmt.Sprintf("%s/v1.0/state/%s", c.base, url.PathEscape(store))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(wctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return unwrapWriteErr(wctx, err)
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -194,14 +251,19 @@ func (c *Client) putState(ctx context.Context, store, key string, value any, eta
 // 删除不是幂等写：键已经不存在时 Dapr 回 204（部分版本回 404），两者都按成功处理——
 // 调用方要的是「这一格现在没有东西」，而不是「我删的时候它还在」。
 func (c *Client) DeleteState(ctx context.Context, store, key string) error {
+	wctx, release, err := c.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	u := fmt.Sprintf("%s/v1.0/state/%s/%s", c.base, url.PathEscape(store), url.PathEscape(key))
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u, nil)
+	req, err := http.NewRequestWithContext(wctx, http.MethodDelete, u, nil)
 	if err != nil {
 		return err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return unwrapWriteErr(wctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotFound {
@@ -213,19 +275,24 @@ func (c *Client) DeleteState(ctx context.Context, store, key string) error {
 
 // Publish 发一条事件。失败不阻断主流程，由调用方决定是否忽略。
 func (c *Client) Publish(ctx context.Context, pubsub, topic string, data any) error {
+	wctx, release, err := c.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	body, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
 	u := fmt.Sprintf("%s/v1.0/publish/%s/%s", c.base, url.PathEscape(pubsub), url.PathEscape(topic))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(wctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return unwrapWriteErr(wctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
@@ -288,20 +355,25 @@ func (c *Client) appConnectionOnce(ctx context.Context) (AppConnection, error) {
 
 // StartWorkflow 启动 workflow 实例，并把 Dapr 的实例冲突统一为 ErrConflict。
 func (c *Client) StartWorkflow(ctx context.Context, component, workflow, instanceID string, input any) error {
+	wctx, release, err := c.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	u := fmt.Sprintf("%s/v1.0/workflows/%s/%s/start?instanceID=%s",
 		c.base, url.PathEscape(component), url.PathEscape(workflow), url.QueryEscape(instanceID))
 	body, err := json.Marshal(input)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(wctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return unwrapWriteErr(wctx, err)
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -336,20 +408,25 @@ func workflowAlreadyExists(body []byte, instanceID string) bool {
 // 注意：payload 只是「事实 ID + 决定」，不是权限凭据——
 // 谁有权决定，在 BFF 侧已经判定过了。
 func (c *Client) RaiseEvent(ctx context.Context, component, instanceID, event string, payload any) error {
+	wctx, release, err := c.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	u := fmt.Sprintf("%s/v1.0/workflows/%s/%s/raiseEvent/%s",
 		c.base, url.PathEscape(component), url.PathEscape(instanceID), url.PathEscape(event))
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(wctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return unwrapWriteErr(wctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
@@ -426,15 +503,20 @@ func (c *Client) getWorkflowOnce(ctx context.Context, component, instanceID stri
 
 // TerminateWorkflow 终止实例（用于「退回修改」）。
 func (c *Client) TerminateWorkflow(ctx context.Context, component, instanceID string) error {
+	wctx, release, err := c.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	u := fmt.Sprintf("%s/v1.0/workflows/%s/%s/terminate",
 		c.base, url.PathEscape(component), url.PathEscape(instanceID))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, nil)
+	req, err := http.NewRequestWithContext(wctx, http.MethodPost, u, nil)
 	if err != nil {
 		return err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return unwrapWriteErr(wctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotFound {

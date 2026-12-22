@@ -19,6 +19,11 @@ type StateCAS struct {
 
 // CompareAndSetState 由状态组件执行多键 CAS。调用方必须能处理旧 Redis 组件部分成功的情况。
 func (c *Client) CompareAndSetState(ctx context.Context, store string, updates ...StateCAS) error {
+	wctx, release, err := c.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	ops := make([]map[string]any, 0, len(updates))
 	for _, update := range updates {
 		request := map[string]any{
@@ -40,14 +45,14 @@ func (c *Client) CompareAndSetState(ctx context.Context, store string, updates .
 		return err
 	}
 	endpoint := fmt.Sprintf("%s/v1.0/state/%s/transaction", c.base, url.PathEscape(store))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(wctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return unwrapWriteErr(wctx, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 300 {

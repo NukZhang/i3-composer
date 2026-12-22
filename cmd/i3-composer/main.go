@@ -102,6 +102,12 @@ func waitForPubsubWiring(ctx context.Context, srv *bff.Server) (map[string]any, 
 }
 
 func run() error {
+	// 必须早于执行器、工作流和回调入口，不能等到 seed.Run 前再拒绝。
+	demoConfig, err := privateDemoFromEnv()
+	if err != nil {
+		return err
+	}
+
 	var (
 		httpEnd  = env("DAPR_HTTP_ENDPOINT", "http://127.0.0.1:3500")
 		grpcEnd  = env("DAPR_GRPC_ENDPOINT", "127.0.0.1:50001")
@@ -116,6 +122,10 @@ func run() error {
 		ledger   = env("LEDGER_PREFIX", "")              // 账本前缀：同一套 Dapr 上跑隔离账本时用
 		wfName   = env("WORKFLOW_NAME", wf.NameDelivery) // workflow 名：不同名 = 不同 actor 类型
 	)
+	// 私有演示模式统一使用规范化后的前缀（"<name>/"），防止尾斜线差异导致同一卷重启后键空间漂移。
+	if demoConfig != nil {
+		ledger = demoConfig.Prefix
+	}
 
 	webDir, err := resolveWebDir()
 	if err != nil {
@@ -207,12 +217,32 @@ func run() error {
 		return fmt.Errorf("连接 sidecar gRPC %s 失败：%w", grpcEnd, err)
 	}
 	defer conn.Close()
+	var privateDemo *demoLease
+	if demoConfig != nil {
+		if os.Geteuid() != 65532 || os.Getegid() != 65532 {
+			return errDemoProof
+		}
+		privateDemo, err = openDemo(ctx, *demoConfig, log, conn, demoSocket, 0, 65532)
+		if err != nil {
+			return err
+		}
+		defer privateDemo.cancel(context.Canceled)
+		ctx = privateDemo.ctx
+	}
 
 	wfc := workflow.NewClient(conn)
 	// 启动自检直接用底层 client：探针要「发起 + 等结束 + 看终态」三步，
 	// 这正是它在 gRPC 上做的事。
 	probe := client.NewTaskHubGrpcClient(conn, nil)
 	scheduleUnique := func(ctx context.Context, name, instanceID string, in any) error {
+		if privateDemo != nil {
+			var release func()
+			ctx, release, err = privateDemo.guardWrite(ctx)
+			if err != nil {
+				return err
+			}
+			defer release()
+		}
 		_, err := probe.ScheduleNewWorkflow(ctx, name,
 			workflowapi.WithInstanceID(workflowapi.InstanceID(instanceID)),
 			workflowapi.WithInput(in),
@@ -236,6 +266,9 @@ func run() error {
 	exec, err := pipeline.New(log, workDir)
 	if err != nil {
 		return fmt.Errorf("初始化执行侧失败：%w", err)
+	}
+	if demoConfig != nil && exec.Dep != nil {
+		exec.Dep.Scope = ledger
 	}
 	if artDir != "" {
 		exec.Store = artifacts.New(artDir)
@@ -324,12 +357,25 @@ func run() error {
 		return fmt.Errorf("注册启动自检 workflow 失败：%w", err)
 	}
 
+	// 专用首启时不接受业务、订阅回调或恢复任务。失败必须退出，不能沿用旧模式的警告后继续。
+	if privateDemo != nil {
+		if err := privateDemo.initialize(seedOptionsFor(exec, true)); err != nil {
+			return fmt.Errorf("私有演示实例初始化失败：%w", err)
+		}
+	}
+
+	if privateDemo != nil && ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
 	// worker 必须在建实例前连上 sidecar，否则 start 会因「没有 worker」失败。
 	go func() {
 		slog.Info("workflow worker 启动", "grpc", grpcEnd, "workflow", wfName)
-		// StartWorker 阻塞到 ctx 结束；它一旦返回就说明流断了。
+		// 当前 SDK 在监听协程启动后就返回 nil，后续由 ctx 控制它的生命周期。
 		if err := wfc.StartWorker(ctx, registry); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("workflow worker 退出", "err", err)
+			if privateDemo != nil {
+				privateDemo.revoke()
+			}
 		}
 	}()
 
@@ -340,6 +386,14 @@ func run() error {
 		// CORS 只对 CORS_ORIGINS 里显式列出的来源放行；默认空 = 不发 CORS 头（#42）。
 		Handler:           bff.NewCORS(srv.Handler(), bff.ParseOrigins(env("CORS_ORIGINS", ""))),
 		ReadHeaderTimeout: 10 * time.Second,
+	}
+	if privateDemo != nil {
+		hs.Handler = privateDemo.gate(hs.Handler)
+		hs.BaseContext = func(net.Listener) context.Context { return ctx }
+		// 失证不能等正常优雅停机。同步封锁写闸门、关闭在途 HTTP 请求并停止 worker，后端仍须独立断写。
+		closeOnLoss := context.AfterFunc(ctx, func() { privateDemo.revoke(); _ = hs.Close(); _ = conn.Close() })
+		defer closeOnLoss()
+		defer hs.Close()
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -355,7 +409,7 @@ func run() error {
 		}
 	}()
 
-	// 启动自检放在种子之前：名字没被认领时不写任何数据、也不对外服务（#60）。
+	// 普通模式启动自检放在种子之前：名字没被认领时不写任何数据、也不对外服务（#60）。
 	// 监听本身已经打开（上面），但自检不过就直接退出，页面与接口都拿不到任何响应。
 	// SKIP_PROBE=1 只给「只想验证读路径/页面降级」的隔离实例用（#55 验收）：
 	// 它没有自己的 sidecar，探针必然失败。默认仍然要过这关——公共验收跑的是默认值。
@@ -365,23 +419,11 @@ func run() error {
 		return err
 	}
 
-	if seedDemo {
-		// 种子要真的构建一次基线：digest 得是真的构建产物的摘要，
-		// 不是拿树摘要拼一个假的 sha256:baseline。
-		so := seed.Options{Build: func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (string, bool, error) {
-			out, err := exec.Build(ctx, pbc, commit, kind, files)
-			if err != nil {
-				return "", false, err
-			}
-			return out.Digest, out.Binary, nil
-		}, Test: func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (int, int, []string, error) {
-			out, err := exec.Test(ctx, pbc, commit, kind, files)
-			return out.Pass, out.Total, out.Failures, err
-		}}
+	if privateDemo == nil && seedDemo {
 		// 种子跑在 sidecar 起来之后：拿不到账本就一直重试到 ctx 结束，
 		// 而不是打一条 warn 就带着空账本对外服务（#43 验证时遇过：sidecar 晚到，
 		// 进程照常监听，整轮验收对着空库跑）。
-		if err := seed.Run(ctx, log, so); err != nil && ctx.Err() == nil {
+		if err := seed.Run(ctx, log, seedOptionsFor(exec, false)); err != nil && ctx.Err() == nil {
 			slog.Warn("种子数据写入失败", "err", err)
 		}
 	}
@@ -415,7 +457,39 @@ func run() error {
 	}
 	// 监听失败（例如端口被占）也是启动失败：以前这里返回 nil、进程退出码 0，
 	// 脚本看见「正常退出」就以为服务起过了（#60 自测时遇过）。
+	if errors.Is(context.Cause(ctx), errDemoProof) {
+		return errDemoProof
+	}
 	return listenErr
+}
+
+func privateDemoGoTestSandboxConfigured() bool {
+	return strings.TrimSpace(os.Getenv("BACKLOG_TEST_GO_IMAGE")) != "" ||
+		strings.TrimSpace(os.Getenv("BACKLOG_TEST_DOCKER_SOCKET")) != ""
+}
+
+// seedOptionsFor 为基线种子装配构建与测试回调。
+// 普通部署保持原有口径不变；私有演示实例在未配置隔离测试沙箱时，保留真实 Go 构建（真二进制摘要）
+// 与进程内 Agent 定义校验，仅跳过需 Docker 引擎套接字的 Go 测试而不伪造 test.run 事实，
+// 避免受限沙箱容器首启即因缺少 Docker 套接字而冻结新卷；一旦显式配置了测试沙箱环境变量，
+// 则继续走严格沙箱执行并在配置错误时快速失败。
+func seedOptionsFor(exec *pipeline.Pipeline, privateDemo bool) seed.Options {
+	return seed.Options{
+		Build: func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (string, bool, error) {
+			out, err := exec.Build(ctx, pbc, commit, kind, files)
+			if err != nil {
+				return "", false, err
+			}
+			return out.Digest, out.Binary, nil
+		},
+		Test: func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (int, int, []string, error) {
+			if privateDemo && kind != domain.KindAgent && !privateDemoGoTestSandboxConfigured() {
+				return 0, 0, nil, seed.ErrTestSkipped
+			}
+			out, err := exec.Test(ctx, pbc, commit, kind, files)
+			return out.Pass, out.Total, out.Failures, err
+		},
+	}
 }
 
 func configureAgentSessionsFromEnv(srv *bff.Server, sessKey, webDir, artDir, workDir string) error {

@@ -20,7 +20,9 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/codegen"
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -57,6 +59,9 @@ type Options struct {
 // TestFunc 真跑一遍测试，返回真实条数。
 type TestFunc func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (pass, total int, failures []string, err error)
 
+// ErrTestSkipped 表示当前部署未启用隔离测试沙箱，基线跳过测试事实写入而不伪造条数。
+var ErrTestSkipped = errors.New("seed: 当前环境未启用隔离测试沙箱，跳过基线测试")
+
 // seedExecution 先取得构建和测试的真实结果。隔离执行器尚不可用时，
 // 不推进版本线，避免下次启动将写了一半的单元当作已初始化。
 type seedExecution struct {
@@ -69,10 +74,13 @@ func prepareSeedExecution(ctx context.Context, opts Options, scope, pbc, codeVer
 	var evidence seedExecution
 	if opts.Test != nil {
 		pass, total, failures, err := opts.Test(ctx, pbc, commit, kind, files)
-		if err != nil {
+		if errors.Is(err, ErrTestSkipped) {
+			// 未启用隔离测试沙箱时省略 test.run 事实，保持诚实，不写入伪造测试条数。
+		} else if err != nil {
 			return evidence, fmt.Errorf("%s测试失败（%s）：%w", scope, pbc, err)
+		} else {
+			evidence.test = map[string]any{"commit": commit, "pass": pass, "total": total, "failures": failures, "by": "x-qa"}
 		}
-		evidence.test = map[string]any{"commit": commit, "pass": pass, "total": total, "failures": failures, "by": "x-qa"}
 	}
 	if opts.Build != nil {
 		digest, binary, err := opts.Build(ctx, pbc, codeVersion, kind, files)
@@ -144,6 +152,344 @@ func Units() []Unit {
 
 // removedUnits 是从演示项目里撤掉的单元（工单与收费重复）。
 var removedUnits = []string{"ticket"}
+
+// PrivateDemoLedgers 列出私有演示实例需要冷读校验并由供给方封存的全部关键账本。
+// units 与 releases 落在私库根命名空间（Shared），其余落在规范化实例前缀下。
+var PrivateDemoLedgers = []string{
+	store.UnitsLog, "projects", "agents", "releases", "fee", "qa", "dun", "dunx",
+}
+
+func privateDemoLedgerStore(log *store.Store, name string) *store.Store {
+	if name == store.UnitsLog || name == "releases" {
+		return log.Shared()
+	}
+	return log
+}
+
+func validPrivateDemoPrefix(prefix string) bool {
+	if prefix == "" || strings.TrimSpace(prefix) != prefix || !strings.HasSuffix(prefix, "/") {
+		return false
+	}
+	base := strings.TrimSuffix(prefix, "/")
+	return base != "" && !strings.ContainsAny(base, "/ \t\r\n")
+}
+
+// PrivateDemoLease 仅由可信供给方实现。Begin 在任何写之前核对实际状态组件、
+// 独占卷代次及规范化前缀，原子领取全新实例，或确认同代已完成。中断、并发、错库均须拒绝。
+// 供给方必须持续隔离写入，Check 不能替代后端断写。Complete 后才允许同代重启。
+type PrivateDemoLease interface {
+	Begin(context.Context, *store.Store) (DemoStart, error)
+	Check(context.Context, *store.Store) error
+	VerifyRestart(ledgers map[string][]store.Fact) error
+	Complete(context.Context, *store.Store, bool) error
+}
+
+type DemoStart uint8
+
+const (
+	DemoFresh DemoStart = iota + 1
+	DemoRestart
+)
+
+// RunPrivateDemo 与旧部署的补种分开。禁种的首次启动也要空检并封存，不能在有业务数据后再补种。
+func RunPrivateDemo(ctx context.Context, log *store.Store, opts Options, lease PrivateDemoLease, enabled bool) error {
+	if lease == nil || log == nil || !validPrivateDemoPrefix(log.Prefix()) {
+		return fmt.Errorf("私有演示需要独占凭据与规范化实例前缀")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	start, err := lease.Begin(ctx, log)
+	if err != nil {
+		return err
+	}
+	check := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return lease.Check(ctx, log)
+	}
+	switch start {
+	case DemoRestart:
+		if err := verifyPrivateDemo(ctx, log, enabled, lease); err != nil {
+			return err
+		}
+		return check()
+	case DemoFresh:
+	default:
+		return fmt.Errorf("无法确认私有演示初始化状态")
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	// 无论是否启种，全新首启都必须在任何写之前确认全部目标账本为空，拒绝接管存量数据。
+	registry := log.Shared()
+	emptyNames := append(append([]string(nil), PrivateDemoLedgers...), "ticket")
+	for _, s := range []*store.Store{log, registry} {
+		for _, name := range emptyNames {
+			facts, err := s.Load(ctx, name)
+			if err != nil {
+				return err
+			}
+			if len(facts) != 0 {
+				return fmt.Errorf("私有演示首次启动发现已有 %s 事实", name)
+			}
+		}
+	}
+	if enabled {
+		// 不调用旧版 backfillContent、seedProject 的迁移和作废分支。
+		for _, step := range []func() error{
+			func() error { return seedUnits(ctx, log, opts) },
+			func() error { return seedDunx(ctx, log, opts) },
+			func() error { return seedProjects(ctx, log) },
+			func() error { return seedAgents(ctx, log) },
+			func() error { return seedChecks(ctx, log) },
+			func() error { return seedPrivateRegistry(ctx, registry) },
+		} {
+			if err := check(); err != nil {
+				return err
+			}
+			if err := step(); err != nil {
+				return err
+			}
+		}
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	if err := verifyPrivateDemo(ctx, log, enabled, nil); err != nil {
+		return err
+	}
+	return lease.Complete(ctx, log, enabled)
+}
+
+// 新 Store 绕过热缓存。逐本冷读并校验完整哈希链、独立封存头与业务投影，
+// 防止 Agent 账本缺失、单元测试/工作项/清单回退或双端分叉在重启时静默放行。
+func verifyPrivateDemo(ctx context.Context, log *store.Store, enabled bool, restart PrivateDemoLease) error {
+	cold := store.New(log.Client(), log.StateStore(), log.Prefix())
+	loaded := make(map[string][]store.Fact, len(PrivateDemoLedgers))
+	for _, name := range PrivateDemoLedgers {
+		facts, err := privateDemoLedgerStore(cold, name).Load(ctx, name)
+		if err != nil {
+			return err
+		}
+		loaded[name] = facts
+	}
+	fresh := restart == nil
+	if !fresh {
+		if err := restart.VerifyRestart(loaded); err != nil {
+			return err
+		}
+	}
+	reg := loaded[store.UnitsLog]
+	projects := loaded["projects"]
+	agentFacts := loaded["agents"]
+	releases := loaded["releases"]
+	if !enabled {
+		if fresh {
+			for _, name := range PrivateDemoLedgers {
+				if len(loaded[name]) != 0 {
+					return fmt.Errorf("禁种首启发现存量数据 %s", name)
+				}
+			}
+			return nil
+		}
+		if _, err := store.ProjectUnits(reg); err != nil {
+			return err
+		}
+		if _, err := store.ProjectProjects(projects); err != nil {
+			return err
+		}
+		if _, err := store.ProjectAgents(agentFacts); err != nil {
+			return err
+		}
+		if _, err := store.ProjectReleases(releases); err != nil {
+			return err
+		}
+		for _, u := range Units() {
+			if _, err := store.Project(u.ID, loaded[u.ID]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	units, versions := Units(), demoBRD()
+	n := len(units) + len(versions)
+	if len(reg) < n || len(projects) < 2 || fresh && (len(reg) != n || len(projects) != 2 || len(releases) != 0) {
+		return fmt.Errorf("私有演示登记或项目头不符")
+	}
+	if _, err := store.ProjectReleases(releases); err != nil {
+		return fmt.Errorf("私有演示发布账本投影失败：%w", err)
+	}
+	pv, err := store.ProjectProjects(projects[:2])
+	if err != nil || len(pv.Projects) != 1 || pv.Projects[0].ID != store.DefaultProject || pv.Projects[0].Ws != "w1" ||
+		projects[0].Type != store.FactWorkspaceCreated || projects[0].Actor != ActorSeed || projects[0].OpID != "seed/v27/ws/w1" ||
+		projects[1].Type != store.FactProjectCreated || projects[1].Actor != ActorSeed || projects[1].OpID != "seed/v27/proj/p1" {
+		return fmt.Errorf("私有演示项目基线不符")
+	}
+	if _, err := store.ProjectProjects(projects); err != nil {
+		return fmt.Errorf("私有演示项目投影失败：%w", err)
+	}
+	if err := verifyPrivateDemoAgents(agentFacts, fresh); err != nil {
+		return err
+	}
+	_, history, err := store.ProjectUnitRegistrations(reg)
+	if err != nil {
+		return err
+	}
+	specs := demoUnitSpecs()
+	checkSpecs, err := Checks()
+	if err != nil {
+		return err
+	}
+	for i, u := range units {
+		v := history[i+1]
+		if reg[i].Actor != ActorSeed || v.ID != u.ID || v.Proj != store.DefaultProject || v.AgentID != u.AgentID || v.Kind != u.Kind {
+			return fmt.Errorf("私有演示登记不符 %s", u.ID)
+		}
+		if err := verifyPrivateDemoUnit(u, loaded[u.ID], specs[u.ID], checkSpecs[u.ID]); err != nil {
+			return err
+		}
+	}
+	brd, err := store.ProjectBRD(reg, store.DefaultProject)
+	if err != nil || len(brd.Vers) < len(versions) {
+		return fmt.Errorf("私有演示 BRD 版本缺失")
+	}
+	for i, v := range versions {
+		f := reg[len(units)+i]
+		var b map[string]string
+		if f.Actor != ActorSeed || f.Type != store.FactBRDSaved || json.Unmarshal(f.Payload, &b) != nil || b["proj"] != store.DefaultProject || b["v"] != v["v"] || b["text"] == "" {
+			return fmt.Errorf("私有演示 BRD 基线不符")
+		}
+	}
+	return nil
+}
+
+func verifyPrivateDemoAgents(facts []store.Fact, fresh bool) error {
+	as, err := Agents()
+	if err != nil {
+		return err
+	}
+	minCount := len(as)*2 + 2
+	if len(facts) < minCount || (fresh && len(facts) != minCount) {
+		return fmt.Errorf("私有演示 Agent 账本不完整：实际 %d 条，预期至少 %d 条", len(facts), minCount)
+	}
+	av, err := store.ProjectAgents(facts)
+	if err != nil {
+		return fmt.Errorf("私有演示 Agent 投影失败：%w", err)
+	}
+	for _, a := range as {
+		prefix := "seed/v26"
+		if p, ok := retroSeededWorkerPrefix[a.ID]; ok {
+			prefix = p
+		}
+		if !store.HasOp(facts, prefix+"/agent/"+a.ID) || !store.HasOp(facts, prefix+"/agent/"+a.ID+"/built") {
+			return fmt.Errorf("私有演示 Agent 基线缺失 %s", a.ID)
+		}
+		cur := av.Agents[a.ID]
+		if cur == nil || cur.Flow == nil || cur.BuiltDigest == "" {
+			return fmt.Errorf("私有演示 Agent 投影不完整 %s", a.ID)
+		}
+	}
+	if !store.HasOp(facts, "seed/v26/agent/x-ops/publish") || !store.HasOp(facts, "seed/v26/agent/x-ops/rollout") {
+		return fmt.Errorf("私有演示 Agent 发布基线缺失 x-ops")
+	}
+	if fresh {
+		if ops := av.Agents["x-ops"]; ops == nil || !ops.Published || ops.Rollout != 100 {
+			return fmt.Errorf("私有演示 Agent 首启状态不符 x-ops")
+		}
+	}
+	return nil
+}
+
+func verifyPrivateDemoUnit(u Unit, facts []store.Fact, spec pbcSpec, checks checkSpec) error {
+	v, err := store.Project(u.ID, facts)
+	if err != nil {
+		return fmt.Errorf("私有演示单元投影失败 %s：%w", u.ID, err)
+	}
+	if !store.HasOp(facts, "seed/"+u.ID+"/baseline/unit") || !store.HasOp(facts, "seed/"+u.ID+"/baseline/commit") {
+		return fmt.Errorf("私有演示单元轨迹不全 %s", u.ID)
+	}
+	for _, art := range domain.Order {
+		if !store.HasOp(facts, "seed/"+u.ID+"/baseline/"+art.String()) {
+			return fmt.Errorf("私有演示单元制品缺失 %s/%s", u.ID, art.String())
+		}
+	}
+	if len(v.Commits) == 0 {
+		return fmt.Errorf("私有演示单元缺少基线提交 %s", u.ID)
+	}
+	if spec.tag != "" {
+		if !store.HasOp(facts, "seed/"+u.ID+"/baseline/tag") {
+			return fmt.Errorf("私有演示单元基线 tag 缺失 %s", u.ID)
+		}
+		foundTag := false
+		for _, c := range v.Commits {
+			if c.Tag == spec.tag {
+				foundTag = true
+				break
+			}
+		}
+		if !foundTag {
+			return fmt.Errorf("私有演示单元基线 tag 投影缺失 %s/%s", u.ID, spec.tag)
+		}
+	}
+	if spec.svc != nil {
+		hasSvc := false
+		for _, f := range facts {
+			if f.Type == store.FactSvcVerified && f.Actor == ActorSeed {
+				hasSvc = true
+				break
+			}
+		}
+		if !hasSvc || v.SvcVerify == nil {
+			return fmt.Errorf("私有演示单元服务验收基线缺失 %s", u.ID)
+		}
+	}
+	for _, it := range spec.items {
+		if !store.HasOp(facts, "seed/"+u.ID+"/item/"+it.ID) {
+			return fmt.Errorf("私有演示单元工作项基线缺失 %s/%s", u.ID, it.ID)
+		}
+	}
+	if len(checks.Checks) > 0 && !store.HasOp(facts, "seed/v26/checks/"+u.ID) {
+		return fmt.Errorf("私有演示单元验收清单缺失 %s", u.ID)
+	}
+	for _, d := range checks.Defects {
+		if !store.HasOp(facts, "seed/v26/defect/"+d.ID) {
+			return fmt.Errorf("私有演示单元缺陷基线缺失 %s/%s", u.ID, d.ID)
+		}
+	}
+	return nil
+}
+
+// 登记与 BRD 共用一次游标 CAS。若首启期间有人写入，不能用旧判断覆盖人工版本。
+func seedPrivateRegistry(ctx context.Context, registry *store.Store) error {
+	var pending []store.PendingFact
+	for _, u := range Units() {
+		pending = append(pending, store.PendingFact{Type: store.FactUnitCreated, Payload: unitRegistration(u)})
+	}
+	for _, v := range demoBRD() {
+		pending = append(pending, store.PendingFact{Type: store.FactBRDSaved, Payload: v})
+	}
+	last := pending[len(pending)-1]
+	head, err := registry.Append(ctx, store.UnitsLog, last.Type, ActorSeed, last.Payload,
+		store.AppendCondition{AfterSeq: 0, Before: pending[:len(pending)-1]})
+	if err != nil {
+		return err
+	}
+	// 只在登记者与凭据读者看到同一次提交时才允许供给方封存首启。
+	facts, name, err := registry.RegistryFacts(ctx, store.UnitsLog)
+	if err != nil {
+		return err
+	}
+	if name != store.UnitsLog || len(facts) != len(pending) || facts[len(facts)-1].Hash != head.Hash {
+		return fmt.Errorf("私有演示登记回读与首启提交不一致")
+	}
+	return nil
+}
+
+func unitRegistration(u Unit) map[string]any {
+	return map[string]any{"id": u.ID, "name": u.Name, "code": u.Code, "kind": u.Kind, "agentId": u.AgentID, "proj": store.DefaultProject}
+}
 
 // Run 写演示起点。可重复执行：每条日志各自判空，已存在的日志原样保留。
 //
@@ -325,119 +671,128 @@ func writeContentVersion(ctx context.Context, log *store.Store, u Unit, spec pbc
 	return nil
 }
 
+// demoUnitSpecs 是四个演示单元种子规格的唯一来源，供 seedUnits / seedDunx 与私有演示冷读校验共用。
+func demoUnitSpecs() map[string]pbcSpec {
+	return map[string]pbcSpec{
+		"fee": {
+			title: "收费缴费基线",
+			items: []store.Item{
+				{ID: "US-01", Title: "业主查看并支付账单", PT: 5, St: "done", Owner: "x-fe",
+					Kind: "Story", PBC: "fee", Type: "new", Mode: "guided", Env: "test",
+					Run: "verified", Version: "1.0.2", By: ActorSeed},
+				{ID: "T-011", Parent: "US-01", Title: "缴费单列表页 + 账期筛选", PT: 3, St: "done", Owner: "x-ui",
+					Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
+				{ID: "T-012", Parent: "US-01", Title: "支付回调与幂等键", PT: 3, St: "doing", Owner: "x-fe",
+					Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "running", By: ActorSeed},
+				{ID: "US-02", Title: "管家批量生成缴费单", PT: 8, St: "doing", Owner: "x-fe",
+					Kind: "Story", PBC: "fee", Type: "feature", Mode: "fast", Env: "test",
+					Run: "idea", By: ActorSeed},
+				{ID: "T-021", Parent: "US-02", Title: "批量生成接口与预览", PT: 5, St: "doing", Owner: "x-fe",
+					Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "running", By: ActorSeed},
+				{ID: "T-022", Parent: "US-02", Title: "生成结果校验与错误回执", PT: 3, St: "todo", Owner: "",
+					Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
+				{ID: "US-03", Title: "财务查看对账差异并导出", PT: 3, St: "todo", Owner: "BA",
+					Kind: "Story", PBC: "fee", Type: "feature", Mode: "fast", Env: "test",
+					Run: "idea", By: ActorSeed},
+				{ID: "T-031", Parent: "US-03", Title: "差异原因枚举与导出列", PT: 2, St: "todo", Owner: "x-ba",
+					Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
+				{ID: "T-032", Parent: "US-03", Title: "按账期筛选差异清单", PT: 3, St: "todo", Owner: "",
+					Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
+				{ID: "T-033", Parent: "US-03", Title: "导出 CSV 的口径对齐", PT: 2, St: "todo", Owner: "x-qa",
+					Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
+				{ID: "T-101", Title: "补全 BRD §4 收费范围与账期规则", PT: 2, St: "todo", Owner: "BA",
+					Kind: "Task", PBC: "fee", Type: "doc", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
+				{ID: "T-102", Title: "登记对账接口的外部依赖", PT: 1, St: "todo", Owner: "BA",
+					Kind: "Task", PBC: "fee", Type: "doc", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
+			},
+		},
+		"qa": {
+			title: "质检 Agent 基线",
+			kind:  "agent",
+			tag:   "v1.0.0",
+			items: []store.Item{
+				{ID: "US-Q1", Title: "把会话捞出来并标注", PT: 5, St: "done", Owner: "queued",
+					Kind: "Story", PBC: "qa", Type: "new", Mode: "fast", Env: "test", Run: "tagged", Tag: "v1.0.0", By: ActorSeed},
+				{ID: "T-Q01", Parent: "US-Q1", Title: "会话取数与脱敏", PT: 3, St: "done", Owner: "x-fe",
+					Kind: "Task", PBC: "qa", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
+				{ID: "T-Q02", Parent: "US-Q1", Title: "风险标签与规则引用", PT: 2, St: "done", Owner: "x-fe",
+					Kind: "Task", PBC: "qa", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
+				{ID: "US-Q2", Title: "判得出来，也说得清依据", PT: 3, St: "doing", Owner: "queued",
+					Kind: "Story", PBC: "qa", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
+				{ID: "T-Q03", Parent: "US-Q2", Title: "判定证据与原文定位", PT: 2, St: "doing", Owner: "x-fe",
+					Kind: "Task", PBC: "qa", Type: "feature", Mode: "fast", Env: "test", Run: "running", By: ActorSeed},
+				{ID: "T-Q04", Parent: "US-Q2", Title: "复核工作台的转发", PT: 2, St: "todo", Owner: "",
+					Kind: "Task", PBC: "qa", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
+			},
+		},
+		"dun": {
+			title: "催缴策略：分档 / 派发 / 频次",
+			kind:  "pbc",
+			tag:   "v2.0.0",
+			svc: &domain.SvcVerify{Pass: 20, Total: 22, Fails: []domain.FailGroup{
+				{N: "逾期 1-3 天误催", C: 1, Ex: "逾期 2 天仍进入催告模板"},
+				{N: "频次控制边界", C: 1, Ex: "7 天内第 4 次触达未被拦截"},
+			}},
+			items: []store.Item{
+				{ID: "US-D1", Title: "分档算出今天该催谁", PT: 5, St: "done", Owner: "x-fe",
+					Kind: "Story", PBC: "dun", Type: "new", Mode: "fast", Env: "test", Run: "tagged", Tag: "v2.0.0", By: ActorSeed},
+				{ID: "T-D01", Parent: "US-D1", Title: "逾期分档规则", PT: 2, St: "done", Owner: "x-fe",
+					Kind: "Task", PBC: "dun", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
+				{ID: "T-D02", Parent: "US-D1", Title: "派发任务表与领取", PT: 2, St: "done", Owner: "x-fe",
+					Kind: "Task", PBC: "dun", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
+				{ID: "US-D2", Title: "频次与转人工的硬约束", PT: 3, St: "doing", Owner: "x-fe",
+					Kind: "Story", PBC: "dun", Type: "defect", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
+				{ID: "T-D03", Parent: "US-D2", Title: "7 天内触达次数拦截", PT: 2, St: "doing", Owner: "x-fe",
+					Kind: "Task", PBC: "dun", Type: "defect", Mode: "fast", Env: "test", Run: "running", By: ActorSeed},
+				{ID: "T-D04", Parent: "US-D2", Title: "大额与投诉转人工", PT: 2, St: "todo", Owner: "",
+					Kind: "Task", PBC: "dun", Type: "defect", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
+			},
+		},
+		"dunx": {
+			title: "催缴话术 Agent 基线：分层 prompt + 升级规则",
+			kind:  "agent",
+			items: []store.Item{
+				{ID: "US-X1", Title: "按档位生成话术草稿", PT: 5, St: "done", Owner: "queued",
+					Kind: "Story", PBC: "dunx", Type: "new", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
+				{ID: "T-X01", Parent: "US-X1", Title: "分档 prompt 与话术模板", PT: 3, St: "done", Owner: "x-fe",
+					Kind: "Task", PBC: "dunx", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
+				{ID: "T-X02", Parent: "US-X1", Title: "只出稿不发送的工具白名单", PT: 2, St: "done", Owner: "x-fe",
+					Kind: "Task", PBC: "dunx", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
+				{ID: "US-X2", Title: "该升级的时候必须升级", PT: 3, St: "doing", Owner: "queued",
+					Kind: "Story", PBC: "dunx", Type: "defect", Mode: "fast", Env: "test", Run: "idea",
+					Blocked: "大额那条不过，先补升级规则", BlockedBy: "PA", By: ActorSeed},
+				{ID: "T-X03", Parent: "US-X2", Title: "减免 / 投诉 / 大额三类拦截", PT: 2, St: "doing", Owner: "x-fe",
+					Kind: "Task", PBC: "dunx", Type: "defect", Mode: "fast", Env: "test", Run: "running", By: ActorSeed},
+			},
+		},
+	}
+}
+
 // seedUnits 写四个交付单元各自的日志。
 //
 // 状态与原型 v3.0/v3.2 的当前现场一致：两个 PBC、两个 Agent 产物；
 // dun（催缴策略）验收 20/22 且打过 v2.0.0，dunx（话术 Agent）评测 35/38
 // 未达 95%、没有 tag——编排页默认打开就是「2 就绪 / 2 阻塞」。
 func seedUnits(ctx context.Context, log *store.Store, opts Options) error {
+	specs := demoUnitSpecs()
 	// fee：验收 1/6，没打 tag → 阻塞。工作项带 story / task 分层。
-	if err := seedPBC(ctx, log, "fee", "收费缴费", pbcSpec{
-		title: "收费缴费基线",
-		items: []store.Item{
-			{ID: "US-01", Title: "业主查看并支付账单", PT: 5, St: "done", Owner: "x-fe",
-				Kind: "Story", PBC: "fee", Type: "new", Mode: "guided", Env: "test",
-				Run: "verified", Version: "1.0.2", By: ActorSeed},
-			{ID: "T-011", Parent: "US-01", Title: "缴费单列表页 + 账期筛选", PT: 3, St: "done", Owner: "x-ui",
-				Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
-			{ID: "T-012", Parent: "US-01", Title: "支付回调与幂等键", PT: 3, St: "doing", Owner: "x-fe",
-				Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "running", By: ActorSeed},
-			{ID: "US-02", Title: "管家批量生成缴费单", PT: 8, St: "doing", Owner: "x-fe",
-				Kind: "Story", PBC: "fee", Type: "feature", Mode: "fast", Env: "test",
-				Run: "idea", By: ActorSeed},
-			{ID: "T-021", Parent: "US-02", Title: "批量生成接口与预览", PT: 5, St: "doing", Owner: "x-fe",
-				Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "running", By: ActorSeed},
-			{ID: "T-022", Parent: "US-02", Title: "生成结果校验与错误回执", PT: 3, St: "todo", Owner: "",
-				Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
-			{ID: "US-03", Title: "财务查看对账差异并导出", PT: 3, St: "todo", Owner: "BA",
-				Kind: "Story", PBC: "fee", Type: "feature", Mode: "fast", Env: "test",
-				Run: "idea", By: ActorSeed},
-			{ID: "T-031", Parent: "US-03", Title: "差异原因枚举与导出列", PT: 2, St: "todo", Owner: "x-ba",
-				Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
-			{ID: "T-032", Parent: "US-03", Title: "按账期筛选差异清单", PT: 3, St: "todo", Owner: "",
-				Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
-			{ID: "T-033", Parent: "US-03", Title: "导出 CSV 的口径对齐", PT: 2, St: "todo", Owner: "x-qa",
-				Kind: "Task", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
-			{ID: "T-101", Title: "补全 BRD §4 收费范围与账期规则", PT: 2, St: "todo", Owner: "BA",
-				Kind: "Task", PBC: "fee", Type: "doc", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
-			{ID: "T-102", Title: "登记对账接口的外部依赖", PT: 1, St: "todo", Owner: "BA",
-				Kind: "Task", PBC: "fee", Type: "doc", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
-		},
-	}, opts); err != nil {
+	if err := seedPBC(ctx, log, "fee", "收费缴费", specs["fee"], opts); err != nil {
 		return err
 	}
-
 	// qa：Agent 产物。评测 61/64，基线打过 v1.0.0 → 就绪。
-	if err := seedPBC(ctx, log, "qa", "交付质检 Agent", pbcSpec{
-		title: "质检 Agent 基线",
-		kind:  "agent",
-		tag:   "v1.0.0",
-		items: []store.Item{
-			{ID: "US-Q1", Title: "把会话捞出来并标注", PT: 5, St: "done", Owner: "queued",
-				Kind: "Story", PBC: "qa", Type: "new", Mode: "fast", Env: "test", Run: "tagged", Tag: "v1.0.0", By: ActorSeed},
-			{ID: "T-Q01", Parent: "US-Q1", Title: "会话取数与脱敏", PT: 3, St: "done", Owner: "x-fe",
-				Kind: "Task", PBC: "qa", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
-			{ID: "T-Q02", Parent: "US-Q1", Title: "风险标签与规则引用", PT: 2, St: "done", Owner: "x-fe",
-				Kind: "Task", PBC: "qa", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
-			{ID: "US-Q2", Title: "判得出来，也说得清依据", PT: 3, St: "doing", Owner: "queued",
-				Kind: "Story", PBC: "qa", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
-			{ID: "T-Q03", Parent: "US-Q2", Title: "判定证据与原文定位", PT: 2, St: "doing", Owner: "x-fe",
-				Kind: "Task", PBC: "qa", Type: "feature", Mode: "fast", Env: "test", Run: "running", By: ActorSeed},
-			{ID: "T-Q04", Parent: "US-Q2", Title: "复核工作台的转发", PT: 2, St: "todo", Owner: "",
-				Kind: "Task", PBC: "qa", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
-		},
-	}, opts); err != nil {
+	if err := seedPBC(ctx, log, "qa", "交付质检 Agent", specs["qa"], opts); err != nil {
 		return err
 	}
-
 	// dun：催缴策略（纯 PBC）。服务验收 20/22 —— 故意不是全过：
 	// 「服务验完就想发」是这里最该被拦住的事。基线打过 v2.0.0 → 就绪。
-	return seedPBC(ctx, log, "dun", "催缴策略", pbcSpec{
-		title: "催缴策略：分档 / 派发 / 频次",
-		kind:  "pbc",
-		tag:   "v2.0.0",
-		svc: &domain.SvcVerify{Pass: 20, Total: 22, Fails: []domain.FailGroup{
-			{N: "逾期 1-3 天误催", C: 1, Ex: "逾期 2 天仍进入催告模板"},
-			{N: "频次控制边界", C: 1, Ex: "7 天内第 4 次触达未被拦截"},
-		}},
-		items: []store.Item{
-			{ID: "US-D1", Title: "分档算出今天该催谁", PT: 5, St: "done", Owner: "x-fe",
-				Kind: "Story", PBC: "dun", Type: "new", Mode: "fast", Env: "test", Run: "tagged", Tag: "v2.0.0", By: ActorSeed},
-			{ID: "T-D01", Parent: "US-D1", Title: "逾期分档规则", PT: 2, St: "done", Owner: "x-fe",
-				Kind: "Task", PBC: "dun", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
-			{ID: "T-D02", Parent: "US-D1", Title: "派发任务表与领取", PT: 2, St: "done", Owner: "x-fe",
-				Kind: "Task", PBC: "dun", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
-			{ID: "US-D2", Title: "频次与转人工的硬约束", PT: 3, St: "doing", Owner: "x-fe",
-				Kind: "Story", PBC: "dun", Type: "defect", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
-			{ID: "T-D03", Parent: "US-D2", Title: "7 天内触达次数拦截", PT: 2, St: "doing", Owner: "x-fe",
-				Kind: "Task", PBC: "dun", Type: "defect", Mode: "fast", Env: "test", Run: "running", By: ActorSeed},
-			{ID: "T-D04", Parent: "US-D2", Title: "大额与投诉转人工", PT: 2, St: "todo", Owner: "",
-				Kind: "Task", PBC: "dun", Type: "defect", Mode: "fast", Env: "test", Run: "idea", By: ActorSeed},
-		},
-	}, opts)
+	return seedPBC(ctx, log, "dun", "催缴策略", specs["dun"], opts)
 }
 
 // seedDunx 是催缴话术 Agent：评测 35/38 未达 95%，没有 tag → 阻塞。
 // 放在 seedUnits 之外单独写，因为它是 v3.0 新增的第四个单元，
 // 老账本里没有它——用独立的 OpID，升级时原地补上。
 func seedDunx(ctx context.Context, log *store.Store, opts Options) error {
-	return seedPBC(ctx, log, "dunx", "催缴话术 Agent", pbcSpec{
-		title: "催缴话术 Agent 基线：分层 prompt + 升级规则",
-		kind:  "agent",
-		items: []store.Item{
-			{ID: "US-X1", Title: "按档位生成话术草稿", PT: 5, St: "done", Owner: "queued",
-				Kind: "Story", PBC: "dunx", Type: "new", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
-			{ID: "T-X01", Parent: "US-X1", Title: "分档 prompt 与话术模板", PT: 3, St: "done", Owner: "x-fe",
-				Kind: "Task", PBC: "dunx", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
-			{ID: "T-X02", Parent: "US-X1", Title: "只出稿不发送的工具白名单", PT: 2, St: "done", Owner: "x-fe",
-				Kind: "Task", PBC: "dunx", Type: "feature", Mode: "fast", Env: "test", Run: "verified", By: ActorSeed},
-			{ID: "US-X2", Title: "该升级的时候必须升级", PT: 3, St: "doing", Owner: "queued",
-				Kind: "Story", PBC: "dunx", Type: "defect", Mode: "fast", Env: "test", Run: "idea",
-				Blocked: "大额那条不过，先补升级规则", BlockedBy: "PA", By: ActorSeed},
-			{ID: "T-X03", Parent: "US-X2", Title: "减免 / 投诉 / 大额三类拦截", PT: 2, St: "doing", Owner: "x-fe",
-				Kind: "Task", PBC: "dunx", Type: "defect", Mode: "fast", Env: "test", Run: "running", By: ActorSeed},
-		},
-	}, opts)
+	return seedPBC(ctx, log, "dunx", "催缴话术 Agent", demoUnitSpecs()["dunx"], opts)
 }
 
 // pbcSpec 是一个 PBC 的种子内容。
@@ -503,10 +858,7 @@ func seedProject(ctx context.Context, log *store.Store) error {
 		}
 		// OpID 里带上构成：构成变了就再落一条（ProjectUnits 按 id 覆盖）。
 		op := "seed/v26/unit/" + u.ID + "/" + u.Kind + "/" + u.AgentID
-		if _, err := log.AppendOp(ctx, "units", op, store.FactUnitCreated, ActorSeed, map[string]any{
-			"id": u.ID, "name": u.Name, "code": u.Code, "kind": u.Kind, "agentId": u.AgentID,
-			"proj": store.DefaultProject,
-		}); err != nil {
+		if _, err := log.AppendOp(ctx, "units", op, store.FactUnitCreated, ActorSeed, unitRegistration(u)); err != nil {
 			return err
 		}
 	}
@@ -628,6 +980,16 @@ func agentDigestOf(as []domain.Agent, id string) string {
 
 // seedBRD 是原型 BRD_MD 的起点：v1.2 草稿，§4 待补。
 func seedBRD(ctx context.Context, log *store.Store) error {
+	for _, v := range demoBRD() {
+		if _, err := log.AppendOp(ctx, "units", "seed/brd/"+v["v"], store.FactBRDSaved, ActorSeed, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func demoBRD() []map[string]string {
+	var versions []map[string]string
 	text := `# 悦府物业 · 收费与工单数字化 BRD
 
 > v1.2 · 渐进编写中 · 负责人 BA
@@ -656,15 +1018,12 @@ func seedBRD(ctx context.Context, log *store.Store) error {
 		{"v1.1", "11-19 15:40", "补范围 §3", "accepted"},
 		{"v1.2", "11-21 09:10", "待补 §4 账期规则", "draft"},
 	} {
-		op := "seed/brd/" + v.V
-		if _, err := log.AppendOp(ctx, "units", op, store.FactBRDSaved, ActorSeed, map[string]any{
+		versions = append(versions, map[string]string{
 			"proj": store.DefaultProject,
 			"v":    v.V, "at": v.At, "by": ActorSeed, "st": v.St, "note": v.Note, "text": text,
-		}); err != nil {
-			return err
-		}
+		})
 	}
-	return nil
+	return versions
 }
 
 // seedProjects 种 v2.7 的工作空间与项目。
