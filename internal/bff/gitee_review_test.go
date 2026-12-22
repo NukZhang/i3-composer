@@ -356,7 +356,7 @@ func TestGiteeReviewCurrentReceiptAndActiveProjectGate(t *testing.T) {
 				t.Fatal(err)
 			}
 			units := []store.ReleaseUnit{{ID: giteeReviewUnit, Tag: giteeReviewTag, Commit: commit.No}}
-			block, err := h.bff.verifyReleaseGitReviews(t.Context(), giteeReviewProject, 1, units, map[string]releaseReviewSnapshot{
+			block, err := h.bff.verifyReleaseGitReviews(t.Context(), giteeReviewProject, "生产", 1, units, map[string]releaseReviewSnapshot{
 				giteeReviewUnit: {commit: commit, files: map[string]string{"a.txt": "content"}, facts: facts, seq: len(facts)},
 			})
 			if err != nil || block != nil || units[0].GitReview == nil || units[0].GitReview.HeadSHA != giteeReviewSHA {
@@ -448,7 +448,7 @@ func TestGiteeDeliveryReviewLifecycleAndReleaseGate(t *testing.T) {
 			t.Fatal(err)
 		}
 		units := []store.ReleaseUnit{{ID: giteeReviewUnit, Tag: giteeReviewTag, Commit: commit.No}}
-		block, err := h.bff.verifyReleaseGitReviews(t.Context(), giteeReviewProject, 1, units, map[string]releaseReviewSnapshot{
+		block, err := h.bff.verifyReleaseGitReviews(t.Context(), giteeReviewProject, "生产", 1, units, map[string]releaseReviewSnapshot{
 			giteeReviewUnit: {commit: commit, files: map[string]string{"a.txt": "content"}, facts: facts, seq: len(facts)},
 		})
 		if err != nil || (block == nil) != tc.allowed || block != nil && block.Gate.Unknown != tc.unknown {

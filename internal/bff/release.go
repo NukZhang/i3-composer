@@ -388,8 +388,11 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			out.Batches = append(out.Batches, s.releaseBatchView(r, b, byID))
 		}
 	}
+	// 读时标注每个环境当前正在生效的批次（Gitee #IL3GBO B14）：账本历史 active 不可变，
+	// 仅同一环境最新且仍为 active 的那一批标 CurrentForEnv=true，更早的 active 批次给出替代批次号。
+	markCurrentEnvBatches(out.Batches)
 	// 每个批次带一句「进程还在不在」：#29 的现象是旧批次仍显示「已上线」而地址已经死了。
-	// 探测并行走。一个批次里只要有一条地址不通，就算「不全在线」：多环境并存时
+	// 探测并行走。一个批次里只要有一条可执行单元地址不通，就算「不全在线」：多环境并存时
 	// 只看碰巧活着的那个，会把「SIT 已经死了」说成「批次还活着」（#19）。
 	lives := make([][]bool, len(out.Batches))
 	var wg sync.WaitGroup
@@ -410,7 +413,7 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		}
 		for j := range b.Units {
 			u := &b.Units[j]
-			if u.URL == "" || u.Status == "rolledback" {
+			if !u.Binary || u.URL == "" || u.Status == "rolledback" {
 				continue
 			}
 			wg.Add(1)
@@ -423,11 +426,16 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	wg.Wait()
 	out.Live = make([]bool, len(out.Batches))
 	for i := range out.Batches {
-		if out.Batches[i].Status != "active" && out.Batches[i].Status != "failed" {
+		b := &out.Batches[i]
+		if b.Status != "active" && b.Status != "failed" {
 			continue
 		}
 		all, any := true, false
-		for _, ok := range lives[i] {
+		for j, ok := range lives[i] {
+			// 纯定义制品（如 Agent）没有独立进程，不把混合批次（如种子 qa+dun）的在线结论拉成 false。
+			if b.Remote == nil && !b.Units[j].Binary {
+				continue
+			}
 			if ok {
 				any = true
 			} else {
@@ -611,7 +619,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 
 	if len(reviewSnapshots) > 0 {
-		block, err := s.verifyReleaseGitReviews(r.Context(), proj, uv.Seq, locked, reviewSnapshots)
+		block, err := s.verifyReleaseGitReviews(r.Context(), proj, in.Env, uv.Seq, locked, reviewSnapshots)
 		if err != nil {
 			return err
 		}

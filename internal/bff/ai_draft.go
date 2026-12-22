@@ -123,12 +123,21 @@ func aiDraftable(t domain.Artifact) bool {
 	return false
 }
 
+// parseAIDraftArtifact 把路径里的制品名归一成规范小写 domain.Artifact（prd / ad / at）。
+//
+// 兼容大小写（prd / PRD / Prd 等）：避免文档与调用方因大小写不一致而 400（Gitee #IL3GBO），
+// 账本、响应与并发锁键仍统一使用规范小写（domain.PRD / domain.AD / domain.AT），不破坏既有调用方。
+func parseAIDraftArtifact(raw string) (domain.Artifact, bool) {
+	t := domain.Artifact(strings.ToLower(strings.TrimSpace(raw)))
+	return t, aiDraftable(t)
+}
+
 // startAIDraft 是 POST /api/projects/{id}/units/{unitID}/artifacts/{artifact}/ai-draft。
 func (s *Server) startAIDraft(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	proj, unit := r.PathValue("id"), r.PathValue("unitID")
-	t := domain.Artifact(strings.TrimSpace(r.PathValue("artifact")))
-	if !aiDraftable(t) {
-		return fmt.Errorf("%w：AI 生成只支持 %s", errBadRequest, aiDraftableList())
+	t, ok := parseAIDraftArtifact(r.PathValue("artifact"))
+	if !ok {
+		return fmt.Errorf("%w：AI 生成只支持 %s（不区分大小写）", errBadRequest, aiDraftableList())
 	}
 	// 权限与「保存草稿 / 上传」同一判定：生成结果是一版新草稿，写不了制品就不能生成。
 	if err := c.require(actFor(t)); err != nil {
@@ -691,9 +700,9 @@ func (s *Server) aiDraftAvailability(proj, unit string, rows []aiDraftView) aiDr
 // aiDraftStatus 是读取生成进度的回执（GET …/artifacts/{artifact}/ai-draft）。
 func (s *Server) aiDraftStatus(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	proj, unit := r.PathValue("id"), r.PathValue("unitID")
-	t := domain.Artifact(strings.TrimSpace(r.PathValue("artifact")))
-	if !aiDraftable(t) {
-		return fmt.Errorf("%w：AI 生成只支持 %s", errBadRequest, aiDraftableList())
+	t, ok := parseAIDraftArtifact(r.PathValue("artifact"))
+	if !ok {
+		return fmt.Errorf("%w：AI 生成只支持 %s（不区分大小写）", errBadRequest, aiDraftableList())
 	}
 	if err := s.requireProjectUnit(r.Context(), proj, unit); err != nil {
 		return err

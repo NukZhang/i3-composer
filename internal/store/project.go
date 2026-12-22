@@ -207,6 +207,9 @@ type Deploy struct {
 	// Env 是这条部署落在哪个环境（#19 #28）：以前不带环境，注释却写「谁在哪个环境可查」。
 	Env    string `json:"env,omitempty"`
 	Status string `json:"status"`
+	// LedgerStatus 仅在读时对账发现进程已不在时由读接口填入（Gitee #IL3GBO B15），
+	// 用于保留账本原始状态（如 success）供对照；纯账本重放（store.Project）不写该字段，账本保持不可变。
+	LedgerStatus string `json:"ledgerStatus,omitempty"`
 	// Batch 是落下这条部署的批次号：让每条部署都能被某个批次认领（#41）。
 	Batch     string `json:"batch,omitempty"`
 	RuntimeID string `json:"runtimeId,omitempty"`

@@ -21,6 +21,11 @@ type Gate struct {
 	// 差别很重要：视觉比对还没接时，那句「无未处理差异」是猜的，
 	// 不是算出来的。旧实现直接按 unhandled==0 判绿，页面就把
 	// 「没比对过」显示成「比过了、没差异」。判不了就说判不了。
+	//
+	// 处置口径按门禁安全级别分两类（与 docs/glossary.md、docs/EXECUTION.md 统一）：
+	//   - 未接入能力 / 辅助校验门禁（如原型还原、未启用约定的符合规格）：OK=true, Unknown=true，不阻塞发布；
+	//   - 强制准入 / 预发与生产安全门禁（如 EvidenceGates、预发/生产 Git 评审）：OK=false, Unknown=true，安全优先阻塞。
+	// 两类均绝不算通过，页面不得画绿勾。
 	Unknown bool `json:"unknown,omitempty"`
 }
 
@@ -350,8 +355,9 @@ func specGate(c Commit, versions map[Artifact][]Version) Gate {
 
 // GatesPass 判定闸表是否全过。
 //
-// Unknown 的闸不挡发布：它表示这条「判不了」，不是「没过」。
-// 但要让人知道哪几条判不了——Gate.Unknown 就是给这个用的。
+// 是否阻塞由每条闸自身的 OK 字段决定（与 docs/glossary.md、docs/EXECUTION.md 统一）：
+//   - 辅助/未接入能力闸（OK=true, Unknown=true）：判不了但不阻塞，页面仍标灰问号；
+//   - 强制安全/证据闸（OK=false, Unknown=true，如 EvidenceGates 与预发/生产 Git 评审）：判不了即阻塞。
 func GatesPass(gs []Gate) bool {
 	for _, g := range gs {
 		if !g.OK {

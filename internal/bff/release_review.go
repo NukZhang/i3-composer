@@ -29,7 +29,13 @@ type releaseReviewBlock struct {
 
 var fullGitSHA = regexp.MustCompile(`^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$`)
 
-func (s *Server) verifyReleaseGitReviews(ctx context.Context, proj string, unitsSeq int, units []store.ReleaseUnit, snapshots map[string]releaseReviewSnapshot) (*releaseReviewBlock, error) {
+// verifyReleaseGitReviews 是预发/生产（及开启严格测试门禁时的 SIT/UAT）的强制 Git 评审门禁。
+//
+// 处置口径与 docs/glossary.md、docs/EXECUTION.md 保持一致：
+//   - 项目未绑定仓库：前置条件明确未满足（OK=false, Unknown=false），直接报「未绑定仓库」，不归入「判不了」；
+//   - 已绑定仓库但评审证据缺失或远端读回不可用：属于强制安全门禁「判不了」（OK=false, Unknown=true），
+//     安全优先阻塞发布，整批保留原发布状态、不落批次。
+func (s *Server) verifyReleaseGitReviews(ctx context.Context, proj, env string, unitsSeq int, units []store.ReleaseUnit, snapshots map[string]releaseReviewSnapshot) (*releaseReviewBlock, error) {
 	projects, err := s.loadProjects(ctx)
 	if err != nil {
 		return nil, err
@@ -40,6 +46,28 @@ func (s *Server) verifyReleaseGitReviews(ctx context.Context, proj string, units
 			binding = p.Repo
 			break
 		}
+	}
+	// 项目压根没绑定仓库时，这是明确的前置条件缺失（不是「Git 评审判不了」）。
+	// 直接点名「未绑定仓库」并阻止本次发布，避免绕进「无法读取仓库、凭据或目标分支」（Gitee #IL3GBO B12）。
+	if binding == nil || strings.TrimSpace(binding.Repo) == "" {
+		firstUnit := ""
+		for _, u := range units {
+			if _, needsReview := snapshots[u.ID]; needsReview {
+				firstUnit = u.ID
+				break
+			}
+		}
+		detail := fmt.Sprintf("未绑定仓库，预发/生产不可用（当前目标环境：%s）；请先在项目配置中绑定 Git 仓库并完成 PR/MR 合并评审", env)
+		errMsg := fmt.Sprintf("项目 %s 未绑定仓库，预发/生产不可用（当前目标环境：%s）；请先绑定 Git 仓库并完成评审后再发布", proj, env)
+		if env != "预发" && env != "生产" {
+			detail = fmt.Sprintf("未绑定仓库，当前已开启严格评审门禁，%s 不可用；请先在项目配置中绑定 Git 仓库并完成 PR/MR 合并评审", env)
+			errMsg = fmt.Sprintf("项目 %s 未绑定仓库，当前已开启严格评审门禁，%s 不可用；请先绑定 Git 仓库并完成评审后再发布", proj, env)
+		}
+		return &releaseReviewBlock{
+			Error: errMsg,
+			Unit:  firstUnit,
+			Gate:  domain.Gate{Key: "git-review", Label: "Git 评审", OK: false, Unknown: false, Detail: detail},
+		}, nil
 	}
 	// 外部慢请求不能无限等待。读回失败仍按准入前置未满足处理，不沿用缓存。
 	gitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -139,7 +167,7 @@ func verifyReleaseGitReview(ctx context.Context, ref scm.Ref, base, subdir, pref
 		return nil, gate
 	}
 	if ref.Repo == "" || base == "" {
-		gate.Detail = "无法读取当前项目的仓库、凭据或目标分支"
+		gate.Detail = "无法读取已绑定仓库的凭据或目标分支"
 		return nil, gate
 	}
 	head := deliveryBranch(unit.ID, unit.Commit)

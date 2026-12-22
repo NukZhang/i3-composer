@@ -144,7 +144,7 @@ func (s *Server) advance(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			snapshots[u.ID] = releaseReviewSnapshot{commit: commit, files: files, facts: current, seq: len(facts)}
 		}
 		if len(snapshots) > 0 {
-			block, err := s.verifyReleaseGitReviews(r.Context(), proj, uv.Seq, locked, snapshots)
+			block, err := s.verifyReleaseGitReviews(r.Context(), proj, in.To, uv.Seq, locked, snapshots)
 			if err != nil {
 				return err
 			}

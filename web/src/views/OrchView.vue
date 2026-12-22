@@ -15,6 +15,7 @@ import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { releaseHint } from '../blueprint.js';
 import { canaryBatchLabel, canaryBatchLines, canaryPlanFromPercents, canarySummary, canaryTargetBlocked } from '../canary.js';
+import { batchLiveDisplay, batchStatusDisplay, envHealthDisplay, envStatusDisplay } from '../releaseDisplay.js';
 
 const data = ref(null);
 const sel = ref({});
@@ -50,17 +51,14 @@ async function loadEnvs() {
   }
 }
 
-function healthText(h) {
-  return ({ ok: '在线', dead: '不在线', unknown: '判不了' })[h] || '判不了';
-}
-function healthCls(h) {
-  return h === 'ok' ? 't-ok' : h === 'dead' ? 't-err' : 't-gray';
+function healthView(row) {
+  return envHealthDisplay(row);
 }
 function targetText(t) {
   return ({ gitlab: 'GitLab', ssh: '远端 SSH', local: '本机进程' })[t] || '无目标';
 }
-function envStatusText(s) {
-  return ({ active: '已发布', pending: '部署中', rolledback: '已回滚', failed: '发布失败', superseded: '已替换' })[s] || (s || '—');
+function envStatusText(row) {
+  return envStatusDisplay(row);
 }
 function shortDigest(d) {
   return d ? d.slice(0, 12) : '—';
@@ -217,16 +215,13 @@ watch(
   { immediate: true },
 );
 
-// 批次状态：账本里是什么就是什么；failed / superseded 不再被画成绿色「已上线」。
-function batchText(b) {
-  // active 只代表「账本上是这一批在上」，不代表进程还活着——是否在线由 live 标签单独说（#29）。
-  if (b.status === 'pending' && b.remote?.provider === 'ssh') return '远端 SIT 部署中';
-  if (b.status === 'pending' && b.remote?.verificationPending) return '等待核对 SIT';
-  if (b.status === 'pending') return b.remote?.pipelineId ? 'GitLab 发布中' : b.remote?.commitSha ? '等待 GitLab 流水线' : '等待同步源码';
-  return ({ active: '已发布', rolledback: '已回滚', failed: '发布失败', superseded: '已替换' })[b.status] || b.status;
+// 批次状态（#IL3GBO B14）：账本历史 active 保持不可变，但按 currentForEnv 明确区分
+// 「当前生效」与「历史上线（已被后续批次替代）」，不把旧批次继续画成绿色。
+function batchStatus(b) {
+  return batchStatusDisplay(b);
 }
-function batchCls(b) {
-  return ({ active: 't-ok', pending: 't-warn', rolledback: 't-err', failed: 't-err' })[b.status] || 't-gray';
+function batchLive(b) {
+  return batchLiveDisplay(b, liveOf(b));
 }
 // 只有 active 且没回滚的批次还能「整批回滚」；失败批次已收过进程，不需要再回滚。
 function canRollback(b) {
@@ -234,9 +229,6 @@ function canRollback(b) {
   if (b.remote.provider === 'ssh') return b.status === 'active';
   return b.status === 'active' && data.value.batches.some((prior) => prior.status === 'superseded' &&
     prior.remote && prior.units[0]?.id === b.units[0]?.id);
-}
-function hasURL(b) {
-  return (b.units || []).some((u) => u.url);
 }
 // 分批放量（Gitee #IL2RJ2）：放量比例与逐批状态全部由服务端从进度事实算出，页面只换一句话。
 // 早年的 gray 批次没有 canaryStatus —— canarySummary 说「早年灰度未分批」，不冒充成已分批。
@@ -383,10 +375,10 @@ async function rollback(b) {
           </span>
           <span class="mono small muted">{{ row.batchId || '—' }}</span>
           <span>
-            <span class="tag" :class="healthCls(row.health)" style="font-size: 9px">{{ healthText(row.health) }}</span>
-            <span v-if="row.health === 'unknown' && row.reason" class="small muted" style="display: block; margin-top: 2px">{{ row.reason }}</span>
+            <span class="tag" :class="healthView(row).cls" style="font-size: 9px">{{ healthView(row).text }}</span>
+            <span v-if="healthView(row).reason" class="small muted" data-testid="env-health-reason" style="display: block; margin-top: 2px">{{ healthView(row).reason }}</span>
           </span>
-          <span class="small muted">{{ row.at || '—' }}<span v-if="row.status"> · {{ envStatusText(row.status) }}</span></span>
+          <span class="small muted">{{ row.at || '—' }}<span v-if="row.status"> · {{ envStatusText(row) }}</span></span>
         </div>
       </template>
     </div>
@@ -642,9 +634,10 @@ async function rollback(b) {
             <template v-else> · 定义</template>
           </template>
         </span>
-        <!-- 状态只说账本里的结论；进程在不在由 live 单独说（#29：以前旧批次明明已经死了还写「已上线」） -->
-        <span class="tag" :class="batchCls(b)" style="font-size: 9px">{{ batchText(b) }}</span>
-        <span v-if="b.status === 'active' && hasURL(b)" class="tag" :class="liveOf(b) ? 't-ok' : 't-err'" style="font-size: 9px">{{ liveOf(b) ? '进程在线' : '进程不在' }}</span>
+        <!-- 状态区分「当前生效」与「历史上线」（#IL3GBO B14）；进程在不在由读时对账与 live 单独说（#29 / #IL3GBO B15） -->
+        <span class="tag" :class="batchStatus(b).cls" :title="batchStatus(b).title" data-testid="batch-status" style="font-size: 9px">{{ batchStatus(b).text }}</span>
+        <span v-if="batchStatus(b).supersededText" class="small muted" data-testid="batch-superseded">{{ batchStatus(b).supersededText }}</span>
+        <span v-if="batchLive(b).show" class="tag" :class="batchLive(b).cls" :title="batchLive(b).title" data-testid="batch-live" style="font-size: 9px">{{ batchLive(b).text }}</span>
         <span v-if="b.reason" class="small" style="color:var(--err-2); flex: 1 0 100%">{{ b.reason }}</span>
         <span class="small muted">{{ b.by }} · {{ b.at }}</span>
         <span v-if="b.sourceBatch" class="small muted">来源 {{ b.sourceBatch }}</span>

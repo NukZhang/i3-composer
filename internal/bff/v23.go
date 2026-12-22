@@ -342,8 +342,61 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			sv.Invalidated = ev
 		}
 	}
+	// 读时对账（Gitee #IL3GBO B15）：应用重启后本机子进程已回收，但事实账本保持不可变仍记 deploy.succeeded。
+	// 这里在浅拷贝视图上核对当前部署器托管表，把已不在运行的本机部署投影为 status="lost"（保留 ledgerStatus="success"）
+	// 并附明确原因，不往账本追加合成事实，避免污染账本与多实例互相写坏。
+	if len(sv.View.Deploys) > 0 {
+		viewCopy := *sv.View
+		viewCopy.Deploys = s.reconcileLocalDeploys(unit, sv.View.Deploys)
+		sv.View = &viewCopy
+	}
 	writeJSON(w, http.StatusOK, sv)
 	return nil
+}
+
+// isRemoteDeployEnv 判断 (unitID, env) 是否属于远端发布通道（GitLab SIT / SSH）。
+// 远端进程不在本机 Deployer 托管表里，读时对账不得误判为「本机进程已不在」。
+func (s *Server) isRemoteDeployEnv(unitID, env string) bool {
+	if s.gitLabSIT != nil && env == "SIT" && s.gitLabSIT.unit == unitID {
+		return true
+	}
+	if t := s.sshTarget(env); t != nil && t.matchesUnit(unitID) {
+		return true
+	}
+	return false
+}
+
+// reconcileLocalDeploys 在读路径上把本机托管进程已不在运行的 success 部署对账为 lost + 明确原因。
+//
+// 纯读时计算、返回新切片：
+//   - 执行侧未接入（s.Pipe == nil）时不做猜测，原样保留；
+//   - 远端部署或非本机 loopback 地址不参与本机进程表对账；
+//   - 仍由当前部署器托管且 URL/RuntimeID/Commit 匹配的部署维持 status="success"。
+func (s *Server) reconcileLocalDeploys(unit store.Unit, deploys []store.Deploy) []store.Deploy {
+	out := make([]store.Deploy, len(deploys))
+	copy(out, deploys)
+	if s.Pipe == nil || s.Pipe.Dep == nil {
+		return out
+	}
+	for i := range out {
+		d := &out[i]
+		if d.Status != "success" || d.Env == "" || releaseHealthEndpoint(d.URL) == "" {
+			continue
+		}
+		if s.isRemoteDeployEnv(unit.ID, d.Env) {
+			continue
+		}
+		if inst, ok := s.Pipe.Dep.Instance(unit.ID, d.Env); ok &&
+			inst.URL == d.URL &&
+			(d.RuntimeID == "" || inst.RuntimeID == d.RuntimeID) &&
+			(d.Commit == "" || inst.Commit == d.Commit) {
+			continue
+		}
+		d.LedgerStatus = d.Status
+		d.Status = "lost"
+		d.Reason = s.localProcessMissingReason(unit.ID, d.Env, d.Commit, "", d.URL, d.RuntimeID, d.LedgerStatus)
+	}
+	return out
 }
 
 // invalidatedFromDrafts 把「有未提交草稿」翻译成页面能直接显示的失效结论。
