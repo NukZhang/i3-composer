@@ -1276,7 +1276,7 @@
    "ad.validate",
    "trace.link"
   ],
-  "prompt": "从已确认 BRD（可选补充 PRD）推导 PBC 与 DDD 架构设计：先归一术语、需求、角色与场景，再划分领域/子域/限界上下文与上下文映射，定 PBC 与聚合边界，推导组件、接口、事件、表与系统级时序，最后交结构化 AD 草案。每条判断标注 source_fact / derived / open_question：材料没写的不替业务拍板，缺依据的写成待确认并说明影响；不编造接口、字段、数据归属，也不设计跨 PBC 直接写库。\n\n执行口径见技能 .agents/skills/pbc-ddd-architect（版本 1.0.5，摘要 sha256:4fb4e956683ae41f，规范 ad-spec-2026-12-1，Schema 2）：按 A–F 阶段逐步产出，每阶段只写允许的块；决策记录四类（PBC 边界、聚合一致性、同步/异步、数据所有权）在 F 阶段补齐写入 decisions，affects 只指向真实存在的稳定 ID。",
+  "prompt": "从已确认 BRD（可选补充 PRD）推导 PBC 与 DDD 架构设计：先归一术语、需求、角色与场景，再划分领域/子域/限界上下文与上下文映射，定 PBC 与聚合边界，推导组件、接口、事件、表与系统级时序，最后交结构化 AD 草案。每条判断标注 source_fact / derived / open_question：材料没写的不替业务拍板，缺依据的写成待确认并说明影响；不编造接口、字段、数据归属，也不设计跨 PBC 直接写库。\n\n执行口径见技能 .agents/skills/pbc-ddd-architect（版本 1.0.6，摘要 sha256:0bd4305d3376116a，规范 ad-spec-2026-12-1，Schema 2）：按 A–F 阶段逐步产出，每阶段只写允许的块；决策记录四类（PBC 边界、聚合一致性、同步/异步、数据所有权）在 F 阶段补齐写入 decisions，affects 只指向真实存在的稳定 ID。",
   "runs": [],
   "fails": [],
   "trace": [],
@@ -1361,8 +1361,8 @@
       "temp": 0.2,
       "out": "ad{domains,pbcs,aggregates,apis,events,tables,decisions}",
       "skill": ".agents/skills/pbc-ddd-architect",
-      "skillVersion": "1.0.5",
-      "skillDigest": "sha256:4fb4e956683ae41f",
+      "skillVersion": "1.0.6",
+      "skillDigest": "sha256:0bd4305d3376116a",
       "prompt": "（这个节点用方案阶段定稿的系统提示词；分阶段执行口径见技能 .agents/skills/pbc-ddd-architect 的 SKILL.md。）"
      }
     },

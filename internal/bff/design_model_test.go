@@ -1,7 +1,10 @@
 package bff
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -249,5 +252,128 @@ func TestDesignModelRetriesTruncatedOutputWithConciseInstruction(t *testing.T) {
 	}
 	if n := retryModelCalls(t, state2); n != designStageMaxAttempts {
 		t.Fatalf("截断重试应有界：实际 %d 次", n)
+	}
+}
+
+// TestDesignModelRetriesSchemaTypeMismatchAndHTTPTruncationBudget 验证 #IL53N2：
+// 1. JSON 语法合法但 Go 结构体字段类型错配（如 decisions.options.pros 给了字符串而非 []string）
+//    必须在适配层进入有界格式重问并成功恢复，不直接炸 DESIGN_OUTPUT_UNPARSABLE；
+// 2. HTTP 后端 finish_reason=length 截断时必须累计真实 tokens，并在重问时将 max_tokens 从 16384 放宽至 24576。
+func TestDesignModelRetriesSchemaTypeMismatchAndHTTPTruncationBudget(t *testing.T) {
+	// 1) Schema 字段类型错配：首次 pros 给 string，第二次改正为 []string。
+	var seenPrompts []string
+	var seenMaxTokens []int
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var req struct {
+			MaxTokens int `json:"max_tokens"`
+			Messages  []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		seenMaxTokens = append(seenMaxTokens, req.MaxTokens)
+		if len(req.Messages) > 1 {
+			seenPrompts = append(seenPrompts, req.Messages[1].Content)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if calls == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "req-1", "model": "deepseek-v4-pro",
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": `{"decisions":[{"id":"ADR-001","kind":"pbc_boundary","title":"t","status":"accepted","options":[{"id":"ADO-001","name":"A","pros":"单个字符串而非数组","cons":["c"]}]}]}`},
+				}},
+				"usage": map[string]any{"total_tokens": 111},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "req-2", "model": "deepseek-v4-pro",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": `{"decisions":[{"id":"ADR-001","kind":"pbc_boundary","title":"t","status":"accepted","options":[{"id":"ADO-001","name":"A","pros":["数组项"],"cons":["c"]}]}]}`},
+			}},
+			"usage": map[string]any{"total_tokens": 222},
+		})
+	}))
+	defer srv.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(srv.URL, "test-key", "deepseek-v4-pro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+	out, err := bffDesignModel{s: h.bff}.Complete(t.Context(), domain.ADStageInput{
+		Run:   domain.ADDesignRun{RunID: "run-schema", ProjectID: "p1", Scope: domain.ADDesignScopeSystem, BRDVersion: "0.1"},
+		Stage: "F", BRDText: "# BRD",
+	})
+	if err != nil {
+		t.Fatalf("类型错配重问后应成功：%v", err)
+	}
+	if out.Attempts != 2 || out.Tokens != 333 {
+		t.Fatalf("期望 Attempts=2 Tokens=333，实际 %+v", out)
+	}
+	if len(seenMaxTokens) != 2 || seenMaxTokens[0] != designStageMaxTokens {
+		t.Fatalf("默认 max_tokens 应为 %d，实际 %v", designStageMaxTokens, seenMaxTokens)
+	}
+	if len(seenPrompts) < 2 || !strings.Contains(seenPrompts[1], "pros") {
+		t.Fatalf("重问提示应带具体字段类型错误：%v", seenPrompts)
+	}
+
+	// 2) HTTP 截断：首次 finish_reason=length，第二次放宽 max_tokens=24576 后成功且累计两次 tokens。
+	var truncBudgets []int
+	truncCalls := 0
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		truncCalls++
+		var req struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		truncBudgets = append(truncBudgets, req.MaxTokens)
+		w.Header().Set("Content-Type", "application/json")
+		if truncCalls == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "req-t1", "model": "deepseek-v4-pro",
+				"choices": []map[string]any{{
+					"finish_reason": "length",
+					"message":       map[string]any{"role": "assistant", "content": `{"useCases":[`},
+				}},
+				"usage": map[string]any{"total_tokens": 12000},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "req-t2", "model": "deepseek-v4-pro",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": `{"useCases":[{"id":"UC-001"}],"acceptanceScenarios":[{"id":"AS-001"}],"traceLinks":[{"fromType":"requirement","fromId":"REQ-001","toType":"useCase","toId":"UC-001"}]}`},
+			}},
+			"usage": map[string]any{"total_tokens": 9000},
+		})
+	}))
+	defer srv2.Close()
+
+	h2 := newHarness(t)
+	model2, err := agentexec.NewChatModel(srv2.URL, "test-key", "deepseek-v4-pro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2.bff.WorkerModel = model2
+	out2, err := bffDesignModel{s: h2.bff}.Complete(t.Context(), domain.ADStageInput{
+		Run:   domain.ADDesignRun{RunID: "run-trunc-http", ProjectID: "p1", Scope: domain.ADDesignScopeSystem, BRDVersion: "0.1"},
+		Stage: "E", BRDText: "# BRD",
+	})
+	if err != nil {
+		t.Fatalf("HTTP 截断放宽预算后应成功：%v", err)
+	}
+	if out2.Attempts != 2 || out2.Tokens != 21000 {
+		t.Fatalf("期望累计两次 tokens=21000，实际 %+v", out2)
+	}
+	if len(truncBudgets) != 2 || truncBudgets[0] != designStageMaxTokens || truncBudgets[1] != designStageRetryMaxTokens {
+		t.Fatalf("截断重试预算应为 [%d %d]，实际 %v", designStageMaxTokens, designStageRetryMaxTokens, truncBudgets)
 	}
 }

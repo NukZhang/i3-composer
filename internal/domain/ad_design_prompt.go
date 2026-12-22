@@ -120,8 +120,9 @@ func adDesignStageInstruction(stage string) string {
 5. 不得把数据库、缓存、消息队列、网关这类技术组件当领域或子域。`
 	case ADDesignStageC:
 		return `本阶段任务：
-1. 为每个 PBC 划分聚合（aggregates），写聚合根、实体、值对象。
-2. 每个命令（commands）、不变量（invariants）、状态迁移（stateMachine）都必须回指业务规则 ID（ruleIds / ruleId）。
+1. 逐一核对「已有设计快照」里的每一个 PBC（pbcs），每个 PBC 必须至少划分 1 个聚合（aggregates，写清 pbcId、聚合根、实体、值对象），
+   不得遗漏任何 PBC（包括支撑域/接入域/平台底座类 PBC）；每个聚合的 root 必须与 entities 中某个实体的 name 完全一致（或与聚合 name 同名）。
+2. 每个命令（commands）、不变量（invariants）、状态迁移（stateMachine）都必须回指「已有设计快照」businessRules 中真实存在的业务规则 ID（ruleIds / ruleId），严禁编造不存在的 RUL-xxx（可多处复用同一条真实规则 ID）。
 3. 领域服务（domainServices）与领域事件（domainEvents）写在所属聚合下。
 4. 跨聚合协作以 ID 引用表达，不要把领域关系画成数据库外键。`
 	case ADDesignStageD:
@@ -130,8 +131,8 @@ func adDesignStageInstruction(stage string) string {
    每个 PBC 至少有一条 north_south 对外接口或事件，外部集成（如主数据同步）也要有对应接口或事件。
 2. 接口（apis）必须有方向：南北向（north_south）是端/外部系统对 PBC 的契约，东西向（east_west）是 PBC 之间的协作契约；
    每条接口必须写 request 与 response 摘要（不能都留空），有业务拒绝时写 errors 错误码；providerPbcId 与 providerComponentId
-   必须一致（组件必须归属于该 providerPbcId 的 PBC）；consumers 列全所有依赖该接口的 PBC。apiSpecs 必须与 apis 同接口键、同方向，
-   ownerPbcId/ownerComponentId 一致，consumerPbcIds 列全。
+   必须一致（组件必须归属于该 providerPbcId 的 PBC）；consumers 必须按方向区分——north_south 写调用该接口的端/角色 ID（actors 中的 ACT-xxx，不要把内部 PBC ID 写进 north_south 的 consumers），east_west 写消费方 PBC ID（pbcs 中的 PBC-xxx）。apiSpecs 必须与 apis 同接口键、同方向，
+   ownerPbcId/ownerComponentId 一致，east_west 的 consumerPbcIds 列全消费方 PBC ID，north_south 的 consumerPbcIds 留空或写对应 ACT-xxx。
 3. 事件（events / eventSpecs）：每个订阅主题必须有发布方，写生产者、消费者、方向与载荷摘要；pub 记录的
    producerPbcId/producerComponentId 必须归属一致，consumers 列出全部订阅 PBC；跨 PBC 协作必须落到某条接口或事件。
 4. 物理表（tables）必须关联聚合（aggregateId）与所属 PBC（pbcId），表的 PBC 必须与聚合的 PBC 相同；每张表写主键与必要的
@@ -149,7 +150,7 @@ func adDesignStageInstruction(stage string) string {
    - apis 每 PBC 1 条关键 north_south 接口，跨 PBC 只写必要 east_west（总计 ≤24 条）；request/response 各写一句不超过 20 字的短摘要；
      errors 只给关键拒绝接口写 1–2 个码；apiSpecs 必须与 apis 一一对应（每个接口一条、同接口键同方向，总计与 apis 同数量）；
    - events/eventSpecs 写 8–12 条关键跨 PBC 事件（每个领域至少 1 条，订阅主题必须有同主题 pub 记录），写清生产者、消费者、方向与短载荷摘要；
-   - tables 每个 PBC 1 张（共与 PBC 同数量），每张列数 4–5（主键 id、租户/归属键、业务键与关键状态字段）；表内 constraints 写主键 +
+   - tables 为每个拥有聚合的 PBC 至少写 1 张（aggregateId 必须指向同 PBC 的聚合，不得把表挂到其他 PBC 的聚合上；若历史快照中某 PBC 无聚合则不为其建表），每张列数 4–5（主键 id、租户/归属键、业务键与关键状态字段）；表内 constraints 写主键 +
      必要的 1 条唯一/外键约束，表内 indexes 写 1 条高频查询索引；顶层 indexes/constraints 留空（不要与表内重复）；migrations 每表 1 条；
    - systemSequences 写 4 条，分别覆盖空间/合同、告警或报修转工单、计量与账单、碳核算四类主线（若 BRD 主线少于此数则覆盖全部主线），
      每条 ≤4 条消息；pbcSequences 写 1–2 条，至少包含账单四权分离（按抄表复核、核算、审核、差异处理不同角色逐步写出顺序），每条 ≤5 条消息。`

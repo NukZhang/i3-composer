@@ -286,6 +286,16 @@ func TestDesignResumeFromBlockedSchedulesNewInstance(t *testing.T) {
 	if starts != 1 {
 		t.Fatalf("续跑不应重复写开始事实，实际 %d 条", starts)
 	}
+	// 续跑受理后应立即把总览运行状态从 blocked 翻回 running，禁用重复续跑并触发页面轮询（#IL53N2）。
+	resp, ov := h.do(t, http.MethodGet, "/api/projects/"+proj+"/ad-overview", nil, RolePA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("续跑后读取总览失败：%d %v", resp.StatusCode, ov)
+	}
+	dr := ov["designRun"].(map[string]any)
+	acts := ov["actions"].(map[string]any)
+	if dr["status"] != "running" || dr["stage"] != "C" || acts["canResume"] != false {
+		t.Fatalf("续跑受理后总览应立即显示 running(C) 且禁止重复点击继续：run=%v actions=%v", dr, acts)
+	}
 }
 
 // blocked 但没带 resumeFrom：400 并点名停下的阶段，不调度。

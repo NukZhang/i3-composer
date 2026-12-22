@@ -449,7 +449,7 @@ func ValidateADDesignModel(c ADContract) []DesignIssue {
 		}
 		ref(p, "providerPbcId", a.ProviderPBCID, "接口提供方必须是已登记的 PBC")
 		ref(p, "providerComponentId", a.ProviderComponentID, "接口提供方组件必须已登记")
-		refList(p, "consumers", a.Consumers, "接口消费方必须是已登记的 PBC")
+		refList(p, "consumers", a.Consumers, "接口消费方必须是已登记的端/角色或 PBC")
 		key := adAPIKey(a.Method, a.Path)
 		if key != "" {
 			apiOwner[key] = apiOwnership{path: p, direction: strings.TrimSpace(a.Direction)}
@@ -487,7 +487,7 @@ func ValidateADDesignModel(c ADContract) []DesignIssue {
 		}
 		ref(p, "ownerPbcId", s.OwnerPBCID, "接口归属的 PBC 必须已登记")
 		ref(p, "ownerComponentId", s.OwnerComponentID, "接口归属的组件必须已登记")
-		refList(p, "consumerPbcIds", s.ConsumerPBCIDs, "接口消费方必须已登记的 PBC")
+		refList(p, "consumerPbcIds", s.ConsumerPBCIDs, "接口消费方必须是已登记的 PBC 或端/角色")
 		if k := strings.TrimSpace(s.APIID); k != "" && s.Direction != "" {
 			if specDirection[k] == nil {
 				specDirection[k] = map[string]string{}

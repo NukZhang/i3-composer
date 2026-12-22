@@ -358,16 +358,50 @@ func TestADOverviewCandidatePreviewAndExplicitBind(t *testing.T) {
 		t.Fatalf("重复绑定不应新增单元：%+v", uv.Units)
 	}
 
+	// 只绑定第一个候选 PBC 后再读总览：其余未绑定候选仍必须可见且可继续绑定，
+	// 总览卡片与跨 PBC 依赖/事件流不能因绑定第一个单元而瞬间丢失（#IL53N2）。
+	resp, mid := h.do(t, http.MethodGet, "/api/projects/"+proj+"/ad-overview", nil, RolePA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("部分绑定后 overview：%d %v", resp.StatusCode, mid)
+	}
+	midCands, _ := mid["candidates"].([]any)
+	if len(midCands) != 2 {
+		t.Fatalf("绑定 1/2 后仍应列出 2 个候选（1 已绑定 + 1 待绑定）：%v", midCands)
+	}
+	var seenBound1, seenOpen2 bool
+	for _, raw := range midCands {
+		mc := raw.(map[string]any)
+		if mc["pbcId"] == "PBC-001" && mc["bound"] == true && mc["canBind"] == false {
+			seenBound1 = true
+		}
+		if mc["pbcId"] == "PBC-002" && mc["bound"] == false && mc["canBind"] == true {
+			seenOpen2 = true
+		}
+	}
+	if !seenBound1 || !seenOpen2 {
+		t.Fatalf("部分绑定后候选状态不对：bound1=%v open2=%v %v", seenBound1, seenOpen2, midCands)
+	}
+	midOV := mid["overview"].(map[string]any)
+	if len(midOV["pbcs"].([]any)) != 2 {
+		t.Fatalf("部分绑定后总览仍应展示全部 2 个 PBC：%v", midOV["pbcs"])
+	}
+	if len(midOV["eventFlows"].([]any)) != 1 {
+		t.Fatalf("部分绑定后跨 PBC 事件流不应丢失：%v", midOV["eventFlows"])
+	}
+
 	// 第二个候选 PBC 绑定到另一个新单元，不覆盖前一个。
 	resp, second := h.do(t, http.MethodPost, "/api/projects/"+proj+"/ad-overview/bind",
 		map[string]any{"runId": runID, "pbcId": "PBC-002", "confirm": true}, RolePA)
 	if resp.StatusCode != http.StatusCreated || second["unitId"] == unitID {
 		t.Fatalf("第二个候选应绑定到不同单元：%d %v", resp.StatusCode, second)
 	}
-	// 绑定后总览改为汇总单元草稿（不再退回设计快照）。
+	// 全部绑定完成后：总览只保留真实单元草稿、候选列表清空，且跨 PBC API 依赖与事件流完整保留。
 	resp, out = h.do(t, http.MethodGet, "/api/projects/"+proj+"/ad-overview", nil, RolePA)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("overview：%d %v", resp.StatusCode, out)
+	}
+	if remCands, _ := out["candidates"].([]any); len(remCands) != 0 {
+		t.Fatalf("全部候选绑定完成后候选列表应清空：%v", remCands)
 	}
 	ov := out["overview"].(map[string]any)
 	if ov["available"] != true {
@@ -382,6 +416,22 @@ func TestADOverviewCandidatePreviewAndExplicitBind(t *testing.T) {
 		if card["unit"] == "" || card["source"] != domain.ADProjectSourceDraft {
 			t.Fatalf("绑定后的卡片应指向真实单元且来源为草稿：%v", card)
 		}
+	}
+	if flows, _ := ov["eventFlows"].([]any); len(flows) != 1 {
+		t.Fatalf("全部绑定后跨 PBC 事件流应继续保留：%v", flows)
+	}
+	if eps, _ := ov["endpoints"].([]any); len(eps) != 1 || eps[0] != "客户" {
+		t.Fatalf("全部绑定后顶层端节点应只含真实角色「客户」：%v", eps)
+	}
+	hasSettleDep := false
+	for _, raw := range ov["dependencies"].([]any) {
+		d := raw.(map[string]any)
+		if d["kind"] == "api" && d["path"] == "/settle" {
+			hasSettleDep = true
+		}
+	}
+	if !hasSettleDep {
+		t.Fatalf("全部绑定后跨 PBC 东西向 API 依赖应保留：%v", ov["dependencies"])
 	}
 }
 

@@ -292,3 +292,70 @@ func TestADStagePromptIncludesDecisionContractAndRequiredAPIFields(t *testing.T)
 		}
 	}
 }
+
+// TestStageCBlocksMissingPBCAggregateAndStageDAvoidsDeadlock 验证 #IL53N2：
+// 阶段 C 对无聚合的 PBC 必须阻断 PBC_AGGREGATE_MISSING 并带上 aggregates 契约；
+// 对存量历史快照中无聚合但带 datastore 的 PBC，阶段 D 不应报 TABLE_PBC_MISSING 造成不可解死锁。
+func TestStageCBlocksMissingPBCAggregateAndStageDAvoidsDeadlock(t *testing.T) {
+	c := cleanDesign()
+	c.PBCs = append(c.PBCs, ADPBC{
+		ID: "PBC-002", Name: "物联接入", Responsibility: "采集归一化", ContextID: "CTX-001",
+	})
+	cIssues := ValidateADDesignStage(ADDesignStageC, c)
+	foundMissing := false
+	for _, is := range BlockingDesignIssues(cIssues) {
+		if is.Code == CodePBCAggregateMissing && is.Path == "pbcs[1]" {
+			foundMissing = true
+		}
+	}
+	if !foundMissing {
+		t.Fatalf("阶段 C 应阻断无聚合 PBC（PBC_AGGREGATE_MISSING）：%+v", cIssues)
+	}
+	corr := BuildADStageCorrectionRequest("run-c", ADDesignStageC, 1, c, BlockingDesignIssues(cIssues))
+	hasAggContract := false
+	for _, fc := range corr.FieldContracts {
+		if fc.Block == "aggregates" {
+			hasAggContract = true
+		}
+	}
+	if !hasAggContract {
+		t.Fatalf("PBC_AGGREGATE_MISSING 修正请求应附带 aggregates 字段契约：%+v", corr.FieldContracts)
+	}
+
+	// 存量快照：PBC-002 仅有 datastore、没有任何聚合，阶段 D 不应再强报 TABLE_PBC_MISSING 制造死锁。
+	c.Datastores = append(c.Datastores, ADDatastore{
+		ID: "DST-002", Name: "时序库", Kind: "timeseries", OwnerPBCID: "PBC-002",
+	})
+	for _, is := range ValidateADDesignStage(ADDesignStageD, c) {
+		if is.Code == CodeTablePBCMissing && is.Path == "pbcs[1]" {
+			t.Fatalf("无聚合 PBC 不应在阶段 D 报 TABLE_PBC_MISSING 造成死锁：%+v", is)
+		}
+	}
+
+	// 嵌套子对象出现 REF_TARGET_MISSING 时，修正请求必须同时带上父聚合 ID 与父聚合对象正文，
+	// 避免 targets 里只有不存在的 RUL-999 导致模型在修正轮看不到出错聚合（#IL53N2）。
+	cBadRef := cleanDesign()
+	cBadRef.Aggregates = append(cBadRef.Aggregates, ADAggregate{
+		ID: "AGG-002", Name: "配置", Root: "配置", PBCID: "PBC-001",
+		Entities: []ADAggregateEntity{{ID: "ENT-002", Name: "配置"}},
+		Commands: []ADCommand{{ID: "CMD-002", Name: "发布配置", RuleIDs: []string{"RUL-999"}}},
+	})
+	refIssues := BlockingDesignIssues(ValidateADDesignStage(ADDesignStageC, cBadRef))
+	refCorr := BuildADStageCorrectionRequest("run-c-ref", ADDesignStageC, 1, cBadRef, refIssues)
+	hasAggTarget := false
+	for _, id := range refCorr.Targets {
+		if id == "AGG-002" {
+			hasAggTarget = true
+		}
+	}
+	if !hasAggTarget {
+		t.Fatalf("REF_TARGET_MISSING 修正 targets 应包含出错父聚合 AGG-002：%v", refCorr.Targets)
+	}
+	var picked ADContract
+	if err := json.Unmarshal(refCorr.Objects, &picked); err != nil {
+		t.Fatalf("解析修正 objects 失败：%v", err)
+	}
+	if len(picked.Aggregates) != 1 || picked.Aggregates[0].ID != "AGG-002" {
+		t.Fatalf("修正请求 objects 应携带出错聚合 AGG-002：%+v", picked.Aggregates)
+	}
+}

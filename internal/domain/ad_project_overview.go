@@ -728,6 +728,9 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 	subs := []adOverviewSubRec{}
 	eventDecls := []adOverviewEventDecl{}
 	apiDecls := []adOverviewAPIDecl{}
+	runConceptKey := map[string]string{}
+	runConceptRelSeen := map[string]bool{}
+	runSeqSeen := map[string]bool{}
 
 	// 第二遍：接口/事件/依赖/概念/时序/检查。
 	for _, in := range inputs {
@@ -739,19 +742,35 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 		}
 		// 2) 入口关系：南北向接口的端/外部系统 → 提供方 PBC。
 		//    consumers 为空（或全空白）时回落到一个明确的「未登记端」占位节点，
-		//    不丢整条入口、也不伪造具体端名；有真实消费者时行为不变。
+		//    不丢整条入口、也不伪造具体端名；若误填了内部 PBC ID（非角色），
+		//    归入 PBC 间接口调用而不是渲染成顶层端节点。
 		for _, a := range view.APIs.NorthSouth {
 			providerKey := resolveKey(unit, a.ProviderPBCID)
 			if _, ok := cards[providerKey]; !ok {
 				continue
 			}
-			consumers := []string{}
+			extConsumers := []string{}
 			for _, c := range a.Consumers {
-				if c = strings.TrimSpace(c); c != "" {
-					consumers = append(consumers, c)
+				c = strings.TrimSpace(c)
+				if c == "" {
+					continue
 				}
+				if _, isActor := out.ActorNames[c]; !isActor {
+					if fromKey := resolveKey(unit, c); fromKey != "" {
+						if _, ok := cards[fromKey]; ok {
+							addDep(ADOverviewDependency{
+								Kind: "api", FromKey: fromKey, FromName: names[fromKey],
+								ToKey: providerKey, ToName: names[providerKey],
+								Label: strings.TrimSpace(a.Method + " " + a.Path), Method: a.Method, Path: a.Path,
+								Unit: unit, APIID: a.ID,
+							})
+							continue
+						}
+					}
+				}
+				extConsumers = append(extConsumers, c)
 			}
-			if len(consumers) == 0 {
+			if len(extConsumers) == 0 {
 				endpointSet[ADOverviewUnregisteredEndpoint] = true
 				out.EntryEdges = append(out.EntryEdges, ADOverviewEntry{
 					Endpoint: ADOverviewUnregisteredEndpoint, APIID: a.ID, Name: a.Name,
@@ -763,7 +782,7 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 				})
 				continue
 			}
-			for _, consumer := range consumers {
+			for _, consumer := range extConsumers {
 				display := consumer
 				if n, ok := out.ActorNames[consumer]; ok && n != "" {
 					display = n
@@ -949,6 +968,12 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 			}
 		}
 		// 6) 概念与概念关系：带上限界上下文/领域名称与来源定位，供图形视图分区与抽屉使用。
+		//    来自同一次分阶段设计运行（design-run:<runId>/...）的多单元绑定草稿保留了全量概念，
+		//    按同一次运行 + 概念 ID 去重，避免 N 个绑定单元把概念模型放大 N 倍；手工单元不受影响。
+		runOrigin := ""
+		if design != nil {
+			runOrigin = adDesignRunOriginPrefix(design.ExtractedFrom)
+		}
 		contextNames := map[string]string{}
 		domainNames := map[string]string{}
 		if design != nil {
@@ -967,6 +992,13 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 			key := scopeADKey(unit, c.ID)
 			if key == "" {
 				key = scopeADKey(unit, c.Name)
+			}
+			if runOrigin != "" && strings.TrimSpace(c.ID) != "" {
+				rk := runOrigin + "|" + strings.TrimSpace(c.ID)
+				if _, dup := runConceptKey[rk]; dup {
+					continue
+				}
+				runConceptKey[rk] = key
 			}
 			var src *ADSourceLoc
 			if c.Source != nil {
@@ -990,6 +1022,21 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 		for _, r := range view.ConceptRelations {
 			from := scopeADKey(unit, r.FromConceptID)
 			to := scopeADKey(unit, r.ToConceptID)
+			if runOrigin != "" {
+				if rk := strings.TrimSpace(r.ID); rk != "" {
+					dedupKey := runOrigin + "|" + rk
+					if runConceptRelSeen[dedupKey] {
+						continue
+					}
+					runConceptRelSeen[dedupKey] = true
+				}
+				if ck, ok := runConceptKey[runOrigin+"|"+strings.TrimSpace(r.FromConceptID)]; ok {
+					from = ck
+				}
+				if ck, ok := runConceptKey[runOrigin+"|"+strings.TrimSpace(r.ToConceptID)]; ok {
+					to = ck
+				}
+			}
 			out.ConceptRelations = append(out.ConceptRelations, ADOverviewConceptRelation{
 				ID: r.ID, FromKey: from, FromName: conceptNames[r.FromConceptID],
 				ToKey: to, ToName: conceptNames[r.ToConceptID], Kind: r.Kind, Unit: unit,
@@ -1001,6 +1048,13 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 			designNames = adDesignParticipantNames(*design)
 		}
 		for _, s := range view.Sequences.System {
+			if runOrigin != "" && strings.TrimSpace(s.ID) != "" {
+				sk := runOrigin + "|" + strings.TrimSpace(s.ID)
+				if runSeqSeen[sk] {
+					continue
+				}
+				runSeqSeen[sk] = true
+			}
 			msgs := s.Messages
 			if msgs == nil {
 				msgs = []ADSequenceMessage{}
@@ -1058,9 +1112,16 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 			})
 			continue
 		}
+		targetCardSet := map[string]bool{}
+		targetUnits := map[string]bool{}
+		for _, ck := range targetCards {
+			targetCardSet[ck] = true
+			targetUnits[cardUnit[ck]] = true
+		}
 		providers := map[string]string{} // provider card key -> api ID
 		for _, in := range inputs {
-			if strings.TrimSpace(in.Unit) != decl.TargetUnit || in.View.Design == nil {
+			inUnit := strings.TrimSpace(in.Unit)
+			if !targetUnits[inUnit] || in.View.Design == nil {
 				continue
 			}
 			for _, a := range in.View.Design.APIs {
@@ -1068,13 +1129,13 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 				if norm != decl.Norm && strings.TrimSpace(a.Name) != decl.Ref && strings.TrimSpace(a.ID) != decl.Ref {
 					continue
 				}
-				pk := resolveKey(decl.TargetUnit, a.ProviderPBCID)
+				pk := resolveKey(inUnit, a.ProviderPBCID)
 				if pk == "" {
 					if len(targetCards) == 1 {
 						pk = targetCards[0]
 					}
 				}
-				if pk == "" {
+				if pk == "" || !targetCardSet[pk] {
 					continue
 				}
 				if _, exists := providers[pk]; !exists {
@@ -1135,6 +1196,21 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 			continue
 		}
 		targetPubs := dedupePubs(pubsByUnitTopic[decl.TargetUnit][topic])
+		if len(targetPubs) == 0 {
+			if targetCards := matchTargetCards(cards, cardKeys, decl.TargetUnit); len(targetCards) > 0 {
+				tSet := map[string]bool{}
+				for _, ck := range targetCards {
+					tSet[ck] = true
+				}
+				matched := []adOverviewPubRec{}
+				for _, pub := range pubs {
+					if pub.Topic == topic && tSet[pub.ProducerKey] {
+						matched = append(matched, pub)
+					}
+				}
+				targetPubs = dedupePubs(matched)
+			}
+		}
 		// 先找声明消费方：源单元里同主题的订阅条目；没有时只有源单元唯一 PBC 才回落。
 		consumerKeys := []string{}
 		consumerIDs := []string{}
@@ -1547,6 +1623,20 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 		out.Reason = "结构化 AD 契约里没有可汇总的 PBC、接口、事件或概念"
 	}
 	return out
+}
+
+// adDesignRunOriginPrefix 提取分阶段设计绑定草稿的运行来源前缀（design-run:<runId>）。
+// 用于判断多单元是否出自同一次系统设计快照；非设计运行来源返回空串。
+func adDesignRunOriginPrefix(extractedFrom string) string {
+	s := strings.TrimSpace(extractedFrom)
+	if !strings.HasPrefix(s, "design-run:") {
+		return ""
+	}
+	idx := strings.LastIndex(s, "/")
+	if idx <= len("design-run:") {
+		return ""
+	}
+	return s[:idx]
 }
 
 // matchTargetCards 找出依赖目标单元对应的 PBC 卡片；先按单元 ID，再按卡片 ID / 名称。

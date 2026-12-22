@@ -302,7 +302,7 @@ var adContractObjects = map[string]adContractObjectDoc{
 			adField("direction", "string", true, "必填方向枚举 `north_south` | `east_west`（缺失报 `API_DIRECTION_MISSING`）"),
 			adField("providerPbcId", "string", false, "引用：提供方 PBC ID"),
 			adField("providerComponentId", "string", false, "引用：提供方组件 ID"),
-			adField("consumers", "string[]", false, "可选引用数组：消费方 PBC ID"),
+			adField("consumers", "string[]", false, "可选引用数组：north_south 写端/角色 ID（ACT-xxx），east_west 写消费方 PBC ID（PBC-xxx）"),
 			adField("schema", "string", false, "可选，契约 Schema 引用"),
 		},
 		Children: []adContractChildDoc{{Field: "errors", Object: "apiError"}},
@@ -336,7 +336,7 @@ var adContractObjects = map[string]adContractObjectDoc{
 			adField("direction", "string", false, "方向枚举 `north_south` | `east_west`，与同接口键的方向必须一致（缺失报 `API_DIRECTION_MISSING`）"),
 			adField("ownerPbcId", "string", false, "引用：归属 PBC ID；与 `ownerComponentId` 至少写一个（否则报 `PBC_RESOURCE_NO_OWNER`）"),
 			adField("ownerComponentId", "string", false, "引用：归属组件 ID；与 `ownerPbcId` 至少写一个"),
-			adField("consumerPbcIds", "string[]", false, "可选引用数组：消费方 PBC ID"),
+			adField("consumerPbcIds", "string[]", false, "可选引用数组：east_west 写消费方 PBC ID（PBC-xxx）；north_south 留空或写端/角色 ID（ACT-xxx）"),
 			adField("version", "string", false, "可选，接口版本"),
 			adField("schema", "string", false, "可选，契约 Schema 引用"),
 		},
@@ -761,7 +761,7 @@ func adStageRelevantContracts(stage string, issues []DesignIssue) []ADStageField
 			add("decisions", code)
 		case CodeTableAggregateMissing, CodeTablePBCMismatch, CodeIndexColumnUnknown:
 			add("tables", code)
-		case CodeAggregateRootMissing, CodeAggregateRootUnknown, CodeAggregatePBCMissing,
+		case CodeAggregateRootMissing, CodeAggregateRootUnknown, CodeAggregatePBCMissing, CodePBCAggregateMissing,
 			CodeInvariantRuleEmpty, CodeStateTransitionRuleEmpty:
 			add("aggregates", code)
 		case CodeRequirementUncovered, CodeATScenarioNoReference, CodeATCriticalRequirementUncovered:

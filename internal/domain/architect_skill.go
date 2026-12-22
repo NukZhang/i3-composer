@@ -32,14 +32,14 @@ const ArchitectSkillDir = ".agents/skills/pbc-ddd-architect"
 // 它与 ADDesignSpecVersion / ADContractSchemaVersion 是三个不同的东西：技能版本回答
 // 「这段工作法本身改过没有」，规范版本回答「设计的规则改过没有」，schema 版本回答
 // 「契约的形状改过没有」。三者都记进运行事实，漏一个就复现不出当时的输入。
-const ArchitectSkillVersion = "1.0.5"
+const ArchitectSkillVersion = "1.0.6"
 
 // ArchitectSkillDigest 是技能目录的内容摘要（sha256 前 16 位）。
 //
 // 它有自守卫测试：技能目录内容一变而不改这个常量，测试红。改技能的流程是
 // 「改内容 → 跑 python3 -I scripts/skill_digest.py . → 把结果抄到这里 → 同步
 // internal/seed/agents.json 的提示词与 docs」。
-const ArchitectSkillDigest = "sha256:4fb4e956683ae41f"
+const ArchitectSkillDigest = "sha256:0bd4305d3376116a"
 
 // ArchitectSkillSummary 是给运行事实与平台员工配置用的一句话版本标识。
 func ArchitectSkillSummary() string {

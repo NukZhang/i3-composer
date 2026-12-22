@@ -305,6 +305,126 @@ func ScopeADContractToPBC(c ADContract, pbcID string) (ADContract, bool) {
 	}
 	out.Decisions = decisions
 
+	// 待确认问题：保留问题正文，但将指向被裁剪掉对象的 refs 过滤到当前作用域内，
+	// 避免单个交付单元在绑定后因跨 PBC 的 openQuestions.refs 产生假 REF_TARGET_MISSING 阻断（#IL53N2）。
+	if len(c.OpenQuestions) > 0 {
+		oqs := make([]ADOpenQuestion, 0, len(c.OpenQuestions))
+		for _, q := range c.OpenQuestions {
+			if len(q.Refs) > 0 {
+				kept := make([]string, 0, len(q.Refs))
+				for _, ref := range q.Refs {
+					ref = strings.TrimSpace(ref)
+					if ref != "" && (scopedIDs[ref] || apiKeys[ref]) {
+						kept = append(kept, ref)
+					}
+				}
+				q.Refs = kept
+			}
+			oqs = append(oqs, q)
+		}
+		out.OpenQuestions = oqs
+	}
+
+	// 跨 PBC 依赖沉淀为单元级 Dependencies（仅保留 api / event，不产生自依赖）：
+	// 当项目里多个候选 PBC 分别绑定成独立交付单元后，各单元的接口/事件 consumers 已经裁剪掉
+	// 对端 PBC（避免单单元校验报 REF_TARGET_MISSING），必须把「本 PBC 调用了谁的接口 / 订阅了
+	// 谁的事件」落进 Dependencies，整体 AD 聚合与下钻上下文才能继续还原跨 PBC 调用与事件流向。
+	depSeen := map[string]bool{}
+	derivedDeps := make([]ADDependency, 0)
+	addDep := func(target, kind, ref string) {
+		target = strings.TrimSpace(target)
+		ref = strings.TrimSpace(ref)
+		if target == "" || target == pbcID || ref == "" {
+			return
+		}
+		if kind != ADDepAPI && kind != ADDepEvent {
+			return
+		}
+		k := target + "|" + kind + "|" + ref
+		if depSeen[k] {
+			return
+		}
+		depSeen[k] = true
+		derivedDeps = append(derivedDeps, ADDependency{Unit: target, Kind: kind, Ref: ref})
+	}
+	hasID := func(list []string, target string) bool {
+		for _, id := range list {
+			if strings.TrimSpace(id) == target {
+				return true
+			}
+		}
+		return false
+	}
+	for _, d := range c.Dependencies {
+		addDep(d.Unit, d.Kind, d.Ref)
+	}
+	for _, a := range c.APIs {
+		prov := strings.TrimSpace(a.ProviderPBCID)
+		key := adAPIKey(a.Method, a.Path)
+		if prov == "" || prov == pbcID || key == "" || !adMethodRe.MatchString(key) {
+			continue
+		}
+		if hasID(a.Consumers, pbcID) {
+			addDep(prov, ADDepAPI, key)
+		}
+	}
+	for _, s := range c.APISpecs {
+		prov := strings.TrimSpace(s.OwnerPBCID)
+		key := strings.TrimSpace(s.APIID)
+		if prov == "" || prov == pbcID || key == "" || !adMethodRe.MatchString(key) {
+			continue
+		}
+		if hasID(s.ConsumerPBCIDs, pbcID) {
+			addDep(prov, ADDepAPI, key)
+		}
+	}
+	topicProducer := map[string]string{}
+	for _, e := range c.Events {
+		t := strings.TrimSpace(e.Topic)
+		p := strings.TrimSpace(e.ProducerPBCID)
+		if t != "" && p != "" && NormalizeEventDirection(e.Direction) == "pub" && topicProducer[t] == "" {
+			topicProducer[t] = p
+		}
+	}
+	for _, s := range c.EventSpecs {
+		t := strings.TrimSpace(s.Topic)
+		p := strings.TrimSpace(s.ProducerPBCID)
+		if t != "" && p != "" && NormalizeEventDirection(s.Direction) == "pub" && topicProducer[t] == "" {
+			topicProducer[t] = p
+		}
+	}
+	for _, e := range c.Events {
+		t := strings.TrimSpace(e.Topic)
+		if t == "" || !adTopicValueValid(t) || !hasID(e.Consumers, pbcID) {
+			continue
+		}
+		prod := strings.TrimSpace(e.ProducerPBCID)
+		if prod == "" {
+			prod = topicProducer[t]
+		}
+		if prod != "" && prod != pbcID {
+			addDep(prod, ADDepEvent, t)
+		}
+	}
+	for _, s := range c.EventSpecs {
+		t := strings.TrimSpace(s.Topic)
+		if t == "" || !adTopicValueValid(t) || !hasID(s.ConsumerPBCIDs, pbcID) {
+			continue
+		}
+		prod := strings.TrimSpace(s.ProducerPBCID)
+		if prod == "" {
+			prod = topicProducer[t]
+		}
+		if prod != "" && prod != pbcID {
+			addDep(prod, ADDepEvent, t)
+		}
+	}
+	if len(derivedDeps) > 0 {
+		out.Dependencies = derivedDeps
+	} else {
+		out.Dependencies = nil
+	}
+
 	// 业务事实与其余块（需求/角色/场景/规则/待确认/战略/概念/用例/AT/活动流）原样保留。
 	return out, true
 }

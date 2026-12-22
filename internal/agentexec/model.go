@@ -16,6 +16,21 @@ import (
 // ErrOutputTruncated 表示模型输出达到 max_tokens 上限提前截断（finish_reason=="length"）（#IL281E）。
 var ErrOutputTruncated = errors.New("模型输出达到 max_tokens 上限被截断")
 
+// OutputTruncatedError 是 HTTP 后端因 finish_reason=length 截断时的结构化错误，
+// 保留实际消耗的 tokens 与模型名，同时通过 Unwrap 兼容 errors.Is(err, ErrOutputTruncated)（#IL53N2）。
+type OutputTruncatedError struct {
+	Model     string
+	MaxTokens int
+	Tokens    int
+}
+
+func (e *OutputTruncatedError) Error() string {
+	return fmt.Sprintf("%v（finish_reason=length, max_tokens=%d, tokens=%d）：模型未返回完整产出，请缩小任务范围后重试",
+		ErrOutputTruncated, e.MaxTokens, e.Tokens)
+}
+
+func (e *OutputTruncatedError) Unwrap() error { return ErrOutputTruncated }
+
 // ChatModel 是平台员工的模型客户端：默认走方舟 Agent Plan 的 OpenAI 兼容接口，
 // 也可切换为 CLI 后端（见 cli_model.go）调用本机 claude CLI。密钥只在服务端或子进程环境使用。
 type ChatModel struct {
@@ -41,7 +56,7 @@ func NewChatModel(baseURL, key, name string) (*ChatModel, error) {
 	u.Path = strings.TrimRight(u.Path, "/") + "/chat/completions"
 	return &ChatModel{endpoint: u.String(), key: strings.TrimSpace(key), name: strings.TrimSpace(name),
 		client: &http.Client{
-			Timeout: 150 * time.Second,
+			Timeout: 240 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -328,8 +343,9 @@ func (m *ChatModel) doCompleteWithTools(ctx context.Context, messages []ToolMess
 	text := redact(strings.TrimSpace(choice.Message.Content))
 	// 无论是否携带 tool_calls，只要 finish_reason=="length" 都意味着输出（含半截工具参数 JSON）已被截断，必须显式报错拦截（#IL281E）。
 	if choice.FinishReason == "length" {
-		return ToolTurnResult{}, resp.StatusCode, fmt.Errorf("%w（finish_reason=length, max_tokens=%d, tokens=%d）：模型未返回完整产出，请缩小任务范围后重试",
-			ErrOutputTruncated, maxTokens, result.Usage.TotalTokens)
+		return ToolTurnResult{}, resp.StatusCode, &OutputTruncatedError{
+			Model: redact(result.Model), MaxTokens: maxTokens, Tokens: result.Usage.TotalTokens,
+		}
 	}
 	if len(toolCalls) == 0 && (choice.FinishReason != "stop" || text == "") {
 		return ToolTurnResult{}, resp.StatusCode, errors.New("模型未返回完整产出，请缩小任务范围后重试")
@@ -384,21 +400,22 @@ func (m *ChatModel) completeMessagesWithLimit(ctx context.Context, messages []ch
 			TotalTokens int `json:"total_tokens"`
 		} `json:"usage"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 512<<10)).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
 		return Completion{}, errors.New("无法读取模型回复")
 	}
 	if len(result.Choices) == 0 || result.ID == "" || result.Model == "" {
 		return Completion{}, errors.New("模型回复缺少产出或调用信息")
 	}
 	choice := result.Choices[0]
+	redact := func(s string) string { return strings.ReplaceAll(s, m.key, "[已隐藏]") }
 	if choice.FinishReason == "length" {
-		return Completion{}, fmt.Errorf("%w（finish_reason=length, max_tokens=%d, tokens=%d）：模型未返回完整产出，请缩小任务范围后重试",
-			ErrOutputTruncated, maxTokens, result.Usage.TotalTokens)
+		return Completion{}, &OutputTruncatedError{
+			Model: redact(result.Model), MaxTokens: maxTokens, Tokens: result.Usage.TotalTokens,
+		}
 	}
 	if choice.FinishReason != "stop" || strings.TrimSpace(choice.Message.Content) == "" {
 		return Completion{}, errors.New("模型未返回完整产出，请缩小任务范围后重试")
 	}
-	redact := func(s string) string { return strings.ReplaceAll(s, m.key, "[已隐藏]") }
 	return Completion{
 		Text: redact(strings.TrimSpace(choice.Message.Content)), Model: redact(result.Model),
 		RequestID: redact(result.ID), Tokens: result.Usage.TotalTokens, Ms: time.Since(start).Milliseconds(),
