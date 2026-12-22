@@ -119,5 +119,9 @@ func incrementPBC(ctx context.Context, in wf.GenerationInput, src codegen.JavaLi
 	if json.Unmarshal([]byte(patch["docs/story-index.json"]), &index) != nil || index[src.Story].Test == "" {
 		return nil, fmt.Errorf("缺少当前 Story 测试记录")
 	}
+	// 增量若新增了子模块（pbc.modules.<name>），同步更新工程级 unit → package 映射并纳入回执摘要（#IL3DV0）。
+	if err := codegen.ApplyUnitPackageManifest(specOf(in), files, base); err != nil {
+		return nil, err
+	}
 	return files, codegen.RecordPBCIncrement(files, src, index[src.Story].Test)
 }

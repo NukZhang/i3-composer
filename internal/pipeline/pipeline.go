@@ -213,7 +213,11 @@ func (p *Pipeline) Code(ctx context.Context, in wf.GenerationInput) (map[string]
 	// 放在技术栈分流之前，是因为两条路径都从 AD 派生代码，AD 里写明
 	// 「import 别的单元的内部包」等于把违规提前定了；而 Java 中性骨架并不原样抄
 	// AD 正文，等扫生成树时那行已经消失——只扫树会把这条漏掉。
-	if err := refuseCrossUnitInAD(spec); err != nil {
+	var baseFiles map[string]string
+	if in.Story != nil {
+		baseFiles = in.Story.BaseCode
+	}
+	if err := refuseCrossUnitInAD(spec, baseFiles); err != nil {
 		return nil, err
 	}
 	// 当单元 AD 明确声明 Java / Spring Boot（如 Vue 3 + Java Spring Boot 3）时，
@@ -234,7 +238,7 @@ func (p *Pipeline) Code(ctx context.Context, in wf.GenerationInput) (map[string]
 			}
 			// 这条路径要读冻结材料与既有代码，生成前判不了，所以产物一出来就扫；
 			// AD 正文那道闸在上面已经拦过一遍，这里补的是「既有代码里本来就有的引用」。
-			if err := refuseCrossUnit(spec, files); err != nil {
+			if _, err := refuseCrossUnit(spec, files); err != nil {
 				return nil, err
 			}
 			return files, nil
@@ -259,11 +263,16 @@ func (p *Pipeline) Code(ctx context.Context, in wf.GenerationInput) (map[string]
 			}
 			out[p] = content
 		}
-		// 跨单元只经 API / 事件：Java 与 Go 用同一个入口扫整棵树，口径只有一份。
-		if err := refuseCrossUnit(spec, out); err != nil {
+		// 工程级 unit → package 显式映射（#IL3DV0）：供跨单元校验与评审共用，不再靠白名单枚举。
+		if err := codegen.ApplyUnitPackageManifest(spec, out, nil); err != nil {
 			return nil, err
 		}
-		p.finishCodegen(spec, out)
+		// 跨单元只经 API / 事件：Java 与 Go 用同一个入口扫整棵树，口径只有一份。
+		crossRep, err := refuseCrossUnit(spec, out)
+		if err != nil {
+			return nil, err
+		}
+		p.finishCodegen(spec, out, crossRep)
 		return out, nil
 	}
 	out := map[string]string{}
@@ -288,13 +297,18 @@ func (p *Pipeline) Code(ctx context.Context, in wf.GenerationInput) (map[string]
 		}
 		out[p] = content
 	}
+	// 工程级 unit → package 显式映射（#IL3DV0）：落盘到工程根目录，供跨单元校验优先使用。
+	if err := codegen.ApplyUnitPackageManifest(spec, out, nil); err != nil {
+		return nil, err
+	}
 	// 跨单元只经 API / 事件：整棵生成树扫一遍，有一条就整体拒绝，不落半成品。
 	// 放在拼完契约文件之后扫，是为了让「哪条路径生成的文件」不再影响判定——
 	// 曾经只在 Go 分支里扫，Java 分支漏了同一件事。
-	if err := refuseCrossUnit(spec, out); err != nil {
+	crossRep, err := refuseCrossUnit(spec, out)
+	if err != nil {
 		return nil, err
 	}
-	p.finishCodegen(spec, out)
+	p.finishCodegen(spec, out, crossRep)
 	return out, nil
 }
 
@@ -330,39 +344,46 @@ func generationRefusal(in wf.GenerationInput) error {
 	return fmt.Errorf("AD 评测未通过，拒绝生成：%s（%s）", gate.Block.Text, gate.Block.Code)
 }
 
-// refuseCrossUnit 扫生成出来的文件树，有跨单元引用就返回点名错误。
+// refuseCrossUnit 扫生成出来的文件树，有跨单元引用就返回点名错误，并返回带判定依据的报告。
 //
 // 两条技术栈路径、三种生成器都走这一个入口：口径只有一份，谁都不用记「我这条
 // 路径扫没扫」。self 是本单元 id；已声明的依赖从已确认契约里取，没有契约时为空——
 // 那意味着任何指向别的单元的包都算未声明，仍然拦。
-func refuseCrossUnit(spec codegen.Spec, files map[string]string) error {
+func refuseCrossUnit(spec codegen.Spec, files map[string]string) (codegen.CrossUnitReport, error) {
 	deps := codegen.DeclaredDeps(spec.ADContract)
-	if bad := codegen.CrossUnitViolations(spec.UnitID, deps, files); len(bad) > 0 {
-		return fmt.Errorf("生成的代码出现跨单元内部引用，已拒绝产出：%s", strings.Join(bad, "；"))
+	rep := codegen.CheckCrossUnit(spec.UnitID, deps, files)
+	if bad := rep.Messages(); len(bad) > 0 {
+		return rep, fmt.Errorf("生成的代码出现跨单元内部引用，已拒绝产出：%s", strings.Join(bad, "；"))
 	}
-	return nil
+	return rep, nil
 }
 
 // refuseCrossUnitInAD 扫 AD 正文里写死的跨单元 import，判据与生成树同一套。
 //
-// 与 refuseCrossUnit 分工：这道闸管「人提前在 AD 里写明的引用」，那道闸管
-// 「生成器实际落进树里的引用」。两者都过才放行——AD 里的违规不该等到
-// 生成完才发现，而生成树的违规也不该因为 AD 干净就被放过。
-func refuseCrossUnitInAD(spec codegen.Spec) error {
+// 若既有基线已含有效的 i3-units.json，则优先按工程级映射判定，避免误拦新增公共模块；
+// 没有映射时回退兼容启发式。
+func refuseCrossUnitInAD(spec codegen.Spec, baseFiles map[string]string) error {
 	deps := codegen.DeclaredDeps(spec.ADContract)
-	if bad := codegen.CrossUnitADViolations(spec.UnitID, deps, spec.ADText); len(bad) > 0 {
+	var manifest *codegen.UnitPackageManifest
+	if baseFiles != nil && strings.TrimSpace(baseFiles[codegen.UnitPackageManifestFile]) != "" {
+		if parsed, err := codegen.ParseUnitPackageManifest(baseFiles[codegen.UnitPackageManifestFile]); err == nil {
+			manifest = &parsed
+		}
+	}
+	if bad := codegen.CheckCrossUnitAD(spec.UnitID, deps, spec.ADText, manifest).Messages(); len(bad) > 0 {
 		return fmt.Errorf("AD 正文出现跨单元内部引用，已拒绝生成：%s", strings.Join(bad, "；"))
 	}
 	return nil
 }
 
-// finishCodegen 给生成产物补说明：契约一致性结论 + 回退说明。
+// finishCodegen 给生成产物补说明：契约一致性结论 + 跨单元判定依据 + 回退说明。
 //
-// 一致性结论只写进说明，不判绿；回退说明只在没有已确认契约时出现，
+// 一致性结论与跨单元依据都只写进说明，不判绿；回退说明只在没有已确认契约时出现，
 // 并且原因原样来自 domain 的判定（生成器不自己编一句解释）。
-func (p *Pipeline) finishCodegen(spec codegen.Spec, out map[string]string) {
+func (p *Pipeline) finishCodegen(spec codegen.Spec, out map[string]string, crossRep codegen.CrossUnitReport) {
 	if spec.ADContract != nil {
 		codegen.ApplyCoverageNote(out, codegen.CheckContractCoverage(spec.ADContract, out))
+		codegen.ApplyCrossUnitNote(out, crossRep)
 		return
 	}
 	reason := ""
@@ -370,6 +391,7 @@ func (p *Pipeline) finishCodegen(spec codegen.Spec, out map[string]string) {
 		reason = spec.ADStructure.Reason
 	}
 	codegen.ApplyFallbackNotice(out, reason)
+	codegen.ApplyCrossUnitNote(out, crossRep)
 }
 
 // registeredUnits 读单元登记，返回「在册单元 id → 是否登记」与「登记是否读得到」。

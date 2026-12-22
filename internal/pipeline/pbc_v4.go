@@ -176,6 +176,10 @@ func generatePBC(ctx context.Context, in wf.GenerationInput, src codegen.JavaLis
 	for name, body := range codegen.ADContractFiles(specOf(in)) {
 		files[name] = body
 	}
+	// 在落 V4Receipt 前写入工程级 unit → package 映射，让回执摘要覆盖它并与跨单元校验同口径（#IL3DV0）。
+	if err := codegen.ApplyUnitPackageManifest(specOf(in), files, base); err != nil {
+		return nil, err
+	}
 	for name, old := range base {
 		if name == codegen.V4Receipt {
 			continue

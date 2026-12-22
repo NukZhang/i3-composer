@@ -107,5 +107,8 @@ func (p *Pipeline) JavaStoryCode(ctx context.Context, in wf.GenerationInput) (ma
 		}
 		files[path] = body
 	}
+	if err := codegen.ApplyUnitPackageManifest(specOf(in), files, snapshot.BaseCode); err != nil {
+		return nil, kept, err
+	}
 	return files, kept, nil
 }
