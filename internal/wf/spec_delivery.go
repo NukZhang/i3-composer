@@ -287,7 +287,7 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 		return res, err
 	}
 	res.OK, res.Detail = true, "规格制品已生成"
-	a.publish(ctx, TopicItemChanged, map[string]any{
+	a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "step", "step": in.Step, "ok": true, "detail": res.Detail,
 	})
 	return res, nil
@@ -318,7 +318,7 @@ func (a *Activities) BlockSpec(ctx context.Context, in BlockInput) (StepResult, 
 	}}
 	err = a.appendSpec(ctx, in.StepInput, v.Seq, "blocked", state, blocked)
 	if err == nil {
-		a.publish(ctx, TopicItemChanged, map[string]any{
+		a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 			"pbc": in.PBC, "item": in.ItemID, "kind": "blocked", "step": in.Step, "ok": false, "reason": in.Reason,
 		})
 	}

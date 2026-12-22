@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -50,8 +51,26 @@ const (
 // 而是「这一轮有没有做跨系统比对」的开关：页面与落账事实都直接读它。
 const brdReviewKnowledgeBaseIntegrated = false
 
-// 单测可注入的完成回调钩子，生产环境为 nil。
-var onBRDReviewDone func(proj, version string, err error)
+// 单测可注入的完成回调钩子，生产环境为 nil；加锁保护以消除 -race 下测试读写竞态。
+var (
+	onBRDReviewDoneMu sync.RWMutex
+	onBRDReviewDone   func(proj, version string, err error)
+)
+
+func setBRDReviewDoneHook(fn func(proj, version string, err error)) func(proj, version string, err error) {
+	onBRDReviewDoneMu.Lock()
+	prev := onBRDReviewDone
+	onBRDReviewDone = fn
+	onBRDReviewDoneMu.Unlock()
+	return prev
+}
+
+func getBRDReviewDoneHook() func(proj, version string, err error) {
+	onBRDReviewDoneMu.RLock()
+	hook := onBRDReviewDone
+	onBRDReviewDoneMu.RUnlock()
+	return hook
+}
 
 const brdReviewInstruction = `你是 i3 交付工作台的「BRD 评审助手（BA/架构助理）」。
 请只依据下面提供的材料评审这份 BRD，输出严格的 JSON 对象（不要输出 JSON 以外的任何文字）。
@@ -256,7 +275,7 @@ func (s *Server) runBRDReviewAsync(proj, version, text, actor string) {
 			})
 			s.publish(unitsLog, "brd.review.failed", map[string]any{"proj": proj, "v": version, "error": err.Error()})
 		}
-		if hook := onBRDReviewDone; hook != nil {
+		if hook := getBRDReviewDoneHook(); hook != nil {
 			hook(proj, version, err)
 		}
 	}

@@ -57,16 +57,16 @@ const (
 	// 账本严格 append-only，历史事实不物理移除，投影重放时从 Items 与 ItemOrder 中剔除目标项。
 	FactItemDeleted = "item.deleted"
 	// FactItemNote 记录工作项的协作对话与补充约束（人机同账、按序追加、可重放）。
-	FactItemNote         = "item.note"
-	FactSpecDelivery     = "item.spec-delivery"
-	FactItemRunStarted   = "item.run.started"
-	FactItemStepDone     = "item.step.done"
-	FactItemWaiting      = "item.waiting"
-	FactItemPublished    = "item.published"
-	FactItemBlocked      = "item.blocked"
-	FactPublishDecided   = "publish.decided"
-	FactAnnotationAdded  = "annotation.added"
-	FactRoleSwitch       = "role.switch"
+	FactItemNote        = "item.note"
+	FactSpecDelivery    = "item.spec-delivery"
+	FactItemRunStarted  = "item.run.started"
+	FactItemStepDone    = "item.step.done"
+	FactItemWaiting     = "item.waiting"
+	FactItemPublished   = "item.published"
+	FactItemBlocked     = "item.blocked"
+	FactPublishDecided  = "publish.decided"
+	FactAnnotationAdded = "annotation.added"
+	FactRoleSwitch      = "role.switch"
 
 	FactPrototypeImported = "prototype.imported"
 	FactUploadRejected    = "security.upload.rejected"
@@ -74,14 +74,14 @@ const (
 	// v2.3：交付单元、BRD、服务验收与 Agent 生命周期。
 	// Agent 的定义与评测走独立的 agent 日志（见 ProjectAgents），
 	// 因为它属于「数字员工」而不是某个 PBC。
-	FactUnitCreated     = "unit.created"
-	FactBRDSaved        = "brd.saved"
-	FactBRDConfirmed    = "brd.confirmed"
+	FactUnitCreated  = "unit.created"
+	FactBRDSaved     = "brd.saved"
+	FactBRDConfirmed = "brd.confirmed"
 	// FactBRDReviewed 是 BRD 评审 Agent 对某个 Draft 版本给出的一次结构化评审结论（Gitee #IL2RJ8）。
 	//
 	// 独立成一条事实、而不是塞进 brd.saved 或 brd.confirmed：评审是「另一件事的看法」，
 	// 既不改变 BRD 正文，也不替人做确认决定。旧账本没有它，重放结果完全不变。
-	FactBRDReviewed = "brd.reviewed"
+	FactBRDReviewed     = "brd.reviewed"
 	FactSvcVerified     = "svc.verified"
 	FactAgentDefined    = "agent.defined"
 	FactAgentEvalRun    = "agent.eval.run"
@@ -103,8 +103,8 @@ const (
 	// 为什么不只塞进 agent.trial.run 里：评测失败要能归因到「没召回」还是「答歪」，
 	// 归因要能按节点、按文档去查，而不是把整轮 trial 解析一遍再看嵌套字段。
 	FactContextAssembled = "context.assembled"
-	FactAgentRetired = "agent.retired"
-	FactKBIssue      = "kb.issue.dispatched"
+	FactAgentRetired     = "agent.retired"
+	FactKBIssue          = "kb.issue.dispatched"
 	// FactWorkerConfigUpdated 记录平台员工独立配置的变更（模型覆盖、补充提示词、并发上限、启停开关、
 	// 自动修复轮次上限与代码评审严格度），落在 agents 账本上可完整重放（#IL2BY7）。
 	FactWorkerConfigUpdated = "worker.config.updated"
@@ -567,17 +567,21 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 		}
 	}
 
+	written := make([]writtenFact, 0, len(before)+2)
 	for i, data := range before {
 		f, err := s.writeFact(ctx, pbc, "", condition.Before[i].Type, actor, data, h)
 		if err != nil {
 			return Fact{}, err
 		}
+		written = append(written, writtenFact{store: s, fact: f})
 		h = head{Seq: f.Seq, Hash: f.Hash}
 	}
 	f, err := s.writeFact(ctx, pbc, opID, typ, actor, payload, h)
 	if err != nil {
 		return Fact{}, err
 	}
+	uniqueMain := (condition != nil && condition.requireNew) || guard != nil
+	written = append(written, writtenFact{store: s, fact: f, unique: uniqueMain})
 	var proof Fact
 	if guard == nil {
 		// 只推进一次 head，关联事实同时对读者可见。
@@ -598,6 +602,7 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 		if err != nil {
 			return Fact{}, err
 		}
+		written = append(written, writtenFact{store: s, fact: proof, unique: true})
 		// 读入时拿到的 etag 就是 chain 本身的 etag：一次 CAS 把它推到凭据上。
 		_, err = s.c.SetState(ctx, s.state, s.headKey(pbc), head{Seq: proof.Seq, Hash: proof.Hash}, etag)
 		if err == nil && s.cache != nil {
@@ -614,6 +619,7 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 		if err != nil {
 			return Fact{}, err
 		}
+		written = append(written, writtenFact{store: guardStore, fact: proof, unique: true})
 		err = s.c.CompareAndSetState(ctx, s.state,
 			dapr.StateCAS{Key: guardStore.headKey(guard.Ledger), Value: head{Seq: proof.Seq, Hash: proof.Hash}, ETag: guardETag},
 			dapr.StateCAS{Key: s.headKey(pbc), Value: head{Seq: f.Seq, Hash: f.Hash}, ETag: etag},
@@ -624,6 +630,13 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 		}
 	}
 	if err != nil {
+		// 只有单链原子 CAS（guard == nil 或同链凭据）明确返回 dapr.ErrConflict 时才回收孤儿事实键（Gitee #IL3GBJ）：
+		// 跨账本 CompareAndSetState 在旧版 Redis 组件上可能半提交（一侧凭据已落链引用另一侧哈希），
+		// 绝不自动删除候选键；超时/网络错误无法确认提交是否落地，同样绝不删键。
+		// 回收前会核对权威链上该 seq 的哈希，避免「同一秒写进完全相同内容与哈希」时误删赢家已提交的事实键。
+		if errors.Is(err, dapr.ErrConflict) && (guard == nil || guard.Ledger == pbc) {
+			s.cleanupOrphanFacts(ctx, written)
+		}
 		switch {
 		case guard == nil:
 			return Fact{}, err
@@ -750,6 +763,124 @@ func (s *Store) Load(ctx context.Context, pbc string) ([]Fact, error) {
 	return facts, err
 }
 
+// LoadRecent 从 head 往回最多读 limit 条事实，按 seq 升序返回（Gitee #IL3GBJ）。
+// 用于只需要尾部窗口的读路径（如 events 账本），避免把数千条历史整本拉回。
+// 命中全本缓存时直接切片，不额外发起 sidecar 读；冷读最多发生 1 + limit 次 GetState。
+func (s *Store) LoadRecent(ctx context.Context, pbc string, limit int) ([]Fact, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rawHead, _, err := s.c.GetState(ctx, s.state, s.headKey(pbc))
+	if err != nil {
+		return nil, err
+	}
+	if len(rawHead) == 0 {
+		return nil, nil
+	}
+	var h head
+	if err := json.Unmarshal(rawHead, &h); err != nil {
+		return nil, fmt.Errorf("head 损坏 %s: %w", pbc, err)
+	}
+	if h.Seq == 0 {
+		return nil, nil
+	}
+	if s.cache != nil {
+		if cached := s.cache.get(s.prefix, pbc, h); cached != nil {
+			if len(cached) <= limit {
+				return cached, nil
+			}
+			return cached[len(cached)-limit:], nil
+		}
+	}
+	return s.loadChain(ctx, pbc, h, limit)
+}
+
+// WalkRecent 从 head 往回逐条校验并遍历事实，直到 visit 返回 false、达到 maxScan 上限
+// 或走完链根（Gitee #IL3GBJ）。maxScan <= 0 表示不设扫描上限。
+// 命中全本缓存时直接倒序遍历缓存；冷读按需逐条拉取，收集满立即停手。
+func (s *Store) WalkRecent(ctx context.Context, pbc string, maxScan int, visit func(Fact) bool) error {
+	if visit == nil {
+		return nil
+	}
+	rawHead, _, err := s.c.GetState(ctx, s.state, s.headKey(pbc))
+	if err != nil {
+		return err
+	}
+	if len(rawHead) == 0 {
+		return nil
+	}
+	var h head
+	if err := json.Unmarshal(rawHead, &h); err != nil {
+		return fmt.Errorf("head 损坏 %s: %w", pbc, err)
+	}
+	if h.Seq == 0 {
+		return nil
+	}
+	if s.cache != nil {
+		if cached := s.cache.get(s.prefix, pbc, h); cached != nil {
+			scanned := 0
+			for i := len(cached) - 1; i >= 0; i-- {
+				if maxScan > 0 && scanned >= maxScan {
+					return nil
+				}
+				scanned++
+				if !visit(cached[i]) {
+					return nil
+				}
+			}
+			return nil
+		}
+	}
+	return s.walkChain(ctx, pbc, h, maxScan, visit)
+}
+
+// FindOrphanKeys 对照某条账本当前的权威哈希链，从给定物理键列表（例如 Redis SCAN 导出）中
+// 筛出未被 head 链引用的孤儿事实键（Gitee #IL3GBJ）。
+// 支持裸逻辑键与带 Dapr Redis keyPrefix（"<app>||<key>"）的物理键；绝不标记 head 键或其它账本键。
+func (s *Store) FindOrphanKeys(ctx context.Context, pbc string, allKeys []string) ([]string, error) {
+	facts, err := s.Load(ctx, pbc)
+	if err != nil {
+		return nil, err
+	}
+	headKey := s.headKey(pbc)
+	ledgerPrefix := s.prefix + "log:" + pbc + ":"
+	reachable := make(map[string]bool, len(facts))
+	for _, f := range facts {
+		reachable[s.factKey(pbc, f.Seq, f.Hash)] = true
+	}
+	var orphans []string
+	for _, key := range allKeys {
+		logical := key
+		if idx := strings.Index(key, "||"); idx >= 0 {
+			logical = key[idx+2:]
+		}
+		if logical == headKey || !strings.HasPrefix(logical, ledgerPrefix) {
+			continue
+		}
+		// 只匹配本账本自己的事实键形态（<8位数字seq>:<shortHash>），不误伤带冒号子命名的其它账本（如 events:<appID>）。
+		if !isLedgerFactSuffix(strings.TrimPrefix(logical, ledgerPrefix)) {
+			continue
+		}
+		if !reachable[logical] {
+			orphans = append(orphans, key)
+		}
+	}
+	return orphans, nil
+}
+
+func isLedgerFactSuffix(rest string) bool {
+	seqPart, hashPart, ok := strings.Cut(rest, ":")
+	if !ok || len(seqPart) != 8 || hashPart == "" || strings.Contains(hashPart, ":") {
+		return false
+	}
+	for i := 0; i < len(seqPart); i++ {
+		if seqPart[i] < '0' || seqPart[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // ledgerCache 是进程内的账本读缓存。没有它，每次 /api/inbox 都要把主账本上那本
 // 累积了上千条事实的 units 逐条读一遍（每条一次 sidecar 往返，约 10ms），
 // 一个单元的登记就要三百毫秒，整页直接撞上请求超时。
@@ -815,40 +946,170 @@ func (c *ledgerCache) drop(prefix, pbc string) {
 	}
 }
 
+// writtenFact 记录一次 appendOnce 里预写入的候选事实，用于 CAS 冲突失败后的安全回收。
+type writtenFact struct {
+	store  *Store
+	fact   Fact
+	unique bool // 含单次随机 nonce（requireNew / guard），不可能与其他并发写入算出相同哈希
+}
+
+// maxOrphanCheckDepth 限制孤儿回收核对权威链时的最大回溯深度，避免极端并发下拖慢重试。
+const maxOrphanCheckDepth = 32
+
+// cleanupOrphanFacts 在 CAS 明确返回冲突后，尽最大努力回收本次尝试预写入的孤儿事实键（Gitee #IL3GBJ）。
+//
+// 安全不变量：
+//   - 只在明确拿到 dapr.ErrConflict 时调用，网络超时等「结果不明」路径绝不删键；
+//   - 删键前必须回读目标账本当前权威链：只要该 seq 已被其他写入提交且哈希不同，
+//     该候选键便永远不可达（后续写入的 seq 严格更大），可安全删除；
+//   - 若同一秒内两个并发写入碰巧生成完全相同内容与哈希（committedHash == wf.fact.Hash），
+//     保留赢家已提交的键，绝不误删；
+//   - 任一步回读或删除失败都静默跳过，不影响主流程重试与账本一致性。
+func (s *Store) cleanupOrphanFacts(ctx context.Context, written []writtenFact) {
+	if len(written) == 0 || ctx.Err() != nil {
+		return
+	}
+	type ledgerKey struct {
+		store *Store
+		pbc   string
+	}
+	groups := make(map[ledgerKey][]writtenFact, 2)
+	order := make([]ledgerKey, 0, 2)
+	for _, wf := range written {
+		lk := ledgerKey{store: wf.store, pbc: wf.fact.PBC}
+		if _, exists := groups[lk]; !exists {
+			order = append(order, lk)
+		}
+		groups[lk] = append(groups[lk], wf)
+	}
+	for _, lk := range order {
+		items := groups[lk]
+		st := lk.store
+		rawHead, _, err := st.c.GetState(ctx, st.state, st.headKey(lk.pbc))
+		if err != nil || len(rawHead) == 0 {
+			continue
+		}
+		var cur head
+		if err := json.Unmarshal(rawHead, &cur); err != nil {
+			continue
+		}
+		minSeq := items[0].fact.Seq
+		for _, it := range items[1:] {
+			if it.fact.Seq < minSeq {
+				minSeq = it.fact.Seq
+			}
+		}
+		committedBySeq := map[int]string{}
+		if cur.Seq >= minSeq {
+			steps := cur.Seq - minSeq + 1
+			if steps > maxOrphanCheckDepth {
+				// 并发推进过远时放弃回溯，宁可保留孤儿也不冒删键风险。
+				continue
+			}
+			if err := st.walkChain(ctx, lk.pbc, cur, steps, func(f Fact) bool {
+				committedBySeq[f.Seq] = f.Hash
+				return f.Seq > minSeq
+			}); err != nil {
+				continue
+			}
+		}
+		// 按 seq 升序核对：若前一条候选已偏离权威链（diverged），其后依赖它哈希的串联条目也绝不会入链。
+		diverged := false
+		for _, it := range items {
+			f := it.fact
+			committedHash, hasSeq := committedBySeq[f.Seq]
+			safeToDelete := false
+			switch {
+			case hasSeq && committedHash == f.Hash:
+				// 赢家恰好落了同序号同哈希的事实：绝对不删。
+				safeToDelete = false
+				diverged = false
+			case hasSeq && committedHash != f.Hash:
+				// 该 seq 已被不同哈希的事实占位，当前键永远不可达。
+				safeToDelete = true
+				diverged = true
+			case f.Seq > cur.Seq && (it.unique || diverged):
+				// head 尚未推进到 f.Seq，但本键带单次随机 nonce 或前驱已分叉，不可能与权威链撞键。
+				safeToDelete = true
+				diverged = true
+			case f.Seq > cur.Seq && f.Seq > 1:
+				if prevHash, ok := committedBySeq[f.Seq-1]; ok && prevHash != f.Prev {
+					safeToDelete = true
+					diverged = true
+				}
+			}
+			if safeToDelete {
+				_ = st.c.DeleteState(ctx, st.state, st.factKey(lk.pbc, f.Seq, f.Hash))
+			}
+		}
+	}
+}
+
+// loadFact 读取并校验单条事实（序号、哈希定位与内容哈希完整自洽）。
+func (s *Store) loadFact(ctx context.Context, pbc string, seq int, hash string) (Fact, error) {
+	raw, _, err := s.c.GetState(ctx, s.state, s.factKey(pbc, seq, hash))
+	if err != nil {
+		return Fact{}, err
+	}
+	if len(raw) == 0 {
+		return Fact{}, fmt.Errorf("日志断档：%s seq=%d 缺失", pbc, seq)
+	}
+	var f Fact
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return Fact{}, err
+	}
+	if f.Seq != seq || f.Hash != hash {
+		return Fact{}, fmt.Errorf("事实定位不符：%s seq=%d 读到 seq=%d", pbc, seq, f.Seq)
+	}
+	if got := hashFact(f); got != f.Hash {
+		return Fact{}, fmt.Errorf("事实被篡改：%s seq=%d hash 不符", pbc, seq)
+	}
+	if seq == 1 && f.Prev != "" {
+		return Fact{}, fmt.Errorf("哈希链根不合法：%s 最早一条的 prev=%q，应为空", pbc, f.Prev)
+	}
+	return f, nil
+}
+
+// walkChain 从 head 往回逐条读取并校验事实，交由 visit 消费。
+func (s *Store) walkChain(ctx context.Context, pbc string, h head, maxScan int, visit func(Fact) bool) error {
+	if h.Seq == 0 {
+		return nil
+	}
+	seq, hash := h.Seq, h.Hash
+	scanned := 0
+	for seq >= 1 {
+		f, err := s.loadFact(ctx, pbc, seq, hash)
+		if err != nil {
+			return err
+		}
+		scanned++
+		if !visit(f) {
+			return nil
+		}
+		if maxScan > 0 && scanned >= maxScan {
+			return nil
+		}
+		hash, seq = f.Prev, seq-1
+	}
+	return nil
+}
+
 // loadChain 从 head 往回走：每条事实的 Prev 就是前一条的哈希，所以逆向天然可走，
 // 正向不可走（不知道下一条的哈希）。倒序读完再反转。
 func (s *Store) loadChain(ctx context.Context, pbc string, h head, limit int) ([]Fact, error) {
 	if h.Seq == 0 {
 		return nil, nil
 	}
-	seq, hash := h.Seq, h.Hash
-	back := make([]Fact, 0, 32)
-	for seq >= 1 {
-		raw, _, err := s.c.GetState(ctx, s.state, s.factKey(pbc, seq, hash))
-		if err != nil {
-			return nil, err
-		}
-		if len(raw) == 0 {
-			return nil, fmt.Errorf("日志断档：%s seq=%d 缺失", pbc, seq)
-		}
-		var f Fact
-		if err := json.Unmarshal(raw, &f); err != nil {
-			return nil, err
-		}
-		if f.Seq != seq || f.Hash != hash {
-			return nil, fmt.Errorf("事实定位不符：%s seq=%d 读到 seq=%d", pbc, seq, f.Seq)
-		}
-		if got := hashFact(f); got != f.Hash {
-			return nil, fmt.Errorf("事实被篡改：%s seq=%d hash 不符", pbc, seq)
-		}
-		back = append(back, f)
-		if limit > 0 && len(back) >= limit {
-			return reverse(back), nil
-		}
-		hash, seq = f.Prev, seq-1
+	capHint := 32
+	if limit > 0 && limit < capHint {
+		capHint = limit
 	}
-	if hash != "" {
-		return nil, fmt.Errorf("哈希链根不合法：%s 最早一条的 prev=%q，应为空", pbc, hash)
+	back := make([]Fact, 0, capHint)
+	if err := s.walkChain(ctx, pbc, h, limit, func(f Fact) bool {
+		back = append(back, f)
+		return true
+	}); err != nil {
+		return nil, err
 	}
 	return reverse(back), nil
 }

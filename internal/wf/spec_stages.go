@@ -177,7 +177,7 @@ func (a *Activities) SpecSpecify(ctx context.Context, in StepInput) (StepResult,
 	if _, err := log.AppendOp(ctx, in.PBC, in.OpID, store.FactItemNote, specStageActor(note), note); err != nil {
 		return StepResult{}, err
 	}
-	a.publish(ctx, TopicItemChanged, map[string]any{
+	a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "specify", "action": "ai_specify",
 	})
 	return StepResult{OK: true, Step: in.Step, Detail: "spec.md 已生成"}, nil
@@ -230,7 +230,7 @@ func (a *Activities) SpecClarify(ctx context.Context, in StepInput) (StepResult,
 		if _, err := log.AppendOp(ctx, in.PBC, in.OpID, store.FactItemNote, "i3-pipeline", note); err != nil {
 			return StepResult{}, err
 		}
-		a.publish(ctx, TopicItemChanged, map[string]any{
+		a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 			"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "clarify", "action": "clarify_check",
 		})
 		clarifyOK = true
@@ -256,7 +256,7 @@ func (a *Activities) SpecClarify(ctx context.Context, in StepInput) (StepResult,
 	if _, err := log.AppendOp(ctx, in.PBC, in.OpID, store.FactItemNote, "i3-pipeline", note); err != nil {
 		return StepResult{}, err
 	}
-	a.publish(ctx, TopicItemChanged, map[string]any{
+	a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "clarify", "action": "clarify_auto_resolved",
 	})
 	clarifyOK = true
@@ -314,7 +314,7 @@ func (a *Activities) SpecPlan(ctx context.Context, in StepInput) (StepResult, er
 	if _, err := log.AppendOp(ctx, in.PBC, in.OpID, store.FactItemNote, specStageActor(note), note); err != nil {
 		return StepResult{}, err
 	}
-	a.publish(ctx, TopicItemChanged, map[string]any{
+	a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "plan", "action": "ai_plan",
 	})
 	return StepResult{OK: true, Step: in.Step, Detail: "plan.md 已生成"}, nil
@@ -342,7 +342,7 @@ func (a *Activities) SpecReview(ctx context.Context, in StepInput) (StepResult, 
 	recordReviewStep := func(st string) {
 		p := map[string]any{"id": in.ItemID, "step": step, "k": "review", "st": st, "at": stamp()}
 		_, _ = log.AppendOp(ctx, in.PBC, in.OpID+"/done", store.FactItemStepDone, "i3-pipeline", p)
-		a.publish(ctx, TopicItemChanged, map[string]any{
+		a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 			"pbc": in.PBC, "item": in.ItemID, "kind": "step", "step": step, "k": "review", "st": st,
 		})
 	}
@@ -391,7 +391,7 @@ func (a *Activities) SpecReview(ctx context.Context, in StepInput) (StepResult, 
 	}
 
 	// 进入 AI 评审阶段立即广播变更，通知前端刷新为第 5/7 步「AI 代码评审」进行中（st: "doing"）。
-	a.publish(ctx, TopicItemChanged, map[string]any{
+	a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "step", "stage": "review",
 		"step": step, "k": "review", "st": "doing", "action": "ai_review_started",
 	})
@@ -402,7 +402,7 @@ func (a *Activities) SpecReview(ctx context.Context, in StepInput) (StepResult, 
 
 	if errors.Is(runErr, ErrWorkerDisabled) {
 		recordReviewStep("blocked")
-		a.publish(ctx, TopicItemChanged, map[string]any{
+		a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 			"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "review",
 			"step": step, "k": "review", "st": "blocked", "action": "ai_review_disabled",
 		})
@@ -435,14 +435,14 @@ func (a *Activities) SpecReview(ctx context.Context, in StepInput) (StepResult, 
 	verdict, summary := domain.ParseAIReviewVerdict(out.Text)
 	if verdict == "changes_requested" {
 		recordReviewStep("blocked")
-		a.publish(ctx, TopicItemChanged, map[string]any{
+		a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 			"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "review",
 			"step": step, "k": "review", "st": "blocked", "action": "ai_review", "verdict": verdict,
 		})
 		return StepResult{OK: false, Step: step, Detail: reviewBlockDetail(summary)}, nil
 	}
 	recordReviewStep("done")
-	a.publish(ctx, TopicItemChanged, map[string]any{
+	a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "review",
 		"step": step, "k": "review", "st": "done", "action": "ai_review", "verdict": verdict,
 	})

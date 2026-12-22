@@ -234,7 +234,7 @@ func (a *Activities) done(ctx context.Context, in StepInput, key string, res Ste
 	if key != "" {
 		ev["k"] = key
 	}
-	a.publish(ctx, TopicItemChanged, ev)
+	a.publish(ctx, in.Input, TopicItemChanged, ev)
 	return res, nil
 }
 
@@ -350,7 +350,7 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 			return StepResult{}, err
 		}
 	}
-	a.publish(ctx, TopicItemChanged, map[string]any{
+	a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "verified",
 		"step": in.Step, "commit": head.No,
 	})
@@ -393,7 +393,7 @@ func (a *Activities) Blocked(ctx context.Context, in BlockInput) (StepResult, er
 		store.FactItemBlocked, in.By, p, cond...); err != nil {
 		return StepResult{}, err
 	}
-	a.publish(ctx, TopicItemChanged, map[string]any{
+	a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "blocked",
 		"step": in.Step, "ok": false, "reason": in.Reason,
 	})
@@ -407,7 +407,7 @@ func (a *Activities) Waiting(ctx context.Context, in StepInput) (StepResult, err
 		store.FactItemWaiting, "i3-pipeline", p); err != nil {
 		return StepResult{}, err
 	}
-	a.publish(ctx, TopicItemChanged, map[string]any{
+	a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "waiting",
 		"step": in.Step, "ok": true, "detail": waitingDetail,
 	})
@@ -916,7 +916,7 @@ func (a *Activities) defineChecks(ctx context.Context, in StepInput, unit UnitIn
 		store.FactCheckDefined, "x-qa", map[string]any{"commit": head, "items": items}); err != nil {
 		return err
 	}
-	a.publish(ctx, TopicItemChanged, map[string]any{
+	a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "checks", "commit": head, "total": len(items),
 	})
 	return nil
@@ -1156,7 +1156,7 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/test", store.FactTestRun, "x-qa", p, cond...); err != nil {
 		return StepResult{}, err
 	}
-	a.publish(ctx, TopicItemChanged, map[string]any{
+	a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "test",
 		"pass": res.Pass, "total": res.Total, "scope": res.Scope,
 	})
@@ -1255,7 +1255,7 @@ func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error
 		store.FactBuildSucceeded, "x-ops", p, cond...); err != nil {
 		return StepResult{}, err
 	}
-	a.publish(ctx, TopicItemChanged, map[string]any{
+	a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "build",
 		"commit": head.No, "digest": digest,
 	})
@@ -1312,7 +1312,7 @@ func (a *Activities) Deploy(ctx context.Context, in StepInput) (StepResult, erro
 			store.FactDeploySucceeded, "x-ops", d); err != nil {
 			return StepResult{}, err
 		}
-		a.publish(ctx, TopicItemChanged, map[string]any{
+		a.publish(ctx, in.Input, TopicItemChanged, map[string]any{
 			"pbc": in.PBC, "item": in.ItemID, "kind": "deploy",
 			"env": in.Env, "url": out.URL, "health": out.Health,
 		})
@@ -1449,24 +1449,33 @@ func (a *Activities) finishPublish(ctx context.Context, in StepInput, v *store.V
 		store.FactItemPublished, "SA", pub); err != nil {
 		return StepResult{}, err
 	}
-	if a.D.Pub != nil {
-		_ = a.D.Pub.Publish(ctx, TopicTagCreated,
-			map[string]any{"pbc": in.PBC, "tag": tag, "commit": commit})
-	}
+	a.publish(ctx, in.Input, TopicTagCreated,
+		map[string]any{"pbc": in.PBC, "tag": tag, "commit": commit})
 	return a.done(ctx, in, "tag", StepResult{OK: true, Step: in.Step, Tag: tag, CommitNo: commit, Detail: "已打 tag " + tag})
 }
 
 // ---------- 纯辅助 ----------
 
-// publish 发一条领域事件到总线。
+// publish 发一条领域事件到总线，并附带本次工作项所属账本前缀 ledger（Gitee #IL3GBJ）。
 //
-// 发出去的每条事件，BFF 的订阅端都会收回来并落一条 event.received 事实：
-// 这样「事件外发」是闭环的，不是发出去就没了下文。
-func (a *Activities) publish(ctx context.Context, topic string, data map[string]any) {
+// 发出去的每条事件，BFF 的订阅端都会收回来：先按 ledger / CloudEvent.source 核对归属，
+// 只把属于本实例的事件落成 event.received 事实，避免共用 Redis 的多实例相互污染 events 账本。
+func (a *Activities) publish(ctx context.Context, in Input, topic string, data map[string]any) {
 	if a.D.Pub == nil {
 		return
 	}
-	_ = a.D.Pub.Publish(ctx, topic, data)
+	payload := make(map[string]any, len(data)+1)
+	for k, v := range data {
+		payload[k] = v
+	}
+	if _, exists := payload["ledger"]; !exists {
+		if log := a.logOf(in); log != nil {
+			payload["ledger"] = log.Prefix()
+		} else {
+			payload["ledger"] = in.Ledger
+		}
+	}
+	_ = a.D.Pub.Publish(ctx, topic, payload)
 }
 
 func deployURL(v *store.View) string {

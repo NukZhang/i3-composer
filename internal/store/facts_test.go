@@ -32,6 +32,15 @@ func (m *memDapr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if r.Method == http.MethodDelete {
+		key := strings.TrimPrefix(r.URL.Path, "/v1.0/state/mem/")
+		key = strings.ReplaceAll(key, "%3A", ":")
+		delete(m.data, key)
+		delete(m.etags, key)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
 	// GET /v1.0/state/{store}/{key}  —— key 可能含冒号，PathEscape 后仍是 %3A
 	if r.Method == http.MethodGet {
 		key := strings.TrimPrefix(r.URL.Path, "/v1.0/state/mem/")

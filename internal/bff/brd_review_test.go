@@ -79,9 +79,8 @@ func (r *reviewLLM) prompt() string {
 func waitBRDReview(t *testing.T, h *harness) error {
 	t.Helper()
 	done := make(chan error, 1)
-	prev := onBRDReviewDone
-	onBRDReviewDone = func(_ string, _ string, err error) { done <- err }
-	t.Cleanup(func() { onBRDReviewDone = prev })
+	prev := setBRDReviewDoneHook(func(_ string, _ string, err error) { done <- err })
+	t.Cleanup(func() { setBRDReviewDoneHook(prev) })
 	return <-done
 }
 
@@ -520,9 +519,8 @@ func TestBRDReviewDroppedWhenVersionChangesMidRun(t *testing.T) {
 	h.bff.WorkerModel = model
 
 	done := make(chan error, 1)
-	prev := onBRDReviewDone
-	onBRDReviewDone = func(_ string, _ string, err error) { done <- err }
-	t.Cleanup(func() { onBRDReviewDone = prev })
+	prev := setBRDReviewDoneHook(func(_ string, _ string, err error) { done <- err })
+	t.Cleanup(func() { setBRDReviewDoneHook(prev) })
 
 	if code, out := brdRawStatus(t, h, http.MethodPost, root, nil, RoleBA); code != http.StatusAccepted {
 		t.Fatalf("受理失败：%d %v", code, out)

@@ -183,6 +183,9 @@ func run() error {
 		return err
 	}
 	srv.WfName = wfName
+	if appID := strings.TrimSpace(os.Getenv("DAPR_APP_ID")); appID != "" {
+		srv.SetAppID(appID)
+	}
 	// 页面入口（Gitee #IL2RJ4）：写回仓库 Issue 的正文用它拼证据链接。
 	// 未配置时正文不写链接，不编地址。
 	srv.PublicURL = strings.TrimRight(strings.TrimSpace(os.Getenv("I3_PUBLIC_URL")), "/")
@@ -415,8 +418,10 @@ func run() error {
 	// 它没有自己的 sidecar，探针必然失败。默认仍然要过这关——公共验收跑的是默认值。
 	if os.Getenv("SKIP_PROBE") == "1" {
 		slog.Warn("SKIP_PROBE=1：跳过启动自检（只用于隔离的只读验证，不要用在验收上）")
-	} else if err := checkWiring(ctx, dc, probe, wfName); err != nil {
+	} else if appID, err := checkWiring(ctx, dc, probe, wfName); err != nil {
 		return err
+	} else if appID != "" && appID != "?" && srv.AppID() == "" {
+		srv.SetAppID(appID)
 	}
 
 	if privateDemo == nil && seedDemo {
@@ -641,7 +646,7 @@ func (p publisher) Publish(ctx context.Context, topic string, data any) error {
 // 新名字永远不在册，每次发起都只得到「is not registered」，账本上看起来像业务
 // 失败，整轮验收全挂。这里用一次探针实例问清楚：跑不通就拒绝启动，
 // 并报出 app-id、名字与改法——不用人去猜是 worker 没起还是名字没注册。
-func checkWiring(ctx context.Context, dc *dapr.Client, c wf.ProbeClient, wfName string) error {
+func checkWiring(ctx context.Context, dc *dapr.Client, c wf.ProbeClient, wfName string) (string, error) {
 	// sidecar 的 /v1.0/metadata 顶层 id 是 app-id（没有 worker 连上来时也读得到）。
 	appID := "?"
 	if ac, err := dc.AppConnection(ctx); err == nil && ac.AppID != "" {
@@ -658,17 +663,17 @@ func checkWiring(ctx context.Context, dc *dapr.Client, c wf.ProbeClient, wfName 
 			break
 		}
 		if ctx.Err() != nil {
-			return fmt.Errorf("启动自检被中断（%w）", ctx.Err())
+			return "", fmt.Errorf("启动自检被中断（%w）", ctx.Err())
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
 	if err != nil {
-		return fmt.Errorf("启动自检没通过：workflow 名 %q 在 sidecar（app-id=%s）上跑不起来：%v。"+
+		return "", fmt.Errorf("启动自检没通过：workflow 名 %q 在 sidecar（app-id=%s）上跑不起来：%v。"+
 			"本进程按 %s 注册了 worker，但发起实例时没有被认领，对外服务也只会得到同样的错误。"+
 			"排查顺序：① sidecar（DAPR_GRPC_ENDPOINT=%s / DAPR_HTTP_ENDPOINT）是否跟本进程连的是同一个；"+
 			"② WORKFLOW_NAME 是否被改过——换新名字必须同时把 sidecar 的 --app-id 换成新名字重起（注册表挂在 app-id 名下）。",
 			wfName, appID, err, wfName, env("DAPR_GRPC_ENDPOINT", "127.0.0.1:50001"))
 	}
 	slog.Info("启动自检通过", "workflow", wfName, "probe", wf.NameProbe, "app-id", appID)
-	return nil
+	return appID, nil
 }

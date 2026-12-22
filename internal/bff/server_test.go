@@ -41,6 +41,11 @@ func (f *fakeDapr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	key := strings.ReplaceAll(strings.TrimPrefix(r.URL.Path, "/v1.0/state/fake/"), "%3A", ":")
 
 	switch {
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1.0/state/"):
+		delete(f.data, key)
+		delete(f.etags, key)
+		w.WriteHeader(http.StatusNoContent)
+
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1.0/state/"):
 		b, ok := f.data[key]
 		if !ok {

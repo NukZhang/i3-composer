@@ -602,8 +602,11 @@ func isUnitBusinessLedger(pbc string) bool {
 	if pbc == "" {
 		return false
 	}
+	if isEventsLedger(pbc) {
+		return false
+	}
 	switch pbc {
-	case eventsLog, unitsLog, projectsLog, agentsLog, releasesLog, integrationsLog, itemNumbersLog, agentInvocationsLog, uploadSecurityLedger:
+	case unitsLog, projectsLog, agentsLog, releasesLog, integrationsLog, itemNumbersLog, agentInvocationsLog, uploadSecurityLedger:
 		return false
 	}
 	return !store.IsPrivateAgentLedger(pbc) && !store.IsShadowLedger(pbc)

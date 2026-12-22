@@ -67,7 +67,7 @@ func (s *Server) loadWorkerBackfill(ctx context.Context, useCache bool) (map[str
 
 	for _, u := range uv.Units {
 		uid := strings.TrimSpace(u.ID)
-		if uid == "" || seenUnits[uid] ||
+		if uid == "" || seenUnits[uid] || isEventsLedger(uid) ||
 			uid == unitsLog || uid == agentsLog || uid == releasesLog ||
 			uid == projectsLog || uid == itemNumbersLog {
 			continue

@@ -471,6 +471,22 @@ workflow 不受这个限制：work-item 流是应用**主动**连 sidecar 的 gR
 想多套账本真并行，就给每套各起一个 sidecar（各自的 app-port），
 或者让每套用各自独立的 pubsub 组件名。
 
+### 事件账本隔离与尾部有界读取
+
+同一 Redis 上的 pubsub 主题（`tag.created` / `item.changed` / `agent.changed`）由所有实例共享。为防止其他实例的事件灌入本实例并拖慢 `/api/state` 冷读（见 Gitee `#IL3GBJ`）：
+
+- **发端标注**：workflow 活动通过 `Activities.publish` 发出的事件一律附带 `data.ledger`（该工作项实际落账的 `LEDGER_PREFIX`）。
+- **收端隔离**：`/api/events/{topic}` 核对 `data.ledger` 与本实例 `LEDGER_PREFIX`，以及 `CloudEvent.source` 与本实例 sidecar `app-id`（来自 `DAPR_APP_ID` 或 `/v1.0/metadata`）。属于他实例的事件直接返回 `200 {"received":true,"ignored":true}` 让 Dapr 正常 ACK，不落本实例账本也不推 SSE。识别到 `app-id` 时，收件账本写入 `events:<app-id>`，即使两实例同用空 `LEDGER_PREFIX` 也不会共用游标或互相 CAS 竞争。
+- **读端有界**：`/api/state`（`eventsFor`）通过 `Store.WalkRecent` 从 `head` 倒序读取，凑满页面展示上限（20 条）或达到扫描上限（128 条）即停；`GET /api/events` 通过 `Store.LoadRecent` 默认读取最近 100 条（支持 `?limit=N`，上限 500），不再整本拉回历史事件。
+
+### 孤儿事实键处理与存量清理
+
+账本写入先落内容寻址事实键 `log:<pbc>:<seq>:<hash>`，再以 ETag CAS 推进 `log:<pbc>:head`。
+
+- **CAS 冲突安全回滚**：当单链原子 CAS（`guard == nil` 或同链凭据）明确收到 `dapr.ErrConflict` 时，先回读目标账本当前权威链核对对应 `seq` 的已提交哈希；确认候选键未被权威链引用（且不会误删同秒同内容同哈希的赢家事实）后，尽最大努力调用 `DeleteState` 回收孤儿键。跨账本 `CompareAndSetState`（旧版 Redis 组件可能半提交，一侧凭据可能已引用另一侧哈希）及网络超时/状态不明（`ErrDown` / `Unreachable`）时保守不自动删键。
+- **崩溃窗口与历史存量**：进程在写事实键后、推进 `head` 前异常崩溃，或升级前已积累的历史竞争键，仍可能残留在 Redis 中；读路径只沿 `head → Prev` 行走，不影响账本正确性。
+- **存量核对与清理**：可在停写或低峰期用 `redis-cli --scan --pattern '*log:<pbc>:*'` 导出目标账本的物理键列表，交由 `store.Store.FindOrphanKeys(ctx, pbc, keys)` 对照权威哈希链精准筛出孤儿键（自动跳过 `head` 键、活跃事实键及其他账本/子命名账本键），确认清单后再按键删除。
+
 ### Backlog 生成升级
 
 仓库部署按每个 Dapr app-id 对应一个 i3 Composer worker 运行。需要并行运行不同版本时，每套使用独立 sidecar 和 app-id。Workflow 名区分实例定义。连接同一任务流的 worker 共同消费工作项，需要相同的工作流和活动注册。

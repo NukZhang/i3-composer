@@ -78,6 +78,7 @@ type Server struct {
 	Pubsub map[string]any
 
 	mu                    sync.Mutex
+	appID                 string                   // 本实例 sidecar 的 app-id，用于隔离 pubsub 事件与 events 账本（#IL3GBJ）
 	subs                  map[chan string]struct{} // SSE 订阅者（进程内即可：断线重连是常态）
 	testRuntimeMu         sync.Mutex
 	prototypeSnapshotMu   sync.Mutex
@@ -130,6 +131,27 @@ func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *S
 		aiReviewStages: map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{},
 		brdReviewRuns: map[string]*brdReviewRun{}, sshTargets: map[string]*sshSITTarget{},
 		aiDraftRuns: map[string]*aiDraftRun{}}
+}
+
+// SetAppID 设置本实例的 sidecar app-id，用于隔离跨实例 pubsub 事件与 events 账本（Gitee #IL3GBJ）。
+func (s *Server) SetAppID(id string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.appID = strings.TrimSpace(id)
+	s.mu.Unlock()
+}
+
+// AppID 返回本实例当前识别的 sidecar app-id（空表示未配置/未探测到）。
+func (s *Server) AppID() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	id := s.appID
+	s.mu.Unlock()
+	return id
 }
 
 // wfName 是本实例使用的 workflow 名；没配就用默认名。
@@ -1311,6 +1333,12 @@ func (s *Server) CheckPubsubWiring(ctx context.Context) map[string]any {
 	out["checked"] = true
 	out["sidecarAppPort"] = ac.Port
 	out["sidecarAddress"] = ac.Address
+	if strings.TrimSpace(ac.AppID) != "" {
+		out["sidecarAppID"] = ac.AppID
+		if s.AppID() == "" {
+			s.SetAppID(ac.AppID)
+		}
+	}
 	out["ok"] = ac.Port == s.LocalPort
 	if ac.Port == s.LocalPort {
 		out["detail"] = fmt.Sprintf("sidecar 的 app-port=%d，与本实例一致", ac.Port)
