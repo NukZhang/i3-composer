@@ -396,3 +396,50 @@ test('系统上下文图：东西向外部集成系统独立排在 PBC 左侧，
     assert.ok(graphEdgeAnchored(e, layout), `边 ${e.id} 必须锚定在起终点边界`);
   }
 });
+
+test('概念图：自适应紧凑尺寸不拉空单概念卡、>5 上下文无空洞，跨上下文边直连真实概念节点（#IL58MJ）', () => {
+  const concepts = [
+    ...Array.from({ length: 7 }, (_, i) => ({
+      key: `u1#CON-A${i + 1}`, id: `CON-A${i + 1}`, name: `资产${i + 1}`, color: 'party_place_thing',
+      contextId: 'CTX-1', contextName: '空间与资产上下文', unit: 'u1', unitName: '设备与物联域',
+    })),
+    { key: 'u1#CON-B1', id: 'CON-B1', name: '物模型', color: 'description', contextId: 'CTX-2', contextName: '物联接入上下文', unit: 'u1', unitName: '设备与物联域' },
+    { key: 'u1#CON-B2', id: 'CON-B2', name: '遥测数据', color: 'moment_interval', contextId: 'CTX-2', contextName: '物联接入上下文', unit: 'u1', unitName: '设备与物联域' },
+    { key: 'u1#CON-C1', id: 'CON-C1', name: '运行告警', color: 'moment_interval', contextId: 'CTX-3', contextName: '告警上下文', unit: 'u1', unitName: '设备与物联域' },
+    { key: 'u2#CON-D1', id: 'CON-D1', name: '维修工单', color: 'moment_interval', contextId: 'CTX-4', contextName: '工单上下文', unit: 'u2', unitName: '维护与安全域' },
+    { key: 'u2#CON-E1', id: 'CON-E1', name: '隐患', color: 'moment_interval', contextId: 'CTX-5', contextName: '巡检隐患上下文', unit: 'u2', unitName: '维护与安全域' },
+    { key: 'u3#CON-F1', id: 'CON-F1', name: '能耗数据', color: 'moment_interval', contextId: 'CTX-6', contextName: '计量能耗上下文', unit: 'u3', unitName: '能碳管理域' },
+    { key: 'u3#CON-G1', id: 'CON-G1', name: '租户账单', color: 'moment_interval', contextId: 'CTX-7', contextName: '账单碳核算上下文', unit: 'u3', unitName: '能碳管理域' },
+  ];
+  const relations = [
+    { id: 'R1', fromKey: 'u1#CON-A7', toKey: 'u1#CON-B1', fromName: '资产7', toName: '物模型', kind: 'described_by' },
+    { id: 'R2', fromKey: 'u1#CON-B2', toKey: 'u1#CON-C1', fromName: '遥测数据', toName: '运行告警', kind: 'triggers' },
+    { id: 'R3', fromKey: 'u1#CON-C1', toKey: 'u2#CON-D1', fromName: '运行告警', toName: '维修工单', kind: 'triggers' },
+    { id: 'R4', fromKey: 'u3#CON-F1', toKey: 'u3#CON-G1', fromName: '能耗数据', toName: '租户账单', kind: 'supports' },
+  ];
+  const board = layoutConceptBoard(concepts, relations, {
+    flows: [{ producerKey: 'u1#PBC-1', consumerKey: 'u2#PBC-2', topic: 'alarm.raised', producerName: '设备域', consumerName: '维护域' }],
+    pbcs: [
+      { key: 'u1#PBC-1', unit: 'u1', contextId: 'CTX-1', name: '设备与物联域' },
+      { key: 'u2#PBC-2', unit: 'u2', contextId: 'CTX-4', name: '维护与安全域' },
+      { key: 'u3#PBC-3', unit: 'u3', contextId: 'CTX-6', name: '能碳管理域' },
+    ],
+  });
+  const gBig = board.groups.find((g) => g.contextId === 'CTX-1');
+  const gSingle = board.groups.find((g) => g.contextId === 'CTX-3');
+  assert.ok(gSingle.h < gBig.h, `单概念卡片不应被 7 概念卡片拉高：single=${gSingle.h}, big=${gBig.h}`);
+  assert.ok(gSingle.w < gBig.w, `单概念卡片宽度应紧凑缩小：single=${gSingle.w}, big=${gBig.w}`);
+  // 第二行第一列不应出现空洞：row 1 必须存在 col=0 的分组。
+  assert.ok(board.groups.some((g) => g.row === 1 && g.col === 0), '超过 5 个上下文时第 2 行第 1 列不得留白空洞');
+  // 跨上下文边必须从真实起点概念边界出发、落到真实终点概念边界，且不退化成 14px 短钩。
+  assert.equal(board.crossEdges.length, 4);
+  for (const e of board.crossEdges) {
+    const a = board.nodeByKey.get(e.fromConceptKey);
+    const b = board.nodeByKey.get(e.toConceptKey);
+    assert.ok(a && b, '跨上下文边必须绑定真实概念节点');
+    const onRect = (n, x, y) => x >= n.x - 1 && x <= n.x + n.w + 1 && y >= n.y - 1 && y <= n.y + n.h + 1;
+    assert.ok(onRect(a, e.x1, e.y1), `${e.id} 起点必须落在起点概念节点边界上`);
+    assert.ok(onRect(b, e.x2, e.y2), `${e.id} 终点必须落在终点概念节点边界上`);
+    assert.ok(Math.hypot(e.x2 - e.x1, e.y2 - e.y1) > 40, `${e.id} 跨上下文连线应具备清晰跨度而非压缩短钩`);
+  }
+});

@@ -160,20 +160,95 @@ function labelScore(box, nodes, placed) {
 }
 
 const BOARD = {
-  pad: 10,
-  gap: 14,
-  rowGap: 30,
+  pad: 18,
+  gap: 56,
+  rowGap: 52,
   cols: 3,
-  groupW: 384,
-  headerH: 42,
-  groupPad: 10,
-  groupPadBottom: 10,
-  nodeW: 88,
-  nodeH: 42,
-  nodeGapX: 50,
-  nodeGapY: 38,
+  maxRowW: 1180,
+  headerH: 38,
+  groupPad: 12,
+  groupPadBottom: 12,
+  nodeW: 86,
+  nodeH: 40,
+  nodeGapX: 48,
+  nodeGapY: 32,
   nodeCols: 3,
+  minGroupW: 176,
 };
+
+// 根据分组内概念数量自适应列数，减少单概念/少概念卡片的横向与纵向空白（#IL58MJ）。
+// 既有 5 域原型映射仍沿用 3 列，确保原型槽位完全一致。
+function colsForGroup(group) {
+  const concepts = Array.isArray(group && group.concepts) ? group.concepts : [];
+  if (slotHintFor(group || {})) return BOARD.nodeCols;
+  const n = concepts.length;
+  if (n <= 1) return 1;
+  if (n === 2) return 2;
+  if (n === 3) return 3;
+  if (n === 4) return 2;
+  if (n <= 6) return 3;
+  return 4;
+}
+
+// 计算分组自然宽高：宽度贴合实际列数（保底容纳标题），高度贴合实际行数，避免被全局最高卡拉出大片空白。
+function groupMetrics(group) {
+  const concepts = Array.isArray(group && group.concepts) ? group.concepts : [];
+  const cols = colsForGroup(group);
+  const slots = assignConceptSlots(group, cols);
+  const usedCols = Math.max(1, ...slots.map((s) => (s % cols) + 1));
+  const usedRows = Math.max(1, ...slots.map((s) => Math.floor(s / cols) + 1));
+  const innerW = usedCols * BOARD.nodeW + Math.max(0, usedCols - 1) * BOARD.nodeGapX;
+  const innerH = usedRows * BOARD.nodeH + Math.max(0, usedRows - 1) * BOARD.nodeGapY;
+  // 标题区估算：域名 + 上下文副标 + 概念数徽标，至少保留足够宽避免被压成省略号。
+  const titleText = `${group && (group.unitName || group.label) ? (group.unitName || group.label) : ''} ${group && group.contextName ? group.contextName : ''}`;
+  const titleNeedW = Math.min(260, Math.ceil(textW(titleText) * 1.15) + 74);
+  const w = Math.max(BOARD.minGroupW, titleNeedW, BOARD.groupPad * 2 + innerW);
+  const h = BOARD.headerH + BOARD.groupPad + innerH + BOARD.groupPadBottom;
+  return { cols, slots, usedCols, usedRows, innerW, innerH, w, h };
+}
+
+// 把折线点集转为带圆角的 SVG 路径，并合并共线冗余点，让跨上下文走廊连线平滑且易追视。
+function roundedPolylinePath(rawPts, radius = 10) {
+  const dedup = [];
+  for (const pt of rawPts) {
+    if (!dedup.length || Math.hypot(pt.x - dedup[dedup.length - 1].x, pt.y - dedup[dedup.length - 1].y) > 0.8) {
+      dedup.push(pt);
+    }
+  }
+  const pts = [];
+  for (let i = 0; i < dedup.length; i++) {
+    if (i > 0 && i < dedup.length - 1) {
+      const prev = pts[pts.length - 1];
+      const cur = dedup[i];
+      const next = dedup[i + 1];
+      const sameX = Math.abs(prev.x - cur.x) < 0.8 && Math.abs(cur.x - next.x) < 0.8;
+      const sameY = Math.abs(prev.y - cur.y) < 0.8 && Math.abs(cur.y - next.y) < 0.8;
+      if (sameX || sameY) continue;
+    }
+    pts.push(dedup[i]);
+  }
+  if (!pts.length) return '';
+  if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  const parts = [`M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1], p1 = pts[i], p2 = pts[i + 1];
+    const d1 = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+    const d2 = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const r = Math.min(radius, d1 / 2, d2 / 2);
+    if (r < 1) {
+      parts.push(`L ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`);
+      continue;
+    }
+    const bx = p1.x - ((p1.x - p0.x) / d1) * r;
+    const by = p1.y - ((p1.y - p0.y) / d1) * r;
+    const ax = p1.x + ((p2.x - p1.x) / d2) * r;
+    const ay = p1.y + ((p2.y - p1.y) / d2) * r;
+    parts.push(`L ${bx.toFixed(1)} ${by.toFixed(1)} Q ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} ${ax.toFixed(1)} ${ay.toFixed(1)}`);
+  }
+  const last = pts[pts.length - 1];
+  parts.push(`L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`);
+  return parts.join(' ');
+}
 
 // 原型五域的槽位顺序（行优先 3 列）：把核心概念按原型位置排好（例如线索正下方是归因触点、
 // 履约单正下方是随访任务），降低关系线交叉；新增角色等概念再用贪心放到离关联对象最近的空槽。
@@ -191,9 +266,9 @@ function slotHintFor(group) {
   const hit = PROTOTYPE_SLOT_HINTS.find((h) => h.keys.some((k) => k === tail || k === unitName || k === unit));
   return hit ? hit.slots : null;
 }
-function assignConceptSlots(group) {
+function assignConceptSlots(group, colsOverride = 0) {
   const concepts = Array.isArray(group && group.concepts) ? group.concepts : [];
-  const cols = BOARD.nodeCols;
+  const cols = colsOverride || colsForGroup(group);
   const hint = slotHintFor(group || {});
   const slots = new Array(concepts.length).fill(-1);
   if (!hint) {
@@ -248,8 +323,8 @@ function assignConceptSlots(group) {
 // layoutConceptGroup 给一个分区内的概念节点与内部关系算出相对坐标（单测与局部复用）。
 export function layoutConceptGroup(group) {
   const concepts = Array.isArray(group && group.concepts) ? group.concepts : [];
-  const cols = BOARD.nodeCols;
-  const slots = assignConceptSlots(group);
+  const cols = colsForGroup(group);
+  const slots = assignConceptSlots(group, cols);
   const nodes = concepts.map((c, i) => {
     const slot = slots[i] ?? i;
     const row = Math.floor(slot / cols);
@@ -289,33 +364,34 @@ export function layoutConceptGroup(group) {
   return { width, height, nodes, edges };
 }
 
-// 原型的概念模型域位置：前 3 个在上排，第 4/5 个落在右下/中下，左下留给跨域事件面板。
+// 原型的概念模型域位置：仅在 ≤5 域且含跨域事件时使用「3 上 2 下」并把左下 [0,1] 留给跨域事件面板；
+// 超过 5 个上下文或无跨域事件时改按行宽紧凑流式排布，彻底消除 [0,1] 空洞与超宽裁切（#IL58MJ）。
 const PROTOTYPE_PLACES = [[0, 0], [1, 0], [2, 0], [2, 1], [1, 1]];
-// 超过 5 个域时按 3 列网格继续排：从第 3 行起按行优先找空位，
-// 不再用取模公式（它会在第 6 个之后撞回已占用的格子，把分组叠在一起）。
-function placeGroups(list) {
-  const taken = new Set();
-  const key = (c, r) => c + ',' + r;
+function placeGroups(list, metricsList, reserveFlowSlot) {
+  if (reserveFlowSlot && list.length <= PROTOTYPE_PLACES.length) {
+    return list.map((_, i) => ({ col: PROTOTYPE_PLACES[i][0], row: PROTOTYPE_PLACES[i][1] }));
+  }
   const out = [];
-  const place = (col, row) => { taken.add(key(col, row)); return { col, row }; };
+  let row = 0;
+  let col = 0;
+  let rowW = 0;
   for (let i = 0; i < list.length; i++) {
-    if (i < PROTOTYPE_PLACES.length) {
-      const [c, r] = PROTOTYPE_PLACES[i];
-      out.push(place(c, r));
-      continue;
+    const w = metricsList[i].w;
+    const nextW = col === 0 ? w : (rowW + BOARD.gap + w);
+    if (col > 0 && (nextW > BOARD.maxRowW || col >= 4)) {
+      row++;
+      col = 0;
+      rowW = 0;
     }
-    let row = 2, col = 0;
-    while (taken.has(key(col, row))) {
-      col++;
-      if (col > 2) { col = 0; row++; }
-    }
-    out.push(place(col, row));
+    out.push({ col, row });
+    rowW = col === 0 ? w : (rowW + BOARD.gap + w);
+    col++;
   }
   return out;
 }
 
-// layoutConceptBoard 输出整张原型式概念模型图：分组卡片、绝对节点坐标、关系边、
-// 跨域事件虚线弧与事件面板位置。
+// layoutConceptBoard 输出整张概念模型图：自适应紧凑分组卡片、绝对节点坐标、
+// 组内关系边、概念级跨上下文走廊路由边与胶囊标签、跨域事件弧与面板位置。
 export function layoutConceptBoard(concepts, relations, options = {}) {
   const flows = Array.isArray(options.flows) ? options.flows : [];
   const pbcs = Array.isArray(options.pbcs) ? options.pbcs : [];
@@ -332,46 +408,97 @@ export function layoutConceptBoard(concepts, relations, options = {}) {
     return 0;
   });
 
-  const maxRows = Math.max(1, ...sorted.map((g) => {
-    const slots = assignConceptSlots(g);
-    return Math.max(1, ...slots.map((slot) => Math.floor(slot / BOARD.nodeCols) + 1));
-  }));
-  const contentH = maxRows * BOARD.nodeH + Math.max(0, maxRows - 1) * BOARD.nodeGapY;
-  const groupH = BOARD.headerH + BOARD.groupPad + contentH + BOARD.groupPadBottom;
-  const usedCols = Math.max(1, sorted.length >= 3 ? 3 : sorted.length);
-  const width = BOARD.pad * 2 + usedCols * BOARD.groupW + Math.max(0, usedCols - 1) * BOARD.gap;
-
   const flowByKey = new Map();
   for (const f of flows) {
     const key = `${f.producerKey || ''}\u0000${f.consumerKey || ''}\u0000${f.topic || ''}`;
     if (!flowByKey.has(key)) flowByKey.set(key, f);
   }
   const flowList = [...flowByKey.values()].filter((f) => f && f.producerKey && f.consumerKey);
+  const reserveFlowSlot = flows.length > 0 && sorted.length <= PROTOTYPE_PLACES.length;
+  const metricsList = sorted.map((g) => groupMetrics(g));
+  const slots = placeGroups(sorted, metricsList, reserveFlowSlot);
 
-  const slots = placeGroups(sorted);
+  // 计算每行高度与各卡片真实坐标：每张卡片保留自身紧致高度，每行行高由该行最高卡片决定，
+  // 彻底避免被全局最大卡片拉出大片空白（#IL58MJ）。
+  const rowsUsed = slots.reduce((m, s) => Math.max(m, s.row + 1), 0);
+  const rowHeights = new Array(Math.max(1, rowsUsed)).fill(0);
+  const rowColX = new Map();
+  if (reserveFlowSlot) {
+    // 5 域原型模式下按列对齐（[0,1] 给跨域事件面板）。
+    const colWidths = [0, 0, 0];
+    sorted.forEach((_, i) => {
+      const { col, row } = slots[i];
+      colWidths[col] = Math.max(colWidths[col], metricsList[i].w);
+      rowHeights[row] = Math.max(rowHeights[row], metricsList[i].h);
+    });
+    // [0,1] 放 flowPanel，保底列宽 320。
+    colWidths[0] = Math.max(colWidths[0], 320);
+    let cx = BOARD.pad;
+    for (let c = 0; c < 3; c++) {
+      rowColX.set('proto:' + c, cx);
+      cx += colWidths[c] + BOARD.gap;
+    }
+    rowColX.set('protoCol0W', colWidths[0]);
+  } else {
+    const rowItems = Array.from({ length: Math.max(1, rowsUsed) }, () => []);
+    sorted.forEach((_, i) => {
+      const { row } = slots[i];
+      rowItems[row].push(i);
+      rowHeights[row] = Math.max(rowHeights[row], metricsList[i].h);
+    });
+    for (let r = 0; r < rowItems.length; r++) {
+      let cx = BOARD.pad;
+      for (const idx of rowItems[r]) {
+        rowColX.set('idx:' + idx, cx);
+        cx += metricsList[idx].w + BOARD.gap;
+      }
+    }
+  }
+
+  const rowTops = [];
+  const rowBottoms = [];
+  let curY = BOARD.pad;
+  for (let r = 0; r < Math.max(1, rowsUsed); r++) {
+    rowTops.push(curY);
+    const rh = rowHeights[r] || 110;
+    rowBottoms.push(curY + rh);
+    curY += rh + BOARD.rowGap;
+  }
+
   const placedGroups = sorted.map((g, i) => {
     const { col, row } = slots[i];
+    const m = metricsList[i];
+    const x = reserveFlowSlot ? rowColX.get('proto:' + col) : rowColX.get('idx:' + i);
+    const y = rowTops[row];
     return {
       ...g,
-      x: BOARD.pad + col * (BOARD.groupW + BOARD.gap),
-      y: BOARD.pad + row * (groupH + BOARD.rowGap),
-      w: BOARD.groupW,
-      h: groupH,
+      x, y,
+      w: m.w,
+      h: m.h,
+      cx: x + m.w / 2,
+      cy: y + m.h / 2,
       col, row,
+      nodeCols: m.cols,
+      innerOffsetX: Math.round((m.w - m.innerW) / 2),
     };
   });
+  const width = Math.max(
+    520,
+    ...placedGroups.map((g) => g.x + g.w + BOARD.pad),
+  );
 
-  // 节点（绝对坐标）。
+  // 节点（绝对坐标，内容区在分组卡片内水平居中）。
   const nodes = [];
   const edges = [];
   const nodeByKey = new Map();
   for (const g of placedGroups) {
     const local = layoutConceptGroup(g);
+    const padLeft = Math.max(BOARD.groupPad, g.innerOffsetX || BOARD.groupPad);
     for (const n of local.nodes) {
       const abs = {
         ...n,
         groupKey: g.key,
-        x: g.x + BOARD.groupPad + n.x,
+        x: g.x + padLeft + n.x,
         y: g.y + BOARD.headerH + BOARD.groupPad + n.y,
       };
       abs.cx = abs.x + abs.w / 2;
@@ -394,7 +521,8 @@ export function layoutConceptBoard(concepts, relations, options = {}) {
     const channelBelow = (r) => (r >= rowsInGroup - 1
       ? (rowTop(r) + BOARD.nodeH + g.y + g.h) / 2
       : rowTop(r) + BOARD.nodeH + BOARD.nodeGapY / 2);
-    const colGapRight = (c) => g.x + BOARD.groupPad + (c + 1) * BOARD.nodeW + c * BOARD.nodeGapX + BOARD.nodeGapX / 2;
+    const padLeft = Math.max(BOARD.groupPad, g.innerOffsetX || BOARD.groupPad);
+    const colGapRight = (c) => g.x + padLeft + (c + 1) * BOARD.nodeW + c * BOARD.nodeGapX + BOARD.nodeGapX / 2;
 
     const entries = [];
     for (const r of g.internalRelations || []) {
@@ -560,22 +688,192 @@ export function layoutConceptBoard(concepts, relations, options = {}) {
     }
   }
 
-  // 跨域概念关系（真实数据里存在时）：虚线弧连到另一个域分组。
+  // 跨上下文概念关系（#IL58MJ）：直接连接真实起点概念节点与终点概念节点，
+  // 沿卡片间宽走廊（列间隙 / 行间走廊）平滑正交绕行，严禁在窄缝挤成折钩或斜穿无关卡片，
+  // 并为每条关系在开阔走廊处放置防碰撞的胶囊标签徽章。
   const groupByKey = new Map(placedGroups.map((g) => [g.key, g]));
-  const groupOfConcept = new Map(nodes.map((n) => [n.key, n.groupKey]));
+  const rowCorridorY = (afterRow) => {
+    if (afterRow < 0) return Math.max(8, BOARD.pad / 2);
+    if (afterRow >= rowBottoms.length - 1) return rowBottoms[rowBottoms.length - 1] + BOARD.rowGap / 2;
+    return (rowBottoms[afterRow] + rowTops[afterRow + 1]) / 2;
+  };
+  const nodesOfGroup = new Map();
+  for (const g of placedGroups) nodesOfGroup.set(g.key, []);
+  for (const n of nodes) {
+    if (nodesOfGroup.has(n.groupKey)) nodesOfGroup.get(n.groupKey).push(n);
+  }
+  const corridorLaneCount = new Map();
+  const allocLane = (key, step = 12) => {
+    const idx = corridorLaneCount.get(key) || 0;
+    corridorLaneCount.set(key, idx + 1);
+    if (idx === 0) return 0;
+    const ring = Math.ceil(idx / 2);
+    return (idx % 2 === 1 ? 1 : -1) * ring * step;
+  };
+  const groupHorizontalBlocked = (gKey, node, xTarget, y) => {
+    const list = nodesOfGroup.get(gKey) || [];
+    const x1 = Math.min(node.cx, xTarget);
+    const x2 = Math.max(node.cx, xTarget);
+    return list.some((other) => other.key !== node.key && segHitsRect(x1, y, x2, y, other, 2));
+  };
+  const groupVerticalBlocked = (gKey, node, yTarget) => {
+    const list = nodesOfGroup.get(gKey) || [];
+    const y1 = Math.min(node.cy, yTarget);
+    const y2 = Math.max(node.cy, yTarget);
+    return list.some((other) => other.key !== node.key && segHitsRect(node.cx, y1, node.cx, y2, other, 2));
+  };
+  const sideExitY = (g, node) => {
+    const below = node.y + node.h + Math.min(14, BOARD.nodeGapY / 2);
+    if (below <= g.y + g.h - 4) return below;
+    return Math.max(g.y + BOARD.headerH + 6, node.y - Math.min(14, BOARD.nodeGapY / 2));
+  };
+  const verticalBypassX = (g, node, preferRight) => {
+    const padLeft = Math.max(BOARD.groupPad, g.innerOffsetX || BOARD.groupPad);
+    if (preferRight) {
+      const rightGap = node.x + node.w + BOARD.nodeGapX / 2;
+      if (rightGap < g.x + g.w - 4) return rightGap;
+      return g.x + g.w - 6;
+    }
+    const leftGap = node.x - BOARD.nodeGapX / 2;
+    if (leftGap > g.x + padLeft / 2) return leftGap;
+    return g.x + 6;
+  };
+
   const crossEdges = [];
+  const placedCrossLabels = [];
+  let maxCrossCorridorY = rowBottoms.length ? rowBottoms[rowBottoms.length - 1] : 0;
+  let maxCrossCorridorX = width;
+
   for (const r of Array.isArray(relations) ? relations : []) {
-    const ga = groupByKey.get(groupOfConcept.get(r.fromKey));
-    const gb = groupByKey.get(groupOfConcept.get(r.toKey));
-    if (!ga || !gb || ga.key === gb.key) continue;
-    const p = borderEndpoints(ga, gb);
-    const mx = (p.sx + p.tx) / 2;
-    const my = (p.sy + p.ty) / 2 - 24;
+    const na = nodeByKey.get(r.fromKey);
+    const nb = nodeByKey.get(r.toKey);
+    const ga = na ? groupByKey.get(na.groupKey) : null;
+    const gb = nb ? groupByKey.get(nb.groupKey) : null;
+    if (!na || !nb || !ga || !gb || ga.key === gb.key) continue;
+
     const meta = parseRelationKind(r.kind);
+    const labelText = meta.cardinality && meta.cardinality !== '基数未登记'
+      ? `${meta.name} · ${meta.cardinality}` : meta.name;
+    const pillW = Math.max(54, Math.ceil(textW(labelText) * 1.12) + 18);
+    const pillH = 20;
+    let pts = [];
+    let labelAnchor = null;
+
+    if (ga.row === gb.row && Math.abs(ga.col - gb.col) === 1) {
+      const goRight = gb.x > ga.x;
+      const gapXBase = goRight ? (ga.x + ga.w + gb.x) / 2 : (gb.x + gb.w + ga.x) / 2;
+      const gapKey = `col:${ga.row}:${Math.min(ga.col, gb.col)}`;
+      const gapX = gapXBase + allocLane(gapKey, 10);
+      const aEdgeX = goRight ? na.x + na.w : na.x;
+      const bEdgeX = goRight ? nb.x : nb.x + nb.w;
+      const aBlocked = groupHorizontalBlocked(ga.key, na, goRight ? ga.x + ga.w : ga.x, na.cy);
+      const bBlocked = groupHorizontalBlocked(gb.key, nb, goRight ? gb.x : gb.x + gb.w, nb.cy);
+
+      const exitPts = aBlocked
+        ? (() => {
+            const ey = sideExitY(ga, na);
+            const goDown = ey > na.cy;
+            return [{ x: na.cx, y: goDown ? na.y + na.h : na.y }, { x: na.cx, y: ey }, { x: gapX, y: ey }];
+          })()
+        : [{ x: aEdgeX, y: na.cy }, { x: gapX, y: na.cy }];
+      const enterPts = bBlocked
+        ? (() => {
+            const ey = sideExitY(gb, nb);
+            const fromBelow = ey > nb.cy;
+            return [{ x: gapX, y: ey }, { x: nb.cx, y: ey }, { x: nb.cx, y: fromBelow ? nb.y + nb.h : nb.y }];
+          })()
+        : [{ x: gapX, y: nb.cy }, { x: bEdgeX, y: nb.cy }];
+      pts = [...exitPts, ...enterPts];
+      const yA = exitPts[exitPts.length - 1].y;
+      const yB = enterPts[0].y;
+      labelAnchor = { x: gapXBase, y: (yA + yB) / 2 };
+    } else if (ga.row === gb.row) {
+      const laneKey = `row:${ga.row}`;
+      const chY = rowCorridorY(ga.row) + allocLane(laneKey, 13);
+      maxCrossCorridorY = Math.max(maxCrossCorridorY, chY + 14);
+      const aVertBlocked = groupVerticalBlocked(ga.key, na, ga.y + ga.h);
+      const bVertBlocked = groupVerticalBlocked(gb.key, nb, gb.y + gb.h);
+      const aOutX = aVertBlocked ? verticalBypassX(ga, na, gb.x > ga.x) : na.cx;
+      const bInX = bVertBlocked ? verticalBypassX(gb, nb, ga.x > gb.x) : nb.cx;
+      if (aVertBlocked) pts.push({ x: gb.x > ga.x ? na.x + na.w : na.x, y: na.cy }, { x: aOutX, y: na.cy }, { x: aOutX, y: chY });
+      else pts.push({ x: na.cx, y: na.y + na.h }, { x: na.cx, y: chY });
+      pts.push({ x: bInX, y: chY });
+      if (bVertBlocked) pts.push({ x: bInX, y: nb.cy }, { x: ga.x > gb.x ? nb.x + nb.w : nb.x, y: nb.cy });
+      else pts.push({ x: nb.cx, y: nb.y + nb.h });
+      labelAnchor = { x: (aOutX + bInX) / 2, y: chY };
+    } else {
+      const down = gb.row > ga.row;
+      const rowDiff = Math.abs(gb.row - ga.row);
+      const firstCorridorRow = down ? ga.row : ga.row - 1;
+      const chY1 = rowCorridorY(firstCorridorRow) + allocLane(`row:${firstCorridorRow}`, 13);
+      maxCrossCorridorY = Math.max(maxCrossCorridorY, chY1 + 14);
+
+      const aExitY = down ? na.y + na.h : na.y;
+      const aVertBlocked = groupVerticalBlocked(ga.key, na, down ? ga.y + ga.h : ga.y + BOARD.headerH);
+      const aOutX = aVertBlocked ? verticalBypassX(ga, na, gb.cx >= ga.cx) : na.cx;
+      const startPts = aVertBlocked
+        ? [{ x: gb.cx >= ga.cx ? na.x + na.w : na.x, y: na.cy }, { x: aOutX, y: na.cy }, { x: aOutX, y: chY1 }]
+        : [{ x: na.cx, y: aExitY }, { x: na.cx, y: chY1 }];
+
+      const bEnterY = down ? nb.y : nb.y + nb.h;
+      const bVertBlocked = groupVerticalBlocked(gb.key, nb, down ? gb.y + BOARD.headerH : gb.y + gb.h);
+      const bInX = bVertBlocked ? verticalBypassX(gb, nb, ga.cx >= gb.cx) : nb.cx;
+
+      if (rowDiff === 1) {
+        const endPts = bVertBlocked
+          ? [{ x: bInX, y: chY1 }, { x: bInX, y: nb.cy }, { x: ga.cx >= gb.cx ? nb.x + nb.w : nb.x, y: nb.cy }]
+          : [{ x: nb.cx, y: chY1 }, { x: nb.cx, y: bEnterY }];
+        pts = [...startPts, ...endPts];
+        labelAnchor = { x: (aOutX + bInX) / 2, y: chY1 };
+      } else {
+        const lastCorridorRow = down ? gb.row - 1 : gb.row;
+        const chY2 = rowCorridorY(lastCorridorRow) + allocLane(`row:${lastCorridorRow}`, 13);
+        const outerX = width - BOARD.pad / 2 + 12 + Math.abs(allocLane('outer-right', 14));
+        maxCrossCorridorX = Math.max(maxCrossCorridorX, outerX + 24);
+        maxCrossCorridorY = Math.max(maxCrossCorridorY, chY2 + 14);
+        const endPts = bVertBlocked
+          ? [{ x: outerX, y: chY1 }, { x: outerX, y: chY2 }, { x: bInX, y: chY2 }, { x: bInX, y: nb.cy }, { x: ga.cx >= gb.cx ? nb.x + nb.w : nb.x, y: nb.cy }]
+          : [{ x: outerX, y: chY1 }, { x: outerX, y: chY2 }, { x: nb.cx, y: chY2 }, { x: nb.cx, y: bEnterY }];
+        pts = [...startPts, ...endPts];
+        labelAnchor = { x: (aOutX + outerX) / 2, y: chY1 };
+      }
+    }
+
+    let lx = Math.round(labelAnchor.x);
+    let ly = Math.round(labelAnchor.y);
+    const pillBox = (cx, cy) => ({ x: cx - pillW / 2, y: cy - pillH / 2, w: pillW, h: pillH });
+    const pillBlocked = (box) => labelOverlap(box, nodes, placedCrossLabels);
+    if (pillBlocked(pillBox(lx, ly))) {
+      const tries = [[0, -22], [0, 22], [-34, 0], [34, 0], [0, -40], [0, 40], [-60, 0], [60, 0]];
+      for (const [dx, dy] of tries) {
+        if (!pillBlocked(pillBox(lx + dx, ly + dy))) {
+          lx += dx;
+          ly += dy;
+          break;
+        }
+      }
+    }
+    placedCrossLabels.push(pillBox(lx, ly));
+
+    const first = pts[0];
+    const last = pts[pts.length - 1];
     crossEdges.push({
-      id: 'x:' + (r.id || `${r.fromKey}->${r.toKey}`), relation: r, ...meta,
-      d: `M ${p.sx.toFixed(1)} ${p.sy.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${p.tx.toFixed(1)} ${p.ty.toFixed(1)}`,
-      labelX: Math.round(mx), labelY: Math.round(my),
+      id: 'x:' + (r.id || `${r.fromKey}->${r.toKey}`),
+      relation: r,
+      ...meta,
+      fromConceptKey: na.key,
+      toConceptKey: nb.key,
+      fromGroupKey: ga.key,
+      toGroupKey: gb.key,
+      x1: first.x, y1: first.y,
+      x2: last.x, y2: last.y,
+      points: pts,
+      d: roundedPolylinePath(pts, 10),
+      labelText,
+      labelX: lx,
+      labelY: ly,
+      labelW: pillW,
+      labelH: pillH,
     });
   }
 
@@ -611,89 +909,81 @@ export function layoutConceptBoard(concepts, relations, options = {}) {
       arcMap.get(pairKey).flows.push(f);
     }
   }
-  const maxRow = placedGroups.reduce((m, g) => Math.max(m, g.row + 1), 1);
-  const rowGapY = (row) => {
-    if (row <= 0) return BOARD.pad / 2;
-    return BOARD.pad + row * groupH + (row - 1) * BOARD.rowGap + BOARD.rowGap / 2;
-  };
-  const colGapX = (col) => {
-    if (col <= 0) return BOARD.pad / 2;
-    return BOARD.pad + col * (BOARD.groupW + BOARD.gap) - BOARD.gap / 2;
-  };
   const arcList = [...arcMap.values()];
   const crossRowArcs = arcList.filter((arc) => {
     const ga = groupByKey.get(arc.fromGroup), gb = groupByKey.get(arc.toGroup);
-    return ga && gb && ga.row !== gb.row && ga.col !== gb.col;
+    return ga && gb && ga.row !== gb.row;
   });
-  const laneSpan = Math.min(8, 24 / Math.max(1, crossRowArcs.length - 1));
+  const laneSpan = Math.min(8, 20 / Math.max(1, crossRowArcs.length - 1));
   const laneOffsetOf = (arc) => {
     const idx = crossRowArcs.indexOf(arc);
     if (idx < 0) return 0;
     return (idx - (crossRowArcs.length - 1) / 2) * laneSpan;
   };
-  const exitX = (ga, gb) => (gb.col > ga.col ? ga.x + ga.w * 0.75 : gb.col < ga.col ? ga.x + ga.w * 0.25 : ga.x + ga.w * 0.5);
-  const enterX = (ga, gb) => (ga.col < gb.col ? gb.x + gb.w * 0.25 : ga.col > gb.col ? gb.x + gb.w * 0.75 : gb.x + gb.w * 0.5);
-  const flowArcs = arcList.map((arc, i) => {
+  const exitX = (ga, gb) => (gb.cx > ga.cx ? ga.x + ga.w * 0.72 : gb.cx < ga.cx ? ga.x + ga.w * 0.28 : ga.cx);
+  const enterX = (ga, gb) => (ga.cx < gb.cx ? gb.x + gb.w * 0.28 : ga.cx > gb.cx ? gb.x + gb.w * 0.72 : gb.cx);
+  const flowArcs = arcList.map((arc) => {
     const ga = groupByKey.get(arc.fromGroup);
     const gb = groupByKey.get(arc.toGroup);
     if (!ga || !gb) return null;
     const pts = [];
     if (ga.row === gb.row) {
       if (Math.abs(ga.col - gb.col) === 1) {
-        // 同行相邻：从两张卡之间的列间隙横穿。
-        const y = ga.y + ga.h * 0.62;
+        const y = Math.min(ga.y + ga.h, gb.y + gb.h) - 14;
         const dir = gb.x > ga.x ? 1 : -1;
         const sx = dir > 0 ? ga.x + ga.w : ga.x;
         const tx = dir > 0 ? gb.x : gb.x + gb.w;
         pts.push({ x: sx, y }, { x: tx, y });
       } else {
-        const chY = ga.row === 0 ? rowGapY(0) : rowGapY(maxRow);
+        const chY = ga.row === 0 ? rowCorridorY(-1) : rowCorridorY(ga.row);
         const sx = exitX(ga, gb), tx = enterX(ga, gb);
         const sy = ga.row === 0 ? ga.y : ga.y + ga.h;
         const ty = ga.row === 0 ? gb.y : gb.y + gb.h;
         pts.push({ x: sx, y: sy }, { x: sx, y: chY }, { x: tx, y: chY }, { x: tx, y: ty });
       }
-    } else if (ga.col === gb.col) {
-      // 同列相邻行：竖直穿过行间隙。
-      const down = gb.y > ga.y;
-      const x = ga.x + ga.w * 0.5;
-      const sy = down ? ga.y + ga.h : ga.y;
-      const ty = down ? gb.y : gb.y + gb.h;
-      pts.push({ x, y: sy }, { x, y: ty });
     } else {
-      // 跨行跨列：在行间隙分泳道走 L 形，进出端口按目标方向分开，避免箭头重叠。
       const midRow = Math.min(ga.row, gb.row);
       const down = gb.row > ga.row;
-      const chY = rowGapY(midRow + 1) + laneOffsetOf(arc);
+      const chY = rowCorridorY(midRow) + laneOffsetOf(arc);
       const sx = exitX(ga, gb), tx = enterX(ga, gb);
       const sy = down ? ga.y + ga.h : ga.y;
       const ty = down ? gb.y : gb.y + gb.h;
       pts.push({ x: sx, y: sy }, { x: sx, y: chY }, { x: tx, y: chY }, { x: tx, y: ty });
     }
-    const d = pts.map((pt, idx) => `${idx ? 'L' : 'M'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(' ');
+    const d = roundedPolylinePath(pts, 8);
     const first = pts[0], last = pts[pts.length - 1];
     return { ...arc, d, x1: first.x, y1: first.y, x2: last.x, y2: last.y };
   }).filter(Boolean);
 
-  // 跨域事件面板：原型 5 域时占左下 [0,1]；域更多时放到所有分组下方，
-  // 避免与第六个及之后的分组抢格子（分组高度固定，面板更高时也不压上一行）。
+  const finalWidth = Math.max(width, maxCrossCorridorX);
+  // 跨域事件面板：≤5 域原型时占左下 [0,1]；>5 域时紧凑横铺在所有分组下方（两列排布，避免拉长纵向空白）。
   let flowPanel = null;
   if (flows.length) {
-    const noteH = Math.max(groupH, 36 + flows.length * 22 + 12);
-    let noteRow;
-    if (sorted.length <= 5) {
-      noteRow = 1;
+    if (reserveFlowSlot) {
+      const panelW = rowColX.get('protoCol0W') || 340;
+      const panelY = rowTops[1] || (rowBottoms[0] + BOARD.rowGap);
+      const noteH = Math.max(rowHeights[1] || 110, 36 + flows.length * 22 + 12);
+      flowPanel = { x: BOARD.pad, y: panelY, w: panelW, h: noteH, wide: false };
     } else {
-      noteRow = Math.max(0, ...slots.map((s) => s.row)) + 1;
+      const panelW = finalWidth - BOARD.pad * 2;
+      const cols = panelW >= 780 ? 2 : 1;
+      const panelRows = Math.ceil(flows.length / cols);
+      const noteH = 34 + panelRows * 24 + 12;
+      const baseBottom = Math.max(
+        rowBottoms.length ? rowBottoms[rowBottoms.length - 1] : 0,
+        maxCrossCorridorY,
+      );
+      flowPanel = { x: BOARD.pad, y: baseBottom + 24, w: panelW, h: noteH, wide: cols > 1 };
     }
-    flowPanel = { x: BOARD.pad, y: BOARD.pad + noteRow * (groupH + BOARD.rowGap), w: BOARD.groupW, h: noteH };
   }
-  const rowsUsed = placedGroups.reduce((m, g) => Math.max(m, g.row + 1), 0);
-  let height = BOARD.pad * 2 + rowsUsed * groupH + Math.max(0, rowsUsed - 1) * BOARD.rowGap;
+  let height = Math.max(
+    BOARD.pad + (rowBottoms.length ? rowBottoms[rowBottoms.length - 1] : 120) + BOARD.pad,
+    maxCrossCorridorY + BOARD.pad,
+  );
   if (flowPanel) height = Math.max(height, flowPanel.y + flowPanel.h + BOARD.pad);
 
   return {
-    width,
+    width: finalWidth,
     height,
     groups: placedGroups,
     groupByKey,
