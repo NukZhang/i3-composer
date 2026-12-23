@@ -2389,18 +2389,21 @@ func (s *Server) listItemDecisions(w http.ResponseWriter, r *http.Request, c req
 	if err != nil {
 		return err
 	}
-	projects, err := store.ProjectProjects(registry)
+	pv, err := s.loadProjects(ctx)
 	if err != nil {
 		return err
 	}
-	projByID := make(map[string]store.ProjectRow, len(projects.Projects))
-	for _, p := range projects.Projects {
+	projByID := make(map[string]store.ProjectRow, len(pv.Projects))
+	for _, p := range pv.Projects {
 		projByID[p.ID] = p
 	}
 
 	todos := make([]itemDecisionTodo, 0)
 	for _, u := range units.Units {
 		if _, removed := units.Removed[u.ID]; u.ID == "" || removed {
+			continue
+		}
+		if checkProjectAccess(pv, u.Proj, c, false) != nil {
 			continue
 		}
 		proj := projByID[u.Proj]

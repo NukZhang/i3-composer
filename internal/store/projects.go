@@ -25,6 +25,12 @@ type Workspace struct {
 	Name   string `json:"name"`
 	Use    string `json:"use,omitempty"` // org（按客户/园区）| team（按团队）
 	Shared bool   `json:"shared,omitempty"`
+	// Private 标记私有工作空间：仅已登记的人类成员可访问其内项目；旧空间缺省 false，保持公开兼容（#IL2RJE）。
+	Private bool `json:"private,omitempty"`
+	// Members 记录该工作空间的团队成员（人与 Agent），由 workspace.member.* 事实重放得出（#IL2RJE）。
+	Members []WorkspaceMember `json:"members,omitempty"`
+	// MemberHistory 保存全量成员与可见性变更历史，列表响应不携带，由工作空间详情/成员接口按需返回。
+	MemberHistory []WorkspaceMemberEvent `json:"-"`
 	// 归档：账本只追加，归档是一条事实；默认列表与侧栏不显示，可恢复（#231）。
 	Archived   bool   `json:"archived,omitempty"`
 	ArchivedAt string `json:"archivedAt,omitempty"`
@@ -55,12 +61,13 @@ type RepoBinding struct {
 //
 // 名字不叫 Project：那个名字已经给了「重放某本账」的纯函数（project.go）。
 type ProjectRow struct {
-	ID     string         `json:"id"`
-	Ws     string         `json:"ws,omitempty"` // 空 = 未归入工作空间
-	Name   string         `json:"name"`
-	Owner  string         `json:"owner,omitempty"`
-	Shared bool           `json:"shared,omitempty"` // 加入别人的项目：原处不动，只出现在你的侧栏
-	BRD    *ProjectBRDRef `json:"brd,omitempty"`
+	ID      string         `json:"id"`
+	Ws      string         `json:"ws,omitempty"` // 空 = 未归入工作空间
+	Name    string         `json:"name"`
+	Owner   string         `json:"owner,omitempty"`
+	Shared  bool           `json:"shared,omitempty"`  // 加入别人的项目：原处不动，只出现在你的侧栏
+	Private bool           `json:"private,omitempty"` // 私有项目：非工作空间成员访问返回 403 且不留事实（#IL2RJE）
+	BRD     *ProjectBRDRef `json:"brd,omitempty"`
 	Repo   *RepoBinding   `json:"repo,omitempty"`
 	// Baseline 是这个项目最近一条「仓库现状结论」（005）。
 	//
@@ -152,10 +159,11 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 				continue
 			}
 			var p struct {
-				ID     string `json:"id"`
-				Name   string `json:"name"`
-				Use    string `json:"use"`
-				Shared bool   `json:"shared"`
+				ID      string `json:"id"`
+				Name    string `json:"name"`
+				Use     string `json:"use"`
+				Shared  bool   `json:"shared"`
+				Private bool   `json:"private"`
 			}
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
@@ -163,15 +171,23 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 			if p.ID == "" || p.Name == "" {
 				continue
 			}
-			w := Workspace{ID: p.ID, Name: p.Name, Use: p.Use, Shared: p.Shared, Seed: f.Actor == "seed"}
+			w := Workspace{ID: p.ID, Name: p.Name, Use: p.Use, Shared: p.Shared, Private: p.Private, Seed: f.Actor == "seed"}
 			if i, ok := wsSeen[p.ID]; ok {
-				// 后来的同名登记（加入已有等）不该把归档状态冲掉。
+				// 后来的同名登记（加入已有等）不该把归档状态、可见性与成员记录冲掉。
 				w.Archived, w.ArchivedAt, w.ArchivedBy = v.Workspaces[i].Archived, v.Workspaces[i].ArchivedAt, v.Workspaces[i].ArchivedBy
+				w.Private = w.Private || v.Workspaces[i].Private
+				w.Members = v.Workspaces[i].Members
+				w.MemberHistory = v.Workspaces[i].MemberHistory
 				w.Seed = w.Seed || v.Workspaces[i].Seed
 				v.Workspaces[i] = w
 			} else {
 				wsSeen[p.ID] = len(v.Workspaces)
 				v.Workspaces = append(v.Workspaces, w)
+			}
+
+		case FactWorkspaceMemberAdded, FactWorkspaceMemberRemoved, FactWorkspaceVisibilityUpdated:
+			if err := applyWorkspaceMemberFact(v, wsSeen, f); err != nil {
+				return nil, err
 			}
 
 		case FactProjectCreated, FactProjectJoined, FactProjectArchived, FactProjectRestored, FactProjectRepoBound, FactProjectRepoUnbound:
@@ -211,13 +227,14 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 				continue
 			}
 			var p struct {
-				ID     string         `json:"id"`
-				Ws     string         `json:"ws"`
-				Name   string         `json:"name"`
-				Owner  string         `json:"owner"`
-				Shared bool           `json:"shared"`
-				BRD    *ProjectBRDRef `json:"brd"`
-				Repo   *RepoBinding   `json:"repo"`
+				ID      string         `json:"id"`
+				Ws      string         `json:"ws"`
+				Name    string         `json:"name"`
+				Owner   string         `json:"owner"`
+				Shared  bool           `json:"shared"`
+				Private bool           `json:"private"`
+				BRD     *ProjectBRDRef `json:"brd"`
+				Repo    *RepoBinding   `json:"repo"`
 			}
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
@@ -225,7 +242,7 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 			if p.ID == "" || p.Name == "" {
 				continue
 			}
-			pj := ProjectRow{ID: p.ID, Ws: p.Ws, Name: p.Name, Owner: p.Owner, Shared: p.Shared, BRD: p.BRD, Repo: p.Repo, Seed: f.Actor == "seed"}
+			pj := ProjectRow{ID: p.ID, Ws: p.Ws, Name: p.Name, Owner: p.Owner, Shared: p.Shared, Private: p.Private, BRD: p.BRD, Repo: p.Repo, Seed: f.Actor == "seed"}
 			if i, ok := pjSeen[p.ID]; ok {
 				// 后到的 BRD 摘要合并进已有项目（先建项目、再写 BRD 是正常顺序）。
 				if pj.BRD == nil {
@@ -234,7 +251,8 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 				if pj.Repo == nil {
 					pj.Repo = v.Projects[i].Repo
 				}
-				// 归档状态与 seed 标记不因后续登记被冲掉。
+				// 归档状态、私有标记与 seed 标记不因后续登记被冲掉。
+				pj.Private = pj.Private || v.Projects[i].Private
 				pj.Archived, pj.ArchivedAt, pj.ArchivedBy = v.Projects[i].Archived, v.Projects[i].ArchivedAt, v.Projects[i].ArchivedBy
 				pj.Seed = pj.Seed || v.Projects[i].Seed
 				v.Projects[i] = pj

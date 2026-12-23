@@ -36,8 +36,15 @@ func (s *Server) notifications(w http.ResponseWriter, r *http.Request, c reqCtx)
 	if err != nil {
 		return err
 	}
+	pv, err := s.loadProjects(ctx)
+	if err != nil {
+		return err
+	}
 	out := []notification{}
 	for _, unit := range units.Units {
+		if checkProjectAccess(pv, unit.Proj, c, false) != nil {
+			continue
+		}
 		facts, err := s.Log.Load(ctx, unit.ID)
 		if err != nil {
 			return err

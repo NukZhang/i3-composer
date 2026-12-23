@@ -134,6 +134,9 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		if project, known := projects[unit.Proj]; known && project.Archived {
 			continue
 		}
+		if checkProjectAccess(projectRows, unit.Proj, c, false) != nil {
+			continue
+		}
 		facts := registry
 		if unit.ID != unitsLog {
 			facts, err = s.Log.Load(ctx, unit.ID)

@@ -426,12 +426,19 @@ func (s *Server) units(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err != nil {
 		return err
 	}
+	pv, err := s.loadProjects(r.Context())
+	if err != nil {
+		return err
+	}
 	av, err := s.loadAgents(r.Context())
 	if err != nil {
 		return err
 	}
 	out := make([]UnitProgress, 0, len(uv.Units))
 	for _, u := range uv.Units {
+		if checkProjectAccess(pv, u.Proj, c, false) != nil {
+			continue
+		}
 		v, err := s.load(r, u.ID)
 		if err != nil {
 			return err
@@ -559,18 +566,17 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	if in.Proj == "" {
 		in.Proj = store.DefaultProject
 	}
-	ok, err := s.projectExists(r.Context(), in.Proj)
+	pv, err := s.loadProjects(r.Context())
 	if err != nil {
 		return err
 	}
-	if !ok {
-		pv, err := s.loadProjects(r.Context())
-		if err != nil {
-			return err
-		}
+	if _, ok := pv.ProjectByID(in.Proj); !ok {
 		if !(pv.Seq == 0 && in.Proj == store.DefaultProject) {
 			return fmt.Errorf("%w：项目 %s 不存在", errBadRequest, in.Proj)
 		}
+	} else if err := checkProjectAccess(pv, in.Proj, c, true); err != nil {
+		// 非成员或只读成员在私有项目下新建单元必须在落账前拒绝（403 且零事实，#IL2RJE）。
+		return err
 	}
 	s.unitRegistryMu.Lock()
 	defer s.unitRegistryMu.Unlock()
@@ -1270,6 +1276,10 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err != nil {
 		return err
 	}
+	pv, err := s.loadProjects(r.Context())
+	if err != nil {
+		return err
+	}
 	type inboxItem struct {
 		taskWithSource
 		Unit string `json:"unit"`
@@ -1296,6 +1306,9 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			continue
 		}
 		if latest[u.ID].RegistrySeq != u.RegistrySeq || latest[u.ID].Proj != u.Proj {
+			continue
+		}
+		if checkProjectAccess(pv, u.Proj, c, false) != nil {
 			continue
 		}
 		v, err := s.load(r, u.ID)

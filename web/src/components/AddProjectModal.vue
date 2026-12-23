@@ -10,7 +10,9 @@ import { icon } from '../icons.js';
 const name = ref('');
 const ws = ref('');
 const start = ref('blank');
-const use = ref('org');
+const use = ref('team');
+const wsPrivate = ref(false);
+const projPrivate = ref(false);
 const busy = ref(false);
 const nameError = ref('');
 let projectRequest = null;
@@ -38,7 +40,9 @@ watch(
       name.value = '';
       ws.value = '';
       start.value = 'blank';
-      use.value = 'org';
+      use.value = 'team';
+      wsPrivate.value = false;
+      projPrivate.value = false;
       busy.value = false;
       nameError.value = '';
       projectRequest = null;
@@ -127,10 +131,14 @@ async function submitNew() {
   busy.value = true;
   try {
     if (!isProject) {
-      await api.createWorkspace({ name: n, use: use.value });
+      const createdWs = await api.createWorkspace({ name: n, use: use.value, private: wsPrivate.value });
       toast('工作空间已建：「' + n + '」', 'ok');
+      if (createdWs && createdWs.id) {
+        S.wsId = createdWs.id;
+        S.view = 'workspace';
+      }
     } else {
-      const draft = { name: n, ws: ws.value || '', start: start.value };
+      const draft = { name: n, ws: ws.value || '', start: start.value, private: projPrivate.value };
       if (repoProvider.value) {
         draft.repo = {
           provider: repoProvider.value,
@@ -249,6 +257,10 @@ async function joinW(id) {
               <option v-for="w in wsOptions" :key="w.id" :value="w.id">{{ w.name }}</option>
             </select>
           </div>
+          <label class="row" style="gap: 6px; align-items: center; font-size: var(--fz-sm); margin: 4px 0 8px">
+            <input id="project-private" v-model="projPrivate" type="checkbox" :disabled="busy" />
+            设为私有项目（仅工作空间成员可访问，非成员返回 403）
+          </label>
           <div class="field">
             <label for="project-start">起步方式</label>
             <select id="project-start" v-model="start" :disabled="busy">
@@ -311,11 +323,15 @@ async function joinW(id) {
           <div class="field">
             <label for="workspace-use">用途</label>
             <select id="workspace-use" v-model="use">
-              <option value="org">按客户 / 园区归集</option>
               <option value="team">按团队归集</option>
+              <option value="org">按客户 / 园区归集</option>
             </select>
           </div>
-          <div class="msub" style="margin-top: 0">工作空间只做归集，不产生制品：BRD 和交付单元永远挂在项目上。</div>
+          <label class="row" style="gap: 6px; align-items: center; font-size: var(--fz-sm); margin: 4px 0 8px">
+            <input id="workspace-private" v-model="wsPrivate" type="checkbox" :disabled="busy" />
+            私有工作空间（仅成员可访问空间与空间内项目；创建时自动将当前角色加为管理员）
+          </label>
+          <div class="msub" style="margin-top: 0">团队工作空间统一管理成员（人与 Agent）、在跑状态、待办 Issue 与最近发布；BRD 与交付单元仍挂在项目上。</div>
           <div class="msub" v-if="!canCreate" style="color:var(--warn-2); margin-top: 4px">
             工作台会话准备中。
           </div>

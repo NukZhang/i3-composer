@@ -33,7 +33,9 @@ watch(archivedCount, (count) => {
   if (count === 0) S.showArchived = false;
 });
 const grouped = computed(() =>
-  S.workspaces.map((w) => ({ w, projects: S.projects.filter((p) => p.ws === w.id && visible(p)) })),
+  S.workspaces
+    .filter((w) => S.showArchived || !w.archived)
+    .map((w) => ({ w, projects: S.projects.filter((p) => p.ws === w.id && visible(p)) })),
 );
 const solo = computed(() => S.projects.filter((p) => !p.ws && visible(p)));
 const currentProject = computed(() => S.projects.find((p) => p.id === S.projId) || null);
@@ -44,6 +46,10 @@ function open(id) {
 }
 function isOpen(id) {
   return S.wsOpen[id] !== false; // 默认展开
+}
+function openWorkspace(id) {
+  S.wsId = id;
+  S.view = 'workspace';
 }
 function go(v) {
   S.view = v;
@@ -135,14 +141,34 @@ function grayModule(name) {
       ><span aria-hidden="true" v-html="icon('plus', 12)" /></button>
     </div>
 
-    <!-- 工作空间 → 项目 -->
+    <!-- 工作空间 → 项目（点击工作空间名称进入团队工作空间首页，点击三角展开/收起，#IL2RJE） -->
     <template v-for="g in grouped" :key="g.w.id">
-      <div v-if="g.projects.length || g.w.shared" class="sb-ws" :data-ws="g.w.id" @click="open(g.w.id)">
-        <span class="ar2" :style="isOpen(g.w.id) ? 'transform:rotate(90deg)' : ''" />
-        <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ g.w.name }}</span>
-        <span class="cnt">{{ g.projects.length }}</span>
+      <div
+        class="sb-ws"
+        :class="{ on: S.view === 'workspace' && S.wsId === g.w.id }"
+        :data-ws="g.w.id"
+      >
+        <button
+          type="button"
+          class="sb-ws-toggle"
+          :aria-label="(isOpen(g.w.id) ? '收起' : '展开') + g.w.name"
+          @click.stop="open(g.w.id)"
+        >
+          <span class="ar2" :style="isOpen(g.w.id) ? 'transform:rotate(90deg)' : ''" />
+        </button>
+        <button
+          type="button"
+          class="sb-ws-link"
+          :data-ws-home="g.w.id"
+          :title="'打开工作空间首页：' + g.w.name"
+          @click="openWorkspace(g.w.id)"
+        >
+          <span class="sb-ws-name">{{ g.w.name }}</span>
+          <span v-if="g.w.private" class="sb-ws-priv">私有</span>
+          <span class="cnt">{{ g.projects.length }}</span>
+        </button>
       </div>
-      <template v-if="isOpen(g.w.id) && (g.projects.length || g.w.shared)">
+      <template v-if="isOpen(g.w.id)">
         <template v-for="p in g.projects" :key="p.id">
           <div
             class="trow sub"
@@ -329,4 +355,31 @@ function grayModule(name) {
 .metrics-nav { border: 0; width: 100%; text-align: start; }
 .metrics-nav:not(.on):not(:hover) { background: transparent; }
 .metrics-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sb-ws.on { background: var(--bg-sel); color: var(--accent-tx2); border-radius: 6px; }
+.sb-ws-toggle {
+  border: 0;
+  background: transparent;
+  padding: 2px 3px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+}
+.sb-ws-link {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  text-align: left;
+}
+.sb-ws-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-ws-priv { font-size: 9px; color: var(--warn-2); flex: 0 0 auto; }
 </style>

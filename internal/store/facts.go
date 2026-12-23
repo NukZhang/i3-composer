@@ -134,11 +134,16 @@ const (
 	FactUnitRemoved = "unit.removed"
 
 	// v2.7：工作空间 → 项目。项目是承接容器（一份 BRD + 多个交付单元），
-	// 工作空间是文件夹，只做归集；两者都可以「新建」或「加入已有」。
+	// 工作空间承载团队成员（人与 Agent）及项目归集；两者都可以「新建」或「加入已有」。
 	FactWorkspaceCreated = "workspace.created"
 	FactWorkspaceJoined  = "workspace.joined"
-	FactProjectCreated   = "project.created"
-	FactProjectJoined    = "project.joined"
+	// Gitee #IL2RJE：团队工作空间成员（人与 Agent）增删及可见性变更，全部只追加落在 projects 账本。
+	// 旧工作空间没有这些事实时保持公开/无成员兼容，不改写旧账本。
+	FactWorkspaceMemberAdded       = "workspace.member.added"
+	FactWorkspaceMemberRemoved     = "workspace.member.removed"
+	FactWorkspaceVisibilityUpdated = "workspace.visibility.updated"
+	FactProjectCreated             = "project.created"
+	FactProjectJoined              = "project.joined"
 
 	// 归档不是物理删除：账本只追加，归档是一条事实，原有历史一条不动（#231）。
 	// 演示数据（actor=seed）也通过归档清理，而不是从账本里抠掉。

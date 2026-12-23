@@ -87,6 +87,10 @@ function openUnit(id) {
   S.pbcId = id;
   S.view = 'plan';
 }
+function openWorkspaceHome(wsId) {
+  S.wsId = wsId;
+  S.view = 'workspace';
+}
 function ownerName(o) {
   return WORKER_NAME[o] || o || '—';
 }
@@ -201,6 +205,9 @@ async function submitTask() {
     :title="'项目 · ' + (proj ? ((ws ? ws.name + ' / ' : '') + proj.name) : '—')"
     :sub="'项目是承接容器：一个项目一份 BRD，BRD 拆成多个交付单元，每个单元各自交付。' + (ws ? '归属工作空间「' + ws.name + '」。' : '这个项目没归入工作空间，独立存在。')"
   >
+    <button v-if="ws" class="btn small" style="margin-right: 6px" @click="openWorkspaceHome(ws.id)">
+      <span v-html="icon('users', 12)" /> 工作空间首页
+    </button>
     <button class="btn small" @click="S.view = 'brd'"><span v-html="icon('doc', 12)" /> 打开 BRD</button>
     <span v-if="proj && proj.archived" class="tag t-warn" style="margin-left: 6px">已归档</span>
     <button v-if="proj && proj.archived && canPbc" class="btn small" style="margin-left: 6px" @click="restoreProj">恢复项目</button>

@@ -343,7 +343,12 @@ async function loadGlobal() {
     S.projId = firstVisible ? firstVisible.id : '';
   }
   const cur = currentProject();
-  S.wsId = (cur && cur.ws) || '';
+  // 在团队工作空间首页时，若当前工作空间仍在可见列表里，保留用户选中的工作空间（#IL2RJE）。
+  if (S.view === 'workspace' && S.wsId && S.workspaces.some((w) => w.id === S.wsId)) {
+    // 保持当前选中的工作空间不变
+  } else {
+    S.wsId = (cur && cur.ws) || (S.workspaces[0]?.id || '');
+  }
 
   // 当前交付单元必须属于当前项目：切项目时单元跟着换。
   const mine = S.units.filter((u) => u.proj === S.projId);
@@ -571,6 +576,7 @@ export function agentById(id) {
 const VIEW_ALIAS_MAP = {
   dashboard: 'home',
   home: 'home',
+  workspace: 'workspace',
   project: 'projects',
   projects: 'projects',
   brd: 'brd',
@@ -601,6 +607,7 @@ const VIEW_ALIAS_MAP = {
 
 const URL_VIEW_MAP = {
   home: 'dashboard',
+  workspace: 'workspace',
   projects: 'project',
   brd: 'brd',
   plan: 'plan',
@@ -623,6 +630,7 @@ const URL_VIEW_MAP = {
 
 export const VIEW_LABELS = {
   home: '工作台',
+  workspace: '团队工作空间',
   projects: '项目管理',
   brd: '项目 BRD',
   plan: '方案',
@@ -711,6 +719,7 @@ function parseNavHref(href) {
     const sp = parsed.searchParams;
     return {
       view: sp.get('view') || '',
+      workspaceId: sp.get('workspace') || '',
       projectId: sp.get('project') || sp.get('itemProject') || '',
       unitId: sp.get('unit') || sp.get('itemUnit') || sp.get('pbc') || '',
       itemId: sp.get('item') || '',
@@ -725,6 +734,7 @@ function parseNavHref(href) {
 export function navigateWorkbench(rawTarget, options = {}) {
   if (!rawTarget || typeof rawTarget !== 'object') return false;
   const fromHref = parseNavHref(rawTarget.href);
+  const workspaceId = String(rawTarget.workspaceId || rawTarget.workspace || fromHref.workspaceId || '').trim();
   const projectId = String(rawTarget.projectId || rawTarget.project || fromHref.projectId || '').trim();
   let unitId = String(rawTarget.unitId || rawTarget.unit || rawTarget.pbc || fromHref.unitId || '').trim();
   const itemId = String(rawTarget.itemId || rawTarget.item || fromHref.itemId || '').trim();
@@ -734,12 +744,15 @@ export function navigateWorkbench(rawTarget, options = {}) {
 
   if (sessionId) S.agentSessionId = sessionId;
 
-  // 1. 解析项目与工作空间
+  // 1. 解析工作空间与项目
+  if (workspaceId) {
+    S.wsId = workspaceId;
+  }
   if (projectId) {
     const proj = S.projects.find((p) => p.id === projectId);
     if (proj) {
       S.projId = proj.id;
-      S.wsId = proj.ws || '';
+      if (!workspaceId) S.wsId = proj.ws || '';
     } else if (!S.projects.length) {
       S.projId = projectId;
     }

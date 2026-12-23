@@ -109,18 +109,28 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 		}
 	}
 	// 默认不列已归档项目；?archived=1 时才连归档一起返回（用于恢复入口，#231）。
-	projectsOut := pv.Projects
-	if r.URL.Query().Get("archived") != "1" {
-		projectsOut = make([]store.ProjectRow, 0, len(pv.Projects))
-		for _, p := range pv.Projects {
-			if !p.Archived {
-				projectsOut = append(projectsOut, p)
-			}
+	// 私有工作空间与私有项目按成员身份过滤，避免向非成员泄漏元数据（#IL2RJE）。
+	workspacesOut := make([]store.Workspace, 0, len(pv.Workspaces))
+	for _, ws := range pv.Workspaces {
+		if checkWorkspaceAccess(ws, c, false) != nil {
+			continue
 		}
+		workspacesOut = append(workspacesOut, ws)
+	}
+	projectsOut := make([]store.ProjectRow, 0, len(pv.Projects))
+	includeArchived := r.URL.Query().Get("archived") == "1"
+	for _, p := range pv.Projects {
+		if !includeArchived && p.Archived {
+			continue
+		}
+		if checkProjectAccess(pv, p.ID, c, false) != nil {
+			continue
+		}
+		projectsOut = append(projectsOut, p)
 	}
 	out := map[string]any{
 		"seq":        pv.Seq,
-		"workspaces": pv.Workspaces,
+		"workspaces": workspacesOut,
 		"projects":   projectsOut,
 		"catalog":    pv.Catalog,
 		"unitCount":  count,
@@ -192,12 +202,13 @@ func uniqueID(base string, used map[string]bool) string {
 }
 
 type projectCreation struct {
-	ID    string             `json:"id"`
-	Name  string             `json:"name"`
-	Ws    string             `json:"ws"`
-	Owner string             `json:"owner"`
-	Start string             `json:"start,omitempty"`
-	Repo  *store.RepoBinding `json:"repo,omitempty"`
+	ID      string             `json:"id"`
+	Name    string             `json:"name"`
+	Ws      string             `json:"ws"`
+	Owner   string             `json:"owner"`
+	Private bool               `json:"private,omitempty"`
+	Start   string             `json:"start,omitempty"`
+	Repo    *store.RepoBinding `json:"repo,omitempty"`
 }
 
 // createProject 新建一个项目。start=brd 时顺带建 0.1 的 BRD 草稿。
@@ -206,10 +217,11 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 		return err
 	}
 	var in struct {
-		Name  string     `json:"name"`
-		Ws    string     `json:"ws"`
-		Start string     `json:"start"`
-		Repo  *repoInput `json:"repo"`
+		Name    string     `json:"name"`
+		Ws      string     `json:"ws"`
+		Private bool       `json:"private"`
+		Start   string     `json:"start"`
+		Repo    *repoInput `json:"repo"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
@@ -232,7 +244,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 		// 按字节编码请求键，避免非 UTF-8 请求头在账本 JSON 中被改写。
 		opID = "project/create/" + hex.EncodeToString([]byte(key))
 	}
-	cmd := projectCreation{Name: in.Name, Ws: in.Ws, Owner: c.Role.String()}
+	cmd := projectCreation{Name: in.Name, Ws: in.Ws, Owner: c.Role.String(), Private: in.Private}
 	if in.Start == "brd" {
 		cmd.Start = in.Start
 	}
@@ -252,12 +264,12 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 		source, err = s.loadRepoBaselineSource(r.Context(), *cmd.Repo)
 		return err
 	}
-	created, err := s.appendProject(r.Context(), opID, cmd, loadSource)
+	created, err := s.appendProject(r.Context(), c, opID, cmd, loadSource)
 	if err != nil {
 		return err
 	}
 	if created.Name != cmd.Name || created.Ws != cmd.Ws || created.Start != cmd.Start || created.Owner != cmd.Owner ||
-		repoBindingKey(created.Repo) != repoBindingKey(cmd.Repo) {
+		created.Private != cmd.Private || repoBindingKey(created.Repo) != repoBindingKey(cmd.Repo) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "同一个幂等键已用于不同的项目创建请求"})
 		return nil
 	}
@@ -294,7 +306,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 	return nil
 }
 
-func (s *Server) appendProject(ctx context.Context, opID string, cmd projectCreation, verifyRepo func() error) (projectCreation, error) {
+func (s *Server) appendProject(ctx context.Context, c reqCtx, opID string, cmd projectCreation, verifyRepo func() error) (projectCreation, error) {
 	base := newID("p")
 	for range 8 {
 		facts, err := s.Log.Load(ctx, projectsLog)
@@ -312,8 +324,33 @@ func (s *Server) appendProject(ctx context.Context, opID string, cmd projectCrea
 		if err != nil {
 			return projectCreation{}, err
 		}
-		if cmd.Ws != "" && !slices.ContainsFunc(pv.Workspaces, func(w store.Workspace) bool { return w.ID == cmd.Ws }) {
-			return projectCreation{}, fmt.Errorf("%w：工作空间 %s 不存在", errBadRequest, cmd.Ws)
+		var before []store.PendingFact
+		if cmd.Ws != "" {
+			ws, ok := pv.WorkspaceByID(cmd.Ws)
+			if !ok {
+				return projectCreation{}, fmt.Errorf("%w：工作空间 %s 不存在", errBadRequest, cmd.Ws)
+			}
+			// 私有工作空间或只读成员禁止在空间内建项目：落账前拦截，返回 403 且不留事实（#IL2RJE）。
+			if err := checkWorkspaceAccess(*ws, c, true); err != nil {
+				return projectCreation{}, err
+			}
+			// 在公开空间内创建私有项目时：若空间已有成员则必须为成员，若尚无人类成员则原子补入创建人为 admin，避免创建后立即无法访问。
+			if cmd.Private {
+				if _, isMember := ws.HumanMember(c.Role.String()); !isMember {
+					if ws.HumanCount() > 0 {
+						return projectCreation{}, ErrForbidden
+					}
+					before = append(before, store.PendingFact{
+						Type: store.FactWorkspaceMemberAdded,
+						Payload: store.WorkspaceMemberPayload{
+							Ws: cmd.Ws, Kind: store.MemberKindHuman, ID: c.Role.String(),
+							Name: roleNames[c.Role], Role: c.Role.String(), Access: store.WorkspaceAccessAdmin,
+							By: c.Role.String(), At: time.Now().UTC().Format(time.RFC3339),
+							Note: "创建空间内私有项目自动加入创建人",
+						},
+					})
+				}
+			}
 		}
 		if verifyRepo != nil {
 			if err := verifyRepo(); err != nil {
@@ -328,7 +365,7 @@ func (s *Server) appendProject(ctx context.Context, opID string, cmd projectCrea
 		cmd.ID = uniqueID(base, used)
 		// 同一个账本快照选编号和落链，多个服务实例也不会登记同一个编号。
 		fact, err := s.Log.AppendOp(ctx, projectsLog, opID, store.FactProjectCreated, cmd.Owner, cmd,
-			store.AppendCondition{AfterSeq: pv.Seq})
+			store.AppendCondition{AfterSeq: pv.Seq, Before: before})
 		if errors.Is(err, store.ErrSnapshotChanged) {
 			continue
 		}
@@ -398,8 +435,9 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request, c reqCt
 		return err
 	}
 	var in struct {
-		Name string `json:"name"`
-		Use  string `json:"use"`
+		Name    string `json:"name"`
+		Use     string `json:"use"`
+		Private bool   `json:"private"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
@@ -411,27 +449,51 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request, c reqCt
 	if in.Use != "" && in.Use != "org" && in.Use != "team" {
 		return fmt.Errorf("%w：用途只能是 org（按客户）或 team（按团队）", errBadRequest)
 	}
-	pv, err := s.loadProjects(r.Context())
-	if err != nil {
-		return err
-	}
-	used := map[string]bool{}
-	for _, w := range pv.Workspaces {
-		used[w.ID] = true
-	}
-	// 随机 id 也要查重：账本是长期的，撞号会让两个工作空间共用一条记录。
-	id := uniqueID(strings.ToLower(newID("w")), used)
 	if err := s.Log.Ensure(r.Context(), projectsLog); err != nil {
 		return err
 	}
-	if _, err := s.Log.Append(r.Context(), projectsLog, store.FactWorkspaceCreated, c.Role.String(), map[string]any{
-		"id": id, "name": in.Name, "use": in.Use,
-	}); err != nil {
-		return err
+	var id string
+	for range 8 {
+		pv, err := s.loadProjects(r.Context())
+		if err != nil {
+			return err
+		}
+		used := map[string]bool{}
+		for _, ws := range pv.Workspaces {
+			used[ws.ID] = true
+		}
+		// 随机 id 也要查重：账本是长期的，撞号会让两个工作空间共用一条记录。
+		id = uniqueID(strings.ToLower(newID("w")), used)
+		createdPayload := map[string]any{"id": id, "name": in.Name, "use": in.Use}
+		if in.Private {
+			createdPayload["private"] = true
+			// 私有工作空间创建时原子补入创建人为 admin 人类成员，避免创建后立即无法访问（#IL2RJE）。
+			memberPayload := store.WorkspaceMemberPayload{
+				Ws: id, Kind: store.MemberKindHuman, ID: c.Role.String(),
+				Name: roleNames[c.Role], Role: c.Role.String(), Access: store.WorkspaceAccessAdmin,
+				By: c.Role.String(), At: time.Now().UTC().Format(time.RFC3339),
+				Note: "创建私有工作空间自动加入创建人",
+			}
+			_, err = s.Log.Append(r.Context(), projectsLog, store.FactWorkspaceMemberAdded, c.Role.String(), memberPayload,
+				store.AppendCondition{
+					AfterSeq: pv.Seq,
+					Before:   []store.PendingFact{{Type: store.FactWorkspaceCreated, Payload: createdPayload}},
+				})
+		} else {
+			_, err = s.Log.Append(r.Context(), projectsLog, store.FactWorkspaceCreated, c.Role.String(), createdPayload,
+				store.AppendCondition{AfterSeq: pv.Seq})
+		}
+		if errors.Is(err, store.ErrSnapshotChanged) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		s.publish("projects", "workspace.created", map[string]any{"id": id, "name": in.Name, "private": in.Private})
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": in.Name, "private": in.Private})
+		return nil
 	}
-	s.publish("projects", "workspace.created", map[string]any{"id": id, "name": in.Name})
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": in.Name})
-	return nil
+	return store.ErrAppendBusy
 }
 
 // joinProject 把「已有项目」加进自己的侧栏。

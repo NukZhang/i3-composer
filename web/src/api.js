@@ -437,6 +437,25 @@ export const api = {
     }),
   createWorkspace: (body) => request('/api/workspaces', { method: 'POST', body: JSON.stringify(body) }),
   joinWorkspace: (id) => request('/api/workspaces/join', { method: 'POST', body: JSON.stringify({ id }) }),
+  // 团队工作空间（Gitee #IL2RJE）：首页统一视角、成员（人与 Agent）增删及历史、可见性切换。
+  workspaceHome: (id, signal) =>
+    request('/api/workspaces/' + encodeURIComponent(id) + '/home', { signal, cache: 'no-store' }),
+  workspaceMembers: (id, signal) =>
+    request('/api/workspaces/' + encodeURIComponent(id) + '/members', { signal, cache: 'no-store' }),
+  addWorkspaceMember: (id, body) =>
+    request('/api/workspaces/' + encodeURIComponent(id) + '/members', postJSON(body)),
+  removeWorkspaceMember: (id, kind, memberId, note) => {
+    const qs = note ? '?' + new URLSearchParams({ note }) : '';
+    return request(
+      '/api/workspaces/' + encodeURIComponent(id) + '/members/' + encodeURIComponent(kind) + '/' + encodeURIComponent(memberId) + qs,
+      { method: 'DELETE' },
+    );
+  },
+  updateWorkspaceVisibility: (id, isPrivate, note) =>
+    request('/api/workspaces/' + encodeURIComponent(id) + '/visibility', {
+      method: 'PATCH',
+      body: JSON.stringify({ private: Boolean(isPrivate), note: note || '' }),
+    }),
   agents: () => request('/api/agents'),
   agent: (id) => request('/api/agents/' + encodeURIComponent(id)),
   // Agent 工厂（#IL2BY7 / #IL2BY8 / #IL2CKE）：平台员工实时运行态、独立配置与工作记录查询接口。

@@ -17,6 +17,7 @@ import SideBar from './components/Sidebar.vue';
 import RightPane from './components/RightPane.vue';
 import SuperAgentDrawer from './components/SuperAgentDrawer.vue';
 import HomeView from './views/HomeView.vue';
+import WorkspaceView from './views/WorkspaceView.vue';
 import ProjectsView from './views/ProjectsView.vue';
 import PlanView from './views/PlanView.vue';
 import ProtoView from './views/ProtoView.vue';
@@ -41,6 +42,7 @@ import ThemeToggle from './components/ThemeToggle.vue';
 
 const VIEWS = {
   home: HomeView,
+  workspace: WorkspaceView,
   projects: ProjectsView,
   plan: PlanView,
   proto: ProtoView,
@@ -146,6 +148,7 @@ function applyRouteFromParams(params) {
   const legacyProject = params.get('itemProject') || '';
   const legacyUnit = params.get('itemUnit') || '';
   const view = params.get('view') || '';
+  const workspaceId = params.get('workspace') || '';
   const projectId = params.get('project') || legacyProject;
   const unitId = params.get('unit') || legacyUnit;
   const itemId = params.get('item') || '';
@@ -153,9 +156,9 @@ function applyRouteFromParams(params) {
   const sessionId = params.get('session') || '';
   const agentParam = (params.get('agent') || '').toLowerCase();
 
-  if (view || projectId || unitId || itemId || artifact) {
+  if (view || workspaceId || projectId || unitId || itemId || artifact) {
     navigateWorkbench(
-      { view, projectId, unitId, itemId, artifact, sessionId },
+      { view, workspaceId, projectId, unitId, itemId, artifact, sessionId },
       { skipRefresh: true },
     );
   }
@@ -180,6 +183,7 @@ function syncBrowserURL() {
   };
 
   setOrDel('view', serializeViewParam(S.view, S.workersFocus));
+  setOrDel('workspace', S.view === 'workspace' ? S.wsId : '');
   setOrDel('project', S.projId);
   setOrDel('unit', S.pbcId);
   setOrDel('item', S.view === 'item' ? S.itemId : '');
@@ -246,6 +250,7 @@ watch(
 watch(
   () => [
     S.view,
+    S.wsId,
     S.projId,
     S.pbcId,
     S.itemId,

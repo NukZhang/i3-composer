@@ -248,6 +248,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/brd/versions/{version}/review", s.wrap(s.startBRDReview))
 	m.HandleFunc("POST /api/workspaces", s.wrap(s.createWorkspace))
 	m.HandleFunc("POST /api/workspaces/join", s.wrap(s.joinWorkspace))
+	// 团队工作空间（Gitee #IL2RJE）：首页统一视角、成员（人与 Agent）增删与历史、私有/公开可见性。
+	m.HandleFunc("GET /api/workspaces/{id}/home", s.wrap(s.workspaceHome))
+	m.HandleFunc("GET /api/workspaces/{id}/members", s.wrap(s.workspaceMembers))
+	m.HandleFunc("POST /api/workspaces/{id}/members", s.wrap(s.addWorkspaceMember))
+	m.HandleFunc("DELETE /api/workspaces/{id}/members/{kind}/{memberId}", s.wrap(s.removeWorkspaceMember))
+	m.HandleFunc("PATCH /api/workspaces/{id}/visibility", s.wrap(s.updateWorkspaceVisibility))
 	// 项目 / 工作空间归档与恢复；演示数据可一键清理（#231）。账本只追加，归档是事实。
 	m.HandleFunc("POST /api/projects/{id}/archive", s.wrap(s.archiveProject))
 	m.HandleFunc("POST /api/projects/{id}/restore", s.wrap(s.restoreProject))
@@ -543,7 +549,11 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 			return
 		}
 		ctx := reqCtx{Role: role, Signed: signed, PBC: pbc, ItemID: id}
-		if err := h(w, r, ctx); err != nil {
+		err := s.checkRouteWorkspaceAccess(r, &ctx)
+		if err == nil {
+			err = h(w, r, ctx)
+		}
+		if err != nil {
 			// sidecar 失联不是「服务写错了」，是「现在读不到账本」（#55）：
 			// 回 503 + retryable，客户端据此保留上一份投影、稍后自动重试，
 			// 而不是把 500 当成账本坏了把页面清空。

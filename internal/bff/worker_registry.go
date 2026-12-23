@@ -713,14 +713,16 @@ func (s *Server) patchWorkerConfig(w http.ResponseWriter, r *http.Request, c req
 	return nil
 }
 
-func (s *Server) getWorkersActivity(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	av, err := s.loadAgents(r.Context())
+// collectWorkersActivity 汇总全部平台员工的实时活跃态、账本执行记录与统计。
+// GET /api/workers/activity 与团队工作空间首页（GET /api/workspaces/{id}/home）共用同一份口径。
+func (s *Server) collectWorkersActivity(ctx context.Context, c reqCtx) ([]WorkerActivityItem, string, error) {
+	av, err := s.loadAgents(ctx)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	defaultModel := s.defaultWorkerModelName()
 	tracker := s.workerTrackerInit()
-	backfill, unitNames := s.loadWorkerBackfill(r.Context(), true)
+	backfill, unitNames := s.loadWorkerBackfill(ctx, true)
 
 	s.mu.Lock()
 	legacyActive := make(map[string]bool, len(s.activeWorkers))
@@ -774,6 +776,14 @@ func (s *Server) getWorkersActivity(w http.ResponseWriter, r *http.Request, c re
 			}
 		}
 		items = append(items, item)
+	}
+	return items, defaultModel, nil
+}
+
+func (s *Server) getWorkersActivity(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	items, defaultModel, err := s.collectWorkersActivity(r.Context(), c)
+	if err != nil {
+		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"defaultModel": defaultModel,
