@@ -280,27 +280,24 @@ async function updateConceptColor({ concept, color }) {
   if (!concept || !concept.unit || !color || conceptColorBusy.value) return;
   conceptColorBusy.value = true;
   try {
-    const cur = await api.adStructure(concept.unit);
-    const list = Array.isArray(cur?.structure?.concepts) ? cur.structure.concepts : [];
+    const cur = await api.adDesign(concept.unit);
+    const list = Array.isArray(cur?.design?.concepts) ? cur.design.concepts : [];
     const targetId = String(concept.id || '').trim();
     const targetName = String(concept.name || '').trim();
-    let matched = false;
-    const next = list.map((item) => {
-      if ((targetId && item.id === targetId) || (!targetId && targetName && item.name === targetName)) {
-        matched = true;
-        return { ...item, color };
-      }
-      return item;
-    });
-    if (!matched) {
+    const hit = list.find((item) => (targetId && item.id === targetId) || (!targetId && targetName && item.name === targetName));
+    if (!hit) {
       toast('在归属单元结构中未找到对应概念，无法写入四色标记', 'err');
       return;
     }
     const label = conceptColorLabel(color);
+    const patchItem = { ...hit, color };
+    delete patchItem.decisionStatus;
+    delete patchItem.confirmedBy;
+    delete patchItem.confirmedAt;
     await api.updateADStructure(
       concept.unit,
-      cur.version || '',
-      { concepts: next },
+      cur.etag || cur.version || '',
+      { concepts: [patchItem] },
       `更新概念「${concept.name || concept.id}」四色标记为「${label}」`,
     );
     toast(`已标记「${concept.name || concept.id}」为 ${label}`, 'ok');
