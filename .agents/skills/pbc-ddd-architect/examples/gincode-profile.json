@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "gincode-profile/v1",
+  "scope": "project",
+  "ebc": {
+    "id": "EBC-001",
+    "name": "工程交付产品",
+    "value": "让承包商提交完工申请并由运行主管完成验收"
+  },
+  "limits": {
+    "maxPbcsPerProject": 5,
+    "preferredComponentsPerPbc": 4,
+    "maxComponentsPerPbc": 9
+  },
+  "counts": {
+    "pbcs": 1,
+    "componentsByPbc": {
+      "PBC-001": 1
+    }
+  },
+  "pbcChecks": [
+    {
+      "pbcId": "PBC-001",
+      "componentCount": 1,
+      "level": "preferred",
+      "rationale": "一个服务承担验收上下文的唯一业务决策"
+    }
+  ],
+  "dimensions": {
+    "G": true,
+    "i": true,
+    "n": true,
+    "C": true,
+    "o": true,
+    "d": true,
+    "e": true
+  },
+  "status": "pass",
+  "openQuestions": []
+}

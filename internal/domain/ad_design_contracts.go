@@ -352,6 +352,10 @@ var adContractObjects = map[string]adContractObjectDoc{
 			adField("consumerPbcIds", "string[]", false, "可选引用数组：消费方 PBC ID"),
 			adField("version", "string", false, "可选，事件契约版本"),
 			adField("schema", "string", false, "可选，载荷 Schema 引用"),
+			adField("idempotencyKey", "string", false, "可选，消费端幂等去重键（如 eventId/bizKey）"),
+			adField("retryPolicy", "string", false, "可选，消费失败重试与退避策略"),
+			adField("orderingKey", "string", false, "可选，分区保序键（如 aggregateId/deviceId）"),
+			adField("dlqTopic", "string", false, "可选，重试超限后的死信队列主题"),
 		},
 	},
 	"table": {
@@ -574,7 +578,11 @@ func adContractFieldLine(f adContractFieldDoc) string {
 
 // adStageFieldContractText 渲染某阶段允许块的输出字段契约正文。
 func adStageFieldContractText(stage string) string {
-	allowed := ADDesignStageAllowedBlocks(stage)
+	return adStageFieldContractTextForBlocks(ADDesignStageAllowedBlocks(stage))
+}
+
+// adStageFieldContractTextForBlocks 按指定允许块渲染输出字段契约正文（供 D1/D2 子步骤使用）。
+func adStageFieldContractTextForBlocks(allowed []string) string {
 	if len(allowed) == 0 {
 		return ""
 	}
@@ -698,7 +706,13 @@ func adContractFieldsOfObject(objKey string) []adContractFieldDoc {
 // 只返回本阶段允许块的契约：模型不能借修正改别的阶段的块。返回按块在允许顺序中的
 // 顺序排列，同块合并 reason。字段契约与阶段提示同源，防止两处口径漂移。
 func adStageRelevantContracts(stage string, issues []DesignIssue) []ADStageFieldContract {
-	allowed := ADDesignStageAllowedBlocks(stage)
+	return adStageRelevantContractsForBlocks(stage, issues, ADDesignStageAllowedBlocks(stage))
+}
+
+func adStageRelevantContractsForBlocks(stage string, issues []DesignIssue, allowed []string) []ADStageFieldContract {
+	if len(allowed) == 0 {
+		allowed = ADDesignStageAllowedBlocks(stage)
+	}
 	allowedSet := map[string]bool{}
 	order := map[string]int{}
 	for i, b := range allowed {
@@ -738,9 +752,13 @@ func adStageRelevantContracts(stage string, issues []DesignIssue) []ADStageField
 			for _, b := range []string{"contextMappings", "conceptRelations", "apiSpecs", "eventSpecs", "systemSequences", "pbcSequences", "traceLinks"} {
 				add(b, code)
 			}
-		case CodeAPIDirectionMissing, CodeAPIDirectionConflict, CodeAPIDirectionMismatch, CodeAPINorthSouthCoverageLow, CodeAPIDTOMissing:
+		case CodeAPIDirectionMissing, CodeAPIDirectionConflict, CodeAPIDirectionMismatch, CodeAPINorthSouthCoverageLow, CodeAPIDTOMissing, CodeAPIErrorDuplicate, CodeAPIErrorMeaningConflict:
 			add("apis", code)
 			add("apiSpecs", code)
+		case CodePBCLimitExceeded, CodePBCLimitReview:
+			add("pbcs", code)
+		case CodeComponentOwnerMissing, CodeComponentOwnerUnknown, CodePBCComponentEmpty, CodeComponentCountReview, CodeComponentCountConfirm, CodeComponentLimitExceeded:
+			add("components", code)
 		case CodeEventNoProducer:
 			add("events", code)
 			add("eventSpecs", code)

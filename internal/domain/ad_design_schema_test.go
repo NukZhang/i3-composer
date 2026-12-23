@@ -12,6 +12,9 @@ const adSchemaBaseDir = "../../docs/"
 // adSchemaDoc 是 schema 文件里单测要读的部分。
 type adSchemaDoc struct {
 	Properties map[string]json.RawMessage `json:"properties"`
+	Defs       map[string]struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	} `json:"$defs"`
 }
 
 // readADSchemaFile 读手写 schema，只取顶层 properties（字段集合）。

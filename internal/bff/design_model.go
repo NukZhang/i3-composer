@@ -66,6 +66,9 @@ func (s *Server) DesignModel() domain.ADDesignModel { return bffDesignModel{s: s
 
 type bffDesignModel struct{ s *Server }
 
+// SupportsStageDSplit 声明生产适配器支持 Stage D 拆分为 D1（基础设施与物理数据）+ D2（接口/事件/时序）。
+func (m bffDesignModel) SupportsStageDSplit() bool { return true }
+
 // ModelName 报告这个适配器实际会用的模型名（供运行记录）。
 //
 // 员工可以按配置覆盖模型名，所以这里优先读有效覆盖；读不到就报默认模型名。
@@ -101,8 +104,12 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 	if m.s.WorkerModel == nil {
 		return domain.ADStageOutput{}, fmt.Errorf("未配置 AI 模型网关")
 	}
+	stageLabel := in.Stage
+	if in.SubStage != "" {
+		stageLabel = in.SubStage
+	}
 	rt, release, err := m.s.prepareWorkerRun(ctx, domain.WorkerForArtifact(domain.AD), in.Run.ProjectID, "",
-		"AD 分阶段设计·阶段 "+in.Stage, fmt.Sprintf("设计运行 %s 阶段 %s", in.Run.RunID, in.Stage))
+		"AD 分阶段设计·阶段 "+stageLabel, fmt.Sprintf("设计运行 %s 阶段 %s", in.Run.RunID, stageLabel))
 	if err != nil {
 		return domain.ADStageOutput{}, err
 	}
@@ -128,7 +135,7 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 		// 显著降低相同 BRD 在强制重跑时的结构漂移（#IL5685）。
 		temp := 0.0
 		topP := 1.0
-		seed := designStageSeed(in.Run.BRDDigest, in.Run.Scope, in.Stage, in.Attempt, attempt, spec.PromptVersion)
+		seed := designStageSeed(in.Run.BRDDigest, in.Run.Scope, stageLabel, in.Attempt, attempt, spec.PromptVersion)
 		comp, callErr := callModel.CompleteWithOptions(ctx, systemPrompt, task, agentexec.CompletionOptions{
 			MaxTokens:   budget,
 			Temperature: &temp,
@@ -189,7 +196,7 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 			}
 		}
 		if perr == nil {
-			if missing := designStageMissingRequiredBlocks(raw, in.Stage); len(missing) > 0 {
+			if missing := designStageMissingRequiredBlocks(raw, in.Stage, in.SubStage); len(missing) > 0 {
 				perr = fmt.Errorf("模型回答缺少本阶段必产块 %s（可能只输出了部分 JSON 或被截断）；"+
 					"必须一次输出完整 JSON 对象、包含本阶段全部允许块，并遵守阶段提示里的长度预算",
 					strings.Join(missing, "、"))
@@ -223,17 +230,29 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 // 部分块；这种回答交给校验闸只会落成「必产块为空」并耗掉一轮定点修正，不如
 // 在适配层按「格式不合格」做同样的有界重问，让模型在重问提示里看到「必须完整
 // 输出全部允许块 + 遵守长度预算」。
-func designStageMissingRequiredBlocks(raw json.RawMessage, stage string) []string {
-	spec, ok := domain.ADDesignStageSpecOf(stage)
-	if !ok || len(spec.RequiredBlocks) == 0 {
-		return nil
+func designStageMissingRequiredBlocks(raw json.RawMessage, stage string, subStage ...string) []string {
+	var required []string
+	sub := ""
+	if len(subStage) > 0 {
+		sub = subStage[0]
+	}
+	if stage == domain.ADDesignStageD && sub == domain.ADDesignStageD1 {
+		required = []string{"components", "tables"}
+	} else if stage == domain.ADDesignStageD && sub == domain.ADDesignStageD2 {
+		required = []string{"apis"}
+	} else {
+		spec, ok := domain.ADDesignStageSpecOf(stage)
+		if !ok || len(spec.RequiredBlocks) == 0 {
+			return nil
+		}
+		required = spec.RequiredBlocks
 	}
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return spec.RequiredBlocks
+		return required
 	}
-	missing := make([]string, 0, len(spec.RequiredBlocks))
-	for _, block := range spec.RequiredBlocks {
+	missing := make([]string, 0, len(required))
+	for _, block := range required {
 		v, ok := m[block]
 		if !ok {
 			missing = append(missing, block)

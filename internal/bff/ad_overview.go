@@ -152,7 +152,7 @@ func (s *Server) adProjectOverview(w http.ResponseWriter, r *http.Request, c req
 	}
 	actions := domain.ADDesignRunActionsFor(designRun, writableRun, modelReady, workerEnabled, curVersion)
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"proj": proj, "overview": out,
 		"designRun":  designRun,
 		"runs":       runList,
@@ -162,7 +162,12 @@ func (s *Server) adProjectOverview(w http.ResponseWriter, r *http.Request, c req
 			"version": curVersion, "digest": curDigest,
 			"changed": designRun.BRDChanged,
 		},
-	})
+	}
+	if doneRun := adFindDoneSnapshotRun(runs, ""); doneRun != nil && doneRun.Design != nil && len(doneRun.Design.PBCs) > 0 {
+		prof := domain.DeriveGinCodeProfile(*doneRun.Design, domain.GinCodeEBC{ID: "EBC-001", Name: proj})
+		resp["gincode"] = domain.ValidateGinCodeProfile(*doneRun.Design, prof)
+	}
+	writeJSON(w, http.StatusOK, resp)
 	return nil
 }
 

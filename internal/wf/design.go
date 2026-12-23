@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/dapr/durabletask-go/workflow"
 
@@ -323,6 +324,12 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 		}}, "未配置设计模型")
 	}
 
+	if stage == domain.ADDesignStageD {
+		if split, ok := a.D.DesignModel.(domain.ADStageSplitCapable); ok && split.SupportsStageDSplit() {
+			return a.designStageDSplit(ctx, log, in, run, spec, base)
+		}
+	}
+
 	allowed := domain.ADDesignStageAllowedBlocks(stage)
 	out, err := a.D.DesignModel.Complete(ctx, domain.ADStageInput{
 		Run: run.Run, Stage: stage, BRDText: brdText, Base: base,
@@ -500,13 +507,14 @@ func (a *Activities) blockDesignStage(ctx context.Context, log *store.Store, in 
 // 模型名与累计 tokens 写进失败阶段事实：失败路径也要说明「重问了几次、花了多少」。
 func (a *Activities) blockDesignStageWithStats(ctx context.Context, log *store.Store, in DesignStageInput,
 	stage string, spec domain.ADDesignStageSpec, design domain.ADContract,
-	issues []domain.DesignIssue, detail, model string, modelAttempts, tokens int) (DesignStageResult, error) {
+	issues []domain.DesignIssue, detail, model string, modelAttempts, tokens int, subStages ...domain.ADDesignSubStageStat) (DesignStageResult, error) {
 	if _, err := log.AppendOp(ctx, store.ADDesignLedger, in.OpID+"/failed",
 		store.FactADDesignStageFailed, designAgentID(in.AgentID), domain.ADDesignStageFact{
 			RunID: in.RunID, ProjectID: in.ProjectID, Stage: stage, State: "failed",
 			At: now(), PromptVersion: spec.PromptVersion, SchemaID: spec.OutputSchema,
 			ModelAttempts: modelAttempts, Model: model, Tokens: tokens,
 			Issues: issues, Detail: detail, Design: designPtr(design),
+			SubStages: subStages,
 		}); err != nil {
 		return DesignStageResult{}, err
 	}
@@ -519,7 +527,7 @@ func (a *Activities) blockDesignStageWithStats(ctx context.Context, log *store.S
 // finishDesignStage 落这一阶段的完成事实（含结束时的累积快照）。
 func (a *Activities) finishDesignStage(ctx context.Context, log *store.Store, in DesignStageInput,
 	stage string, spec domain.ADDesignStageSpec, design domain.ADContract,
-	issues []domain.DesignIssue, corrections int, model string, tokens, modelAttempts int) error {
+	issues []domain.DesignIssue, corrections int, model string, tokens, modelAttempts int, subStages ...domain.ADDesignSubStageStat) error {
 	_, err := log.AppendOp(ctx, store.ADDesignLedger, in.OpID,
 		store.FactADDesignStageFinished, designAgentID(in.AgentID), domain.ADDesignStageFact{
 			RunID: in.RunID, ProjectID: in.ProjectID, Stage: stage, State: "finished",
@@ -527,8 +535,276 @@ func (a *Activities) finishDesignStage(ctx context.Context, log *store.Store, in
 			SkillVersion: domain.ArchitectSkillVersion, SkillDigest: domain.ArchitectSkillDigest,
 			Corrections: corrections, ModelAttempts: modelAttempts, Model: model, Tokens: tokens,
 			Issues: issues, Design: designPtr(design),
+			SubStages: subStages,
 		})
 	return err
+}
+
+// designStageDSplit 将 Stage D 内部拆分为确定性子步骤 D1（组件/存储/中间件/部署/物理表/外键/迁移）
+// 与 D2（接口/apiSpecs/事件/eventSpecs/时序），最后确定性合并并执行完整 Stage D 校验与有界修正。
+//
+// 断点续跑：若 D1 已落盘且有效而 D2 失败，resumeFrom=D 时直接复用快照中的 D1 产物并从 D2 继续，
+// 避免重复消耗 D1 调用；对外仍保持单一 Stage D 契约与既有 A–F 账本语义。
+func (a *Activities) designStageDSplit(ctx context.Context, log *store.Store, in DesignStageInput,
+	run *store.ADDesignRunView, spec domain.ADDesignStageSpec, base domain.ADContract) (DesignStageResult, error) {
+	stage := domain.ADDesignStageD
+	d1Allowed := domain.ADDesignStageD1AllowedBlocks()
+	d2Allowed := domain.ADDesignStageD2AllowedBlocks()
+	allAllowed := domain.ADDesignStageAllowedBlocks(stage)
+
+	modelName, totalTokens, totalAttempts, totalCorrections := "", 0, 0, 0
+	subStats := make([]domain.ADDesignSubStageStat, 0, 2)
+
+	// ---- 子步骤 D1：基础设施与物理数据投影 ----
+	d1Merged := base
+	d1Candidate := base
+	if run.StageD1Design != nil {
+		d1Candidate = *run.StageD1Design
+	}
+	d1AlreadyDone := len(d1Candidate.Components) > 0 && len(d1Candidate.Tables) > 0 &&
+		len(domain.BlockingDesignIssues(domain.ValidateADDesignStageD1(d1Candidate))) == 0
+	if d1AlreadyDone {
+		d1Merged = d1Candidate
+		subStats = append(subStats, domain.ADDesignSubStageStat{
+			SubStage: domain.ADDesignStageD1, State: "finished", Reused: true,
+			Detail: "resumeFrom=D 复用已完成子步骤 D1 产物（组件与物理表）",
+		})
+	} else {
+		d1Start := time.Now()
+		d1Model, d1Tok, d1Att, d1Corr := "", 0, 0, 0
+		out, err := a.D.DesignModel.Complete(ctx, domain.ADStageInput{
+			Run: run.Run, Stage: stage, SubStage: domain.ADDesignStageD1, Base: base,
+		})
+		if err != nil {
+			att, tok := stageModelFailureStats(err)
+			d1Att += att
+			d1Tok += tok
+			totalAttempts += d1Att
+			totalTokens += d1Tok
+			subStats = append(subStats, domain.ADDesignSubStageStat{
+				SubStage: domain.ADDesignStageD1, State: "failed", DurationMs: time.Since(d1Start).Milliseconds(),
+				Tokens: d1Tok, ModelAttempts: d1Att, Detail: err.Error(),
+			})
+			return a.blockDesignStageWithStats(ctx, log, in, stage, spec, base, []domain.DesignIssue{{
+				Code: "DESIGN_MODEL_FAILED", Path: "model", Severity: domain.ADSeverityBlock,
+				Text: "阶段 D1 调用模型失败：" + err.Error(),
+				Hint: "模型网关可用后从阶段 D 重试；已完成的阶段产物不受影响",
+			}}, "D1 调用模型失败", modelName, totalAttempts, totalTokens, subStats...)
+		}
+		d1Model, d1Tok, d1Att = accumulateStageModel(d1Model, d1Tok, d1Att, out)
+		patch, err := domain.ParseADStageDesign(out.Design)
+		if err != nil {
+			totalAttempts += d1Att
+			totalTokens += d1Tok
+			modelName = d1Model
+			subStats = append(subStats, domain.ADDesignSubStageStat{
+				SubStage: domain.ADDesignStageD1, State: "failed", DurationMs: time.Since(d1Start).Milliseconds(),
+				Model: d1Model, Tokens: d1Tok, ModelAttempts: d1Att, Detail: err.Error(),
+			})
+			return a.blockDesignStageWithStats(ctx, log, in, stage, spec, base, []domain.DesignIssue{{
+				Code: "DESIGN_OUTPUT_UNPARSABLE", Path: "model.output", Severity: domain.ADSeverityBlock,
+				Text: "阶段 D1 的输出不可解析：" + err.Error(),
+				Hint: "按 D1 允许块返回 JSON 对象",
+			}}, "D1 输出不可解析", modelName, totalAttempts, totalTokens, subStats...)
+		}
+		d1Merged = domain.MergeADDesignStage(base, patch, d1Allowed)
+		d1Issues := domain.ValidateADDesignStageD1(d1Merged)
+		// D1 最多执行 1 轮子步骤定点修正（避免带着错误表/组件进入 D2）。
+		if len(domain.BlockingDesignIssues(d1Issues)) > 0 {
+			d1Corr++
+			totalCorrections++
+			req := domain.BuildADStageCorrectionRequestForBlocks(in.RunID, stage, totalCorrections, d1Merged,
+				domain.BlockingDesignIssues(d1Issues), d1Allowed)
+			if err := a.recordDesignCorrection(ctx, log, in, stage, spec, req, d1Model); err != nil {
+				return DesignStageResult{}, err
+			}
+			out, err = a.D.DesignModel.Complete(ctx, domain.ADStageInput{
+				Run: run.Run, Stage: stage, SubStage: domain.ADDesignStageD1, Base: d1Merged,
+				Issues: req.Issues, Targets: req.Targets, Attempt: totalCorrections,
+			})
+			if err != nil {
+				att, tok := stageModelFailureStats(err)
+				d1Att += att
+				d1Tok += tok
+				totalAttempts += d1Att
+				totalTokens += d1Tok
+				modelName = d1Model
+				subStats = append(subStats, domain.ADDesignSubStageStat{
+					SubStage: domain.ADDesignStageD1, State: "failed", DurationMs: time.Since(d1Start).Milliseconds(),
+					Model: d1Model, Tokens: d1Tok, ModelAttempts: d1Att, Corrections: d1Corr, Detail: err.Error(),
+				})
+				return a.blockDesignStageWithStats(ctx, log, in, stage, spec, d1Merged, []domain.DesignIssue{{
+					Code: "DESIGN_MODEL_FAILED", Path: "model", Severity: domain.ADSeverityBlock,
+					Text: fmt.Sprintf("阶段 D1 修正调用模型失败：%v", err),
+					Hint: "模型网关可用后从阶段 D 重试；草案已保留",
+				}}, "D1 修正调用模型失败", modelName, totalAttempts, totalTokens, subStats...)
+			}
+			d1Model, d1Tok, d1Att = accumulateStageModel(d1Model, d1Tok, d1Att, out)
+			if p2, perr := domain.ParseADStageDesign(out.Design); perr == nil {
+				d1Merged = domain.MergeADDesignStage(d1Merged, p2, d1Allowed)
+				d1Issues = domain.ValidateADDesignStageD1(d1Merged)
+			} else {
+				totalAttempts += d1Att
+				totalTokens += d1Tok
+				modelName = d1Model
+				subStats = append(subStats, domain.ADDesignSubStageStat{
+					SubStage: domain.ADDesignStageD1, State: "failed", DurationMs: time.Since(d1Start).Milliseconds(),
+					Model: d1Model, Tokens: d1Tok, ModelAttempts: d1Att, Corrections: d1Corr, Detail: perr.Error(),
+				})
+				return a.blockDesignStageWithStats(ctx, log, in, stage, spec, d1Merged, []domain.DesignIssue{{
+					Code: "DESIGN_OUTPUT_UNPARSABLE", Path: "model.output", Severity: domain.ADSeverityBlock,
+					Text: fmt.Sprintf("阶段 D1 修正输出不可解析：%v", perr),
+					Hint: "按 D1 允许块返回合法 JSON 对象",
+				}}, "D1 修正输出不可解析", modelName, totalAttempts, totalTokens, subStats...)
+			}
+		}
+		totalAttempts += d1Att
+		totalTokens += d1Tok
+		if d1Model != "" {
+			modelName = d1Model
+		}
+		if len(domain.BlockingDesignIssues(d1Issues)) > 0 {
+			subStats = append(subStats, domain.ADDesignSubStageStat{
+				SubStage: domain.ADDesignStageD1, State: "failed", DurationMs: time.Since(d1Start).Milliseconds(),
+				Model: d1Model, Tokens: d1Tok, ModelAttempts: d1Att, Corrections: d1Corr,
+				Detail: "D1 仍有阻断项",
+			})
+			return a.blockDesignStageWithStats(ctx, log, in, stage, spec, d1Merged, d1Issues,
+				"阶段 D1 校验未通过", modelName, totalAttempts, totalTokens, subStats...)
+		}
+		subStats = append(subStats, domain.ADDesignSubStageStat{
+			SubStage: domain.ADDesignStageD1, State: "finished", DurationMs: time.Since(d1Start).Milliseconds(),
+			Model: d1Model, Tokens: d1Tok, ModelAttempts: d1Att, Corrections: d1Corr,
+		})
+	}
+
+	// ---- 子步骤 D2：接口、事件与业务时序投影 ----
+	d2Start := time.Now()
+	d2Model, d2Tok, d2Att, d2Corr := "", 0, 0, 0
+	out, err := a.D.DesignModel.Complete(ctx, domain.ADStageInput{
+		Run: run.Run, Stage: stage, SubStage: domain.ADDesignStageD2, Base: d1Merged,
+	})
+	if err != nil {
+		att, tok := stageModelFailureStats(err)
+		d2Att += att
+		d2Tok += tok
+		totalAttempts += d2Att
+		totalTokens += d2Tok
+		subStats = append(subStats, domain.ADDesignSubStageStat{
+			SubStage: domain.ADDesignStageD2, State: "failed", DurationMs: time.Since(d2Start).Milliseconds(),
+			Tokens: d2Tok, ModelAttempts: d2Att, Detail: err.Error(),
+		})
+		// 关键：保存 d1Merged，以便 resumeFrom=D 直接复用 D1、从 D2 续跑。
+		return a.blockDesignStageWithStats(ctx, log, in, stage, spec, d1Merged, []domain.DesignIssue{{
+			Code: "DESIGN_MODEL_FAILED", Path: "model", Severity: domain.ADSeverityBlock,
+			Text: "阶段 D2 调用模型失败：" + err.Error(),
+			Hint: "模型网关可用后通过 resumeFrom=D 续跑，将自动复用 D1 产物并直接重试 D2",
+		}}, "D2 调用模型失败", modelName, totalAttempts, totalTokens, subStats...)
+	}
+	d2Model, d2Tok, d2Att = accumulateStageModel(d2Model, d2Tok, d2Att, out)
+	patch2, err := domain.ParseADStageDesign(out.Design)
+	if err != nil {
+		totalAttempts += d2Att
+		totalTokens += d2Tok
+		if d2Model != "" {
+			modelName = d2Model
+		}
+		subStats = append(subStats, domain.ADDesignSubStageStat{
+			SubStage: domain.ADDesignStageD2, State: "failed", DurationMs: time.Since(d2Start).Milliseconds(),
+			Model: d2Model, Tokens: d2Tok, ModelAttempts: d2Att, Detail: err.Error(),
+		})
+		return a.blockDesignStageWithStats(ctx, log, in, stage, spec, d1Merged, []domain.DesignIssue{{
+			Code: "DESIGN_OUTPUT_UNPARSABLE", Path: "model.output", Severity: domain.ADSeverityBlock,
+			Text: "阶段 D2 的输出不可解析：" + err.Error(),
+			Hint: "按 D2 允许块返回合法 JSON 对象",
+		}}, "D2 输出不可解析", modelName, totalAttempts, totalTokens, subStats...)
+	}
+	merged := domain.MergeADDesignStage(d1Merged, patch2, d2Allowed)
+	issues := domain.ValidateADDesignStage(stage, merged)
+
+	// ---- 统一 Stage D 有界定点修正（智能路由至 D1 / D2 / 整段 D） ----
+	fixBudget := spec.MaxFixRounds
+	for len(domain.BlockingDesignIssues(issues)) > 0 && d2Corr < fixBudget {
+		d2Corr++
+		totalCorrections++
+		fixSub := domain.ADDesignStageDSubStageForIssues(issues)
+		fixAllowed := domain.ADDesignStageAllowedBlocksFor(stage, fixSub)
+		if len(fixAllowed) == 0 {
+			fixAllowed = allAllowed
+		}
+		req := domain.BuildADStageCorrectionRequestForBlocks(in.RunID, stage, totalCorrections, merged,
+			domain.BlockingDesignIssues(issues), fixAllowed)
+		if err := a.recordDesignCorrection(ctx, log, in, stage, spec, req, d2Model); err != nil {
+			return DesignStageResult{}, err
+		}
+		out, err = a.D.DesignModel.Complete(ctx, domain.ADStageInput{
+			Run: run.Run, Stage: stage, SubStage: fixSub, Base: merged,
+			Issues: req.Issues, Targets: req.Targets, Attempt: totalCorrections,
+		})
+		if err != nil {
+			att, tok := stageModelFailureStats(err)
+			d2Att += att
+			d2Tok += tok
+			totalAttempts += d2Att
+			totalTokens += d2Tok
+			if d2Model != "" {
+				modelName = d2Model
+			}
+			subStats = append(subStats, domain.ADDesignSubStageStat{
+				SubStage: domain.ADDesignStageD2, State: "failed", DurationMs: time.Since(d2Start).Milliseconds(),
+				Model: d2Model, Tokens: d2Tok, ModelAttempts: d2Att, Corrections: d2Corr, Detail: err.Error(),
+			})
+			return a.blockDesignStageWithStats(ctx, log, in, stage, spec, merged, []domain.DesignIssue{{
+				Code: "DESIGN_MODEL_FAILED", Path: "model", Severity: domain.ADSeverityBlock,
+				Text: fmt.Sprintf("阶段 D 第 %d 轮修正调用模型失败：%v", totalCorrections, err),
+				Hint: "模型网关可用后从阶段 D 重试；草案已保留",
+			}}, fmt.Sprintf("第 %d 轮修正调用模型失败", totalCorrections), modelName, totalAttempts, totalTokens, subStats...)
+		}
+		d2Model, d2Tok, d2Att = accumulateStageModel(d2Model, d2Tok, d2Att, out)
+		pFix, perr := domain.ParseADStageDesign(out.Design)
+		if perr != nil {
+			totalAttempts += d2Att
+			totalTokens += d2Tok
+			if d2Model != "" {
+				modelName = d2Model
+			}
+			subStats = append(subStats, domain.ADDesignSubStageStat{
+				SubStage: domain.ADDesignStageD2, State: "failed", DurationMs: time.Since(d2Start).Milliseconds(),
+				Model: d2Model, Tokens: d2Tok, ModelAttempts: d2Att, Corrections: d2Corr, Detail: perr.Error(),
+			})
+			return a.blockDesignStageWithStats(ctx, log, in, stage, spec, merged, []domain.DesignIssue{{
+				Code: "DESIGN_OUTPUT_UNPARSABLE", Path: "model.output", Severity: domain.ADSeverityBlock,
+				Text: fmt.Sprintf("阶段 D 第 %d 轮修正输出不可解析：%v", totalCorrections, perr),
+				Hint: "修正轮同样按允许块返回合法 JSON 对象",
+			}}, fmt.Sprintf("第 %d 轮修正输出不可解析", totalCorrections), modelName, totalAttempts, totalTokens, subStats...)
+		}
+		merged = domain.MergeADDesignStage(merged, pFix, fixAllowed)
+		issues = domain.ValidateADDesignStage(stage, merged)
+	}
+
+	totalAttempts += d2Att
+	totalTokens += d2Tok
+	if d2Model != "" {
+		modelName = d2Model
+	}
+	if len(domain.BlockingDesignIssues(issues)) > 0 {
+		subStats = append(subStats, domain.ADDesignSubStageStat{
+			SubStage: domain.ADDesignStageD2, State: "failed", DurationMs: time.Since(d2Start).Milliseconds(),
+			Model: d2Model, Tokens: d2Tok, ModelAttempts: d2Att, Corrections: d2Corr,
+			Detail: fmt.Sprintf("经 %d 轮修正仍有阻断项", totalCorrections),
+		})
+		return a.blockDesignStageWithStats(ctx, log, in, stage, spec, merged, issues,
+			fmt.Sprintf("阶段 D 经 %d 轮定点修正仍有阻断项", totalCorrections),
+			modelName, totalAttempts, totalTokens, subStats...)
+	}
+	subStats = append(subStats, domain.ADDesignSubStageStat{
+		SubStage: domain.ADDesignStageD2, State: "finished", DurationMs: time.Since(d2Start).Milliseconds(),
+		Model: d2Model, Tokens: d2Tok, ModelAttempts: d2Att, Corrections: d2Corr,
+	})
+	if err := a.finishDesignStage(ctx, log, in, stage, spec, merged, issues, totalCorrections, modelName, totalTokens, totalAttempts, subStats...); err != nil {
+		return DesignStageResult{}, err
+	}
+	return DesignStageResult{OK: true, State: DesignStageDone, Stage: stage, Corrections: totalCorrections}, nil
 }
 
 // recordDesignCorrection 记录一轮定点修正：第几轮、目标对象、允许改的块。

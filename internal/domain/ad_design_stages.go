@@ -196,6 +196,7 @@ func ValidateADDesignStage(stage string, c ADContract) []DesignIssue {
 	switch stage {
 	case ADDesignStageB:
 		out = append(out, adValidateStageB(c)...)
+		out = append(out, ValidateADContractGinCodeStage(ADDesignStageB, c)...)
 		// 阶段 B 生成的领域概念必须带合法四色语义：结构层仍保持 CONCEPT_COLOR_UNKNOWN
 		// 为 warn（兼容存量契约与人工手写草稿），但在阶段 B 提升为 block，交给有界修正轮改对。
 		out = adUpgradeStageBConceptColors(out)
@@ -203,6 +204,7 @@ func ValidateADDesignStage(stage string, c ADContract) []DesignIssue {
 		out = append(out, adValidateStageC(c)...)
 	case ADDesignStageD:
 		out = append(out, adValidateStageD(c)...)
+		out = append(out, ValidateADContractGinCodeStage(ADDesignStageD, c)...)
 		// 阶段 D 是技术投影的落账入口：消息引用必须能回到 apis / events 条目。
 		// 结构层仍把 SEQUENCE_REF_UNKNOWN 保持为 warn（旧契约与人工编辑不因一条
 		// 时序提示被拦），但阶段 D 生成时引用写错会让后续评测与追溯失真，所以在这里
@@ -633,6 +635,8 @@ func adValidateStageD(c ADContract) []DesignIssue {
 			})
 		}
 	}
+	// 错误码字典一致性前置拦截：避免全流程 A–F 通过后才在 ADGateCodegen 触发 API_ERROR_MEANING_CONFLICT。
+	out = append(out, adAPIErrorCodeIssues(c)...)
 	// 物理表覆盖：拥有聚合的 PBC 至少要有一张表，否则数据所有权没有落点。
 	// 不对「仅建了 datastore 但阶段 C 没有任何聚合」的存量快照强行报缺表：
 	// 表必须指向同 PBC 的聚合（TABLE_AGGREGATE_MISSING / TABLE_PBC_MISMATCH），
@@ -822,6 +826,220 @@ func ADDesignStageAllowedBlocks(stage string) []string {
 		return []string{"openQuestions", "traceLinks", "activityFlows", "decisions"}
 	}
 	return nil
+}
+
+// ADDesignStageD1AllowedBlocks 是阶段 D 子步骤 D1（基础设施与物理数据投影）允许写的块。
+func ADDesignStageD1AllowedBlocks() []string {
+	return []string{"components", "datastores", "middleware", "deployments",
+		"tables", "indexes", "constraints", "migrations"}
+}
+
+// ADDesignStageD2AllowedBlocks 是阶段 D 子步骤 D2（接口、事件与时序投影）允许写的块。
+func ADDesignStageD2AllowedBlocks() []string {
+	return []string{"apis", "events", "apiSpecs", "eventSpecs",
+		"systemSequences", "pbcSequences"}
+}
+
+// ADDesignStageAllowedBlocksFor 按阶段与可选子步骤返回允许写的块。
+func ADDesignStageAllowedBlocksFor(stage, subStage string) []string {
+	if stage == ADDesignStageD {
+		switch subStage {
+		case ADDesignStageD1:
+			return ADDesignStageD1AllowedBlocks()
+		case ADDesignStageD2:
+			return ADDesignStageD2AllowedBlocks()
+		}
+	}
+	return ADDesignStageAllowedBlocks(stage)
+}
+
+// ValidateADDesignStageD1 校验阶段 D 子步骤 D1（组件/存储/表/外键/迁移与 GinCode 组件门禁），
+// 不要求 D2 产出的 apis/events/sequences 此时已存在。
+func ValidateADDesignStageD1(c ADContract) []DesignIssue {
+	var out []DesignIssue
+	// 只保留结构层中非 API/事件/时序的阻断问题。
+	for _, iss := range ValidateADDesignModel(c) {
+		p := strings.TrimSpace(iss.Path)
+		if strings.HasPrefix(p, "apis") || strings.HasPrefix(p, "apiSpecs") ||
+			strings.HasPrefix(p, "events") || strings.HasPrefix(p, "eventSpecs") ||
+			strings.HasPrefix(p, "systemSequences") || strings.HasPrefix(p, "pbcSequences") {
+			continue
+		}
+		out = append(out, iss)
+	}
+	for _, reqBlock := range []string{"components", "tables"} {
+		if adBlockEmpty(c, reqBlock) {
+			out = append(out, DesignIssue{
+				Code: CodeStageRequiredBlockEmpty, Path: reqBlock, Severity: ADSeverityBlock,
+				Text: fmt.Sprintf("阶段 D1 应产出 %s，实际为空", reqBlock),
+				Hint: "补齐 D1 必产块（components 与 tables）",
+			})
+		}
+	}
+	for _, carried := range []string{"requirements", "pbcs", "aggregates"} {
+		if adBlockEmpty(c, carried) {
+			out = append(out, DesignIssue{
+				Code: CodeStageCarriedBlockMissing, Path: carried, Severity: ADSeverityBlock,
+				Text: fmt.Sprintf("阶段 D1 把更早阶段已有的 %s 抹掉了", carried),
+				Hint: "设计只允许增量追加",
+			})
+		}
+	}
+	// 复用 Stage D 的表归属、表覆盖与外键基数检查。
+	for _, iss := range adValidateStageD(c) {
+		switch iss.Code {
+		case CodeTablePBCMismatch, CodeTablePBCMissing, CodeTableFKMissing:
+			out = append(out, iss)
+		}
+	}
+	out = append(out, ValidateADContractGinCodeStage(ADDesignStageD1, c)...)
+	return sortDesignIssues(out)
+}
+
+// ADDesignStageDSubStageForIssues 根据阻断诊断判断应路由到 D1、D2 还是完整 D 修正轮。
+func ADDesignStageDSubStageForIssues(issues []DesignIssue) string {
+	d1Set := map[string]bool{}
+	for _, b := range ADDesignStageD1AllowedBlocks() {
+		d1Set[b] = true
+	}
+	d2Set := map[string]bool{}
+	for _, b := range ADDesignStageD2AllowedBlocks() {
+		d2Set[b] = true
+	}
+	hasD1, hasD2 := false, false
+	for _, is := range issues {
+		if is.Severity != ADSeverityBlock {
+			continue
+		}
+		if block, _, ok := cutPathBlock(is.Path); ok {
+			if d1Set[block] {
+				hasD1 = true
+				continue
+			}
+			if d2Set[block] {
+				hasD2 = true
+				continue
+			}
+		}
+		switch is.Code {
+		case CodeTablePBCMismatch, CodeTablePBCMissing, CodeTableFKMissing,
+			CodeTableAggregateMissing, CodeIndexColumnUnknown,
+			CodeComponentOwnerMissing, CodeComponentOwnerUnknown, CodePBCComponentEmpty,
+			CodeComponentLimitExceeded:
+			hasD1 = true
+		case CodeAPIDirectionMissing, CodeAPIDirectionConflict, CodeAPIDirectionMismatch,
+			CodeAPINorthSouthCoverageLow, CodeAPIDTOMissing, CodeAPISpecMissing,
+			CodeAPIErrorDuplicate, CodeAPIErrorMeaningConflict,
+			CodeEventNoProducer, CodeSequenceRefUnknown:
+			hasD2 = true
+		default:
+			hasD1, hasD2 = true, true
+		}
+	}
+	switch {
+	case hasD1 && !hasD2:
+		return ADDesignStageD1
+	case hasD2 && !hasD1:
+		return ADDesignStageD2
+	default:
+		return ""
+	}
+}
+
+// CompactADContractForStageD 为 Stage D（及 D1/D2 子步骤）裁剪只读快照中的冗余元数据与无关大块，
+// 显著压缩大规模设计（尤其是 aggregates > 16）时的输入体积，避免单次调用超时。
+func CompactADContractForStageD(c ADContract, subStage string) ADContract {
+	large := len(c.Aggregates) > 16
+	out := ADContract{
+		SchemaVersion: c.SchemaVersion,
+	}
+	// 需求只留 ID 与标题，省掉长正文与源码行号。
+	for _, r := range c.Requirements {
+		out.Requirements = append(out.Requirements, ADRequirement{ID: r.ID, Title: r.Title})
+	}
+	// PBC 保留全部核心边界字段，清掉冗余 ADMeta。
+	for _, p := range c.PBCs {
+		out.PBCs = append(out.PBCs, ADPBC{
+			ID: p.ID, Name: p.Name, Responsibility: p.Responsibility,
+			Boundary: p.Boundary, ContextID: p.ContextID, DependsOnPBCIDs: p.DependsOnPBCIDs,
+		})
+	}
+	// 业务规则保留 ID 与精简陈述。
+	for _, br := range c.BusinessRules {
+		stmt := strings.TrimSpace(br.Statement)
+		if large {
+			rs := []rune(stmt)
+			if len(rs) > 90 {
+				stmt = string(rs[:90]) + "…"
+			}
+		}
+		out.BusinessRules = append(out.BusinessRules, ADBusinessRule{ID: br.ID, Statement: stmt})
+	}
+	if subStage == ADDesignStageD1 {
+		// D1 只需聚合根、实体、核心字段与不变量以设计物理表、外键与索引，不需要 actors/scenarios/concepts。
+		for _, a := range c.Aggregates {
+			ca := ADAggregate{ID: a.ID, Name: a.Name, Root: a.Root, PBCID: a.PBCID, ContextID: a.ContextID}
+			for _, e := range a.Entities {
+				ce := ADAggregateEntity{ID: e.ID, Name: e.Name}
+				if !large {
+					ce.Fields = e.Fields
+				} else if len(e.Fields) > 0 {
+					limit := len(e.Fields)
+					if limit > 6 {
+						limit = 6
+					}
+					ce.Fields = e.Fields[:limit]
+				}
+				ca.Entities = append(ca.Entities, ce)
+			}
+			for _, inv := range a.Invariants {
+				ca.Invariants = append(ca.Invariants, ADInvariant{ID: inv.ID, Statement: inv.Statement})
+			}
+			out.Aggregates = append(out.Aggregates, ca)
+		}
+		return out
+	}
+	// D2 与整段 D：需要 actors、scenarios、聚合命令/领域事件，以及 D1 已产出的 components/datastores/middleware/tables 摘要。
+	for _, act := range c.Actors {
+		out.Actors = append(out.Actors, ADActor{ID: act.ID, Name: act.Name, Kind: act.Kind})
+	}
+	for _, sc := range c.Scenarios {
+		out.Scenarios = append(out.Scenarios, ADScenario{
+			ID: sc.ID, Name: sc.Name, Goal: sc.Goal, ActorIDs: sc.ActorIDs, RequirementIDs: sc.RequirementIDs,
+		})
+	}
+	for _, a := range c.Aggregates {
+		ca := ADAggregate{ID: a.ID, Name: a.Name, Root: a.Root, PBCID: a.PBCID}
+		for _, cmd := range a.Commands {
+			ca.Commands = append(ca.Commands, ADCommand{ID: cmd.ID, Name: cmd.Name})
+		}
+		for _, dev := range a.DomainEvents {
+			ca.DomainEvents = append(ca.DomainEvents, ADDomainEvent{ID: dev.ID, Name: dev.Name, Topic: dev.Topic})
+		}
+		out.Aggregates = append(out.Aggregates, ca)
+	}
+	for _, cmp := range c.Components {
+		out.Components = append(out.Components, ADComponent{
+			ID: cmp.ID, Name: cmp.Name, Type: cmp.Type, Port: cmp.Port, OwnerPBCID: cmp.OwnerPBCID,
+		})
+	}
+	for _, ds := range c.Datastores {
+		out.Datastores = append(out.Datastores, ADDatastore{
+			ID: ds.ID, Name: ds.Name, Kind: ds.Kind, OwnerPBCID: ds.OwnerPBCID, OwnerComponentID: ds.OwnerComponentID,
+		})
+	}
+	for _, mw := range c.Middleware {
+		out.Middleware = append(out.Middleware, ADMiddleware{
+			ID: mw.ID, Name: mw.Name, Kind: mw.Kind, OwnerPBCID: mw.OwnerPBCID,
+		})
+	}
+	for _, tbl := range c.Tables {
+		// D2 只需表 ID/名/归属用于引用，不带完整列清单避免膨胀。
+		out.Tables = append(out.Tables, ADTable{
+			ID: tbl.ID, Name: tbl.Name, AggregateID: tbl.AggregateID, PBCID: tbl.PBCID,
+		})
+	}
+	return out
 }
 
 // MergeADDesignStage 把模型产出合并进已有快照，只允许改 allowed 里列出的块。

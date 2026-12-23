@@ -582,6 +582,46 @@ func TestADDesignViewSchemaMatchesDocument(t *testing.T) {
 			t.Fatalf("schema 声明了 %q，但 ADContract 没有这个字段", name)
 		}
 	}
+
+	// 同时核对关键嵌套对象（$defs）与 Go 结构体字段同步，避免再次出现 Go 新增字段后
+	// docs/ad-design-model-v2.schema.json 遗漏导致 validate_contract.py / validate_gincode.py 失败。
+	nested := map[string]reflect.Type{
+		"aggregate":       reflect.TypeOf(ADAggregate{}),
+		"aggregateEntity": reflect.TypeOf(ADAggregateEntity{}),
+		"valueObject":     reflect.TypeOf(ADValueObject{}),
+		"constraint":      reflect.TypeOf(ADConstraint{}),
+		"decision":        reflect.TypeOf(ADDecision{}),
+		"decisionOption":  reflect.TypeOf(ADDecisionOption{}),
+		"pbc":             reflect.TypeOf(ADPBC{}),
+		"table":           reflect.TypeOf(ADTable{}),
+		"apiSpec":         reflect.TypeOf(ADAPISpec{}),
+		"eventSpec":       reflect.TypeOf(ADEventSpec{}),
+		"traceLink":       reflect.TypeOf(ADTraceLink{}),
+	}
+	for defName, typ := range nested {
+		def, ok := schema.Defs[defName]
+		if !ok {
+			t.Fatalf("schema 缺少 $defs.%s", defName)
+		}
+		for _, field := range adJSONFields(t, typ) {
+			if _, ok := def.Properties[field]; !ok {
+				t.Fatalf("结构体 %s 字段 %q 没有写进 schema $defs.%s（docs/ad-design-model-v2.schema.json）",
+					typ.Name(), field, defName)
+			}
+		}
+		for field := range def.Properties {
+			found := false
+			for _, f := range adJSONFields(t, typ) {
+				if f == field {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("schema $defs.%s 声明了 %q，但结构体 %s 没有这个字段", defName, field, typ.Name())
+			}
+		}
+	}
 }
 
 // adJSONFields 收集一个结构体（含匿名内嵌）的全部 JSON 字段名，跳过 json:"-"。

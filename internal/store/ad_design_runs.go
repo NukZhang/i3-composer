@@ -100,8 +100,9 @@ type ADDesignStageRecord struct {
 	Tokens        int                  `json:"tokens,omitempty"`
 	Attempt       int                  `json:"attempt,omitempty"`
 	TargetIDs     []string             `json:"targetIds,omitempty"`
-	Issues        []domain.DesignIssue `json:"issues,omitempty"`
-	Detail        string               `json:"detail,omitempty"`
+	Issues        []domain.DesignIssue          `json:"issues,omitempty"`
+	Detail        string                        `json:"detail,omitempty"`
+	SubStages     []domain.ADDesignSubStageStat `json:"subStages,omitempty"`
 }
 
 // ADDesignRunView 是一次设计运行的重放结果。
@@ -118,9 +119,12 @@ type ADDesignRunView struct {
 	Design     *domain.ADContract    `json:"design,omitempty"`
 	Issues     []domain.DesignIssue  `json:"issues,omitempty"`
 	Detail     string                `json:"detail,omitempty"`
-	Voided     bool                  `json:"voided,omitempty"`
-	Canceled   bool                  `json:"canceled,omitempty"`
-	FinishedAt string                `json:"finishedAt,omitempty"`
+	Voided     bool                            `json:"voided,omitempty"`
+	Canceled   bool                            `json:"canceled,omitempty"`
+	FinishedAt string                          `json:"finishedAt,omitempty"`
+	GinCode    *domain.GinCodeValidationResult `json:"gincode,omitempty"`
+	// StageD1Design 保存阶段 D 中已完成子步骤 D1 的检查点快照（供 resumeFrom=D 复用 D1），不序列化。
+	StageD1Design *domain.ADContract `json:"-"`
 }
 
 // ADDesignRunsView 是一本账上所有设计运行（按开始顺序）。
@@ -203,7 +207,7 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 				SkillVersion: p.SkillVersion, SkillDigest: p.SkillDigest, Corrections: p.Corrections,
 				ModelAttempts: p.ModelAttempts,
 				Model:         p.Model, Tokens: p.Tokens, Attempt: p.Attempt, TargetIDs: p.TargetIDs,
-				Issues: p.Issues, Detail: p.Detail,
+				Issues: p.Issues, Detail: p.Detail, SubStages: p.SubStages,
 			}
 			if rec.State == "" {
 				switch f.Type {
@@ -231,6 +235,15 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 				r.Issues, r.Detail = p.Issues, ""
 			case FactADDesignStageFailed:
 				// 失败保留已完成阶段的快照；状态停在 blocked，不往前推。
+				// 若阶段 D 的子步骤 D1 已完成而 D2 失败，将 D1 快照记入 StageD1Design 供 resumeFrom=D 续跑复用。
+				if p.Stage == domain.ADDesignStageD && p.Design != nil {
+					for _, ss := range p.SubStages {
+						if ss.SubStage == domain.ADDesignStageD1 && ss.State == "finished" {
+							r.StageD1Design = p.Design
+							break
+						}
+					}
+				}
 				r.State = domain.ADDesignStateBlocked
 				if p.Stage != "" {
 					r.Stage = p.Stage

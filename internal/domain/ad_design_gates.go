@@ -137,6 +137,10 @@ func ValidateADDesignForGateAgainst(gate ADGate, unit string, prev *ADContract, 
 	// 只做前者会让确认页对「一条决策都没写」完全沉默。
 	issues = append(issues, ValidateADDecisions(c)...)
 	issues = append(issues, ADDecisionCoverageOf(c).Issues...)
+	// GinCode 规模门禁（pbc-ddd-architect 1.1.1）：
+	// block 级（PBC>=6、组件>=10、无主/空组件）按 adIssueGateBlocks 拦三道闸；
+	// confirm 级（5 PBC 边界复核、5 或 6-9 组件复核）仅提示不阻断，保持确认/授权语义清晰。
+	issues = append(issues, ValidateADContractGinCodeGate(c)...)
 	if gate == ADGateCodegen {
 		issues = append(issues, adCodegenPlacementIssues(unit, c, registered, registryKnown)...)
 	}
@@ -220,33 +224,9 @@ func adCodegenPlacementIssues(unit string, c ADContract, registered map[string]b
 	}
 
 	// 错误码：同一接口内重复、或同一码在不同接口里含义相左，都生成不出常量表。
-	errMeaning := map[string]string{}
-	errWhere := map[string]string{}
-	for i, a := range c.APIs {
-		key := adAPIKey(a.Method, a.Path)
-		seen := map[string]bool{}
-		for j, e := range a.Errors {
-			code := strings.TrimSpace(e.Code)
-			if code == "" {
-				continue
-			}
-			if seen[code] {
-				add(fmt.Sprintf("apis[%d].errors[%d]", i, j), CodeAPIErrorDuplicate,
-					"接口 "+key+" 的错误码 "+code+" 重复出现，无法生成错误码常量",
-					"同一接口内一个错误码只留一条；两条含义不同就拆成两个码", code)
-				continue
-			}
-			seen[code] = true
-			meaning := strings.TrimSpace(e.Meaning)
-			if prev, ok := errMeaning[code]; ok && prev != meaning {
-				add(fmt.Sprintf("apis[%d].errors[%d]", i, j), CodeAPIErrorMeaningConflict,
-					fmt.Sprintf("错误码 %s 在 %s 与 %s 里含义不一致（%q / %q）", code, errWhere[code], key, prev, meaning),
-					"同一个错误码只能有一种含义；常量是唯一的，两套含义会互相覆盖", code)
-				continue
-			}
-			errMeaning[code] = meaning
-			errWhere[code] = key
-		}
+	for _, errIss := range adAPIErrorCodeIssues(c) {
+		errIss.Blocks = []string{string(ADGateCodegen)}
+		out = append(out, errIss)
 	}
 
 	// 事件没写方向：生成不出发布还是订阅骨架。
@@ -300,7 +280,48 @@ func adCodegenPlacementIssues(unit string, c ADContract, registered map[string]b
 	return out
 }
 
-// ---------- 已确认对象保护 ----------
+// adAPIErrorCodeIssues 校验接口错误码字典一致性：单接口内错误码不重复，跨接口同错误码含义必须一致。
+// 同时供 Stage D 校验闸前置拦截与 ADGateCodegen 复核，避免全流程完成后才在代码生成闸被拦。
+func adAPIErrorCodeIssues(c ADContract) []DesignIssue {
+	var out []DesignIssue
+	errMeaning := map[string]string{}
+	errWhere := map[string]string{}
+	for i, a := range c.APIs {
+		key := adAPIKey(a.Method, a.Path)
+		seen := map[string]bool{}
+		for j, e := range a.Errors {
+			code := strings.TrimSpace(e.Code)
+			if code == "" {
+				continue
+			}
+			if seen[code] {
+				out = append(out, DesignIssue{
+					Code: CodeAPIErrorDuplicate, Path: fmt.Sprintf("apis[%d].errors[%d]", i, j),
+					Severity: ADSeverityBlock,
+					Text:     "接口 " + key + " 的错误码 " + code + " 重复出现，无法生成错误码常量",
+					Hint:     "同一接口内一个错误码只留一条；两条含义不同就拆成两个码",
+					Refs:     idRef(a.ID),
+				})
+				continue
+			}
+			seen[code] = true
+			meaning := strings.TrimSpace(e.Meaning)
+			if prev, ok := errMeaning[code]; ok && prev != meaning {
+				out = append(out, DesignIssue{
+					Code: CodeAPIErrorMeaningConflict, Path: fmt.Sprintf("apis[%d].errors[%d]", i, j),
+					Severity: ADSeverityBlock,
+					Text:     fmt.Sprintf("错误码 %s 在 %s 与 %s 里含义不一致（%q / %q）", code, errWhere[code], key, prev, meaning),
+					Hint:     "同一个错误码在全系统只能有一种完全一致的中文含义；不同业务场景请拆成不同的错误码（如 E_WORKORDER_SELF_ACCEPT vs E_HAZARD_SELF_ACCEPT）",
+					Refs:     idRef(a.ID),
+				})
+				continue
+			}
+			errMeaning[code] = meaning
+			errWhere[code] = key
+		}
+	}
+	return out
+}
 
 // adConfirmedObjectIssues 比对上一份已确认快照与这次要确认的快照。
 //

@@ -28,6 +28,12 @@ const (
 	ADDesignStageD = "D" // 技术投影
 	ADDesignStageE = "E" // AT 推导
 	ADDesignStageF = "F" // 整体收敛
+
+	// Stage D 内部确定性子步骤（不改变对外 A–F 阶段契约）：
+	// D1 产出基础设施与物理数据（组件/存储/中间件/部署/表/索引/约束/迁移），
+	// D2 在 D1 快照之上产出接口/apiSpecs/事件/eventSpecs/时序，最后统一合并校验。
+	ADDesignStageD1 = "D1"
+	ADDesignStageD2 = "D2"
 )
 
 // 设计运行的状态。
@@ -59,10 +65,10 @@ const ADDesignSpecVersion = "ad-spec-2026-12-1"
 // 两者都落账，审计时才能分清是「规则换了」还是「说法换了」。
 const (
 	ADStagePromptVersionA = "a-2026-12-1"
-	ADStagePromptVersionB = "b-2026-12-23-2"
+	ADStagePromptVersionB = "b-2026-12-23-3"
 	ADStagePromptVersionC = "c-2026-12-22-1"
-	ADStagePromptVersionD = "d-2026-12-23-4"
-	ADStagePromptVersionE = "e-2026-12-20-4"
+	ADStagePromptVersionD = "d-2026-12-23-6"
+	ADStagePromptVersionE = "e-2026-12-23-1"
 	ADStagePromptVersionF = "f-2026-12-20-5"
 )
 
@@ -161,6 +167,22 @@ type ADDesignStageFact struct {
 	TargetIDs []string `json:"targetIds,omitempty"`
 	// Detail 是失败/修正的一句话原因，给人看；诊断以 Issues 为准。
 	Detail string `json:"detail,omitempty"`
+	// SubStages 记录阶段内确定性子步骤（如 Stage D 的 D1 / D2）耗时、token 与尝试次数，
+	// 供观测与 resumeFrom=D 断点续跑审计；omitempty 保持旧账本重放字节不变。
+	SubStages []ADDesignSubStageStat `json:"subStages,omitempty"`
+}
+
+// ADDesignSubStageStat 描述阶段内单个子步骤的可观测统计。
+type ADDesignSubStageStat struct {
+	SubStage      string `json:"subStage"`
+	State         string `json:"state"`
+	DurationMs    int64  `json:"durationMs,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Tokens        int    `json:"tokens,omitempty"`
+	ModelAttempts int    `json:"modelAttempts,omitempty"`
+	Corrections   int    `json:"corrections,omitempty"`
+	Reused        bool   `json:"reused,omitempty"`
+	Detail        string `json:"detail,omitempty"`
 }
 
 // ADDesignRunResult 是运行结束事实（ad.design.run.finished）的载荷。
