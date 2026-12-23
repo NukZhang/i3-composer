@@ -196,7 +196,7 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 			}
 		}
 		if perr == nil {
-			if missing := designStageMissingRequiredBlocks(raw, in.Stage, in.SubStage); len(missing) > 0 {
+			if missing := designStageMissingRequiredBlocksForInput(raw, in); len(missing) > 0 {
 				perr = fmt.Errorf("模型回答缺少本阶段必产块 %s（可能只输出了部分 JSON 或被截断）；"+
 					"必须一次输出完整 JSON 对象、包含本阶段全部允许块，并遵守阶段提示里的长度预算",
 					strings.Join(missing, "、"))
@@ -230,6 +230,39 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 // 部分块；这种回答交给校验闸只会落成「必产块为空」并耗掉一轮定点修正，不如
 // 在适配层按「格式不合格」做同样的有界重问，让模型在重问提示里看到「必须完整
 // 输出全部允许块 + 遵守长度预算」。
+// designStageMissingRequiredBlocksForInput 在首次生成时执行完整必产块校验；
+// 在定点修正轮（Attempt > 0）仅校验本次诊断实际命中的必产块，避免仅修复 events/sequences 等块时
+// 因未重复输出无错的 apis/components 触发无意义格式重问。
+func designStageMissingRequiredBlocksForInput(raw json.RawMessage, in domain.ADStageInput) []string {
+	if in.Attempt == 0 || len(in.Issues) == 0 {
+		return designStageMissingRequiredBlocks(raw, in.Stage, in.SubStage)
+	}
+	baseMissing := designStageMissingRequiredBlocks(raw, in.Stage, in.SubStage)
+	if len(baseMissing) == 0 {
+		return nil
+	}
+	touched := map[string]bool{}
+	for _, is := range in.Issues {
+		p := strings.TrimSpace(is.Path)
+		if idx := strings.IndexAny(p, ".["); idx > 0 {
+			p = p[:idx]
+		}
+		if p != "" {
+			touched[p] = true
+		}
+	}
+	if len(touched) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(baseMissing))
+	for _, blk := range baseMissing {
+		if touched[blk] {
+			out = append(out, blk)
+		}
+	}
+	return out
+}
+
 func designStageMissingRequiredBlocks(raw json.RawMessage, stage string, subStage ...string) []string {
 	var required []string
 	sub := ""

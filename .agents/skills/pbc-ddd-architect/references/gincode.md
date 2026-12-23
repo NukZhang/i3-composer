@@ -110,5 +110,5 @@ A–F 阶段保持不变，但每次运行按以下顺序思考：
 - `scope=project` 是本技能唯一可执行的运行范围：一个 profile 只声明一个产品级 EBC，PBC 数量按该 EBC 全量计算。
 - 企业可以拥有多个 EBC，但一次 AD/AT 运行只处理一个 EBC；BRD 同时覆盖多个独立产品价值时，先拆成多个 EBC / 设计运行，不用一个 profile 把它们混在一起。
 - `level` 取 `preferred`、`review`、`confirm` 或 `block`。5 个组件进入 `review`；6–9 个进入 `confirm`；10 个及以上是 `block`。
-- `dimensions` 只说明七维是否有对应设计对象，不代表设计已经获得业务授权或代码已经实现。
+- `dimensions` 只说明七维是否有对应设计对象，不代表设计已经获得业务授权或代码已经实现；校验器按 `ADContract` 真实对象核验七维（不得伪造 `true`）。多 PBC 纯事件驱动（EDA）架构允许由“跨 PBC 领域事件 + `sync_async` 决策”满足 `i` 维；单 PBC 纯同步系统若确实无异步事件或跨服务交互且已记录 `sync_async` 决策，可在可选 `dimensionWaivers`（键为 `i`/`e`、值为书面理由）显式声明豁免。
 - `openQuestions` 必须列出未决定的 EBC 拆分、PBC 边界或组件独立交付理由。

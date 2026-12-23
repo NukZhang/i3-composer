@@ -984,11 +984,7 @@ func CompactADContractForStageD(c ADContract, subStage string) ADContract {
 				if !large {
 					ce.Fields = e.Fields
 				} else if len(e.Fields) > 0 {
-					limit := len(e.Fields)
-					if limit > 6 {
-						limit = 6
-					}
-					ce.Fields = e.Fields[:limit]
+					ce.Fields = selectCompactD1Fields(e.Fields, 6)
 				}
 				ca.Entities = append(ca.Entities, ce)
 			}
@@ -999,7 +995,8 @@ func CompactADContractForStageD(c ADContract, subStage string) ADContract {
 		}
 		return out
 	}
-	// D2 与整段 D：需要 actors、scenarios、聚合命令/领域事件，以及 D1 已产出的 components/datastores/middleware/tables 摘要。
+	// D2 与整段 D：需要 actors、scenarios（含轻量步骤）、openQuestions、聚合命令/状态机/领域事件，
+	// 以及 D1 已产出的 components/datastores/middleware/tables 摘要。
 	for _, act := range c.Actors {
 		out.Actors = append(out.Actors, ADActor{ID: act.ID, Name: act.Name, Kind: act.Kind})
 	}
@@ -1008,10 +1005,33 @@ func CompactADContractForStageD(c ADContract, subStage string) ADContract {
 			ID: sc.ID, Name: sc.Name, Goal: sc.Goal, ActorIDs: sc.ActorIDs, RequirementIDs: sc.RequirementIDs,
 		})
 	}
+	for _, oq := range c.OpenQuestions {
+		q := strings.TrimSpace(oq.Question)
+		if large {
+			if rs := []rune(q); len(rs) > 90 {
+				q = string(rs[:90]) + "…"
+			}
+		}
+		out.OpenQuestions = append(out.OpenQuestions, ADOpenQuestion{ID: oq.ID, Question: q})
+	}
 	for _, a := range c.Aggregates {
 		ca := ADAggregate{ID: a.ID, Name: a.Name, Root: a.Root, PBCID: a.PBCID}
 		for _, cmd := range a.Commands {
 			ca.Commands = append(ca.Commands, ADCommand{ID: cmd.ID, Name: cmd.Name})
+		}
+		for _, inv := range a.Invariants {
+			stmt := strings.TrimSpace(inv.Statement)
+			if large {
+				if rs := []rune(stmt); len(rs) > 70 {
+					stmt = string(rs[:70]) + "…"
+				}
+			}
+			ca.Invariants = append(ca.Invariants, ADInvariant{ID: inv.ID, Statement: stmt, RuleIDs: inv.RuleIDs})
+		}
+		for _, sm := range a.StateMachine {
+			ca.StateMachine = append(ca.StateMachine, ADStateTransition{
+				ID: sm.ID, From: sm.From, To: sm.To, Event: sm.Event, RuleID: sm.RuleID,
+			})
 		}
 		for _, dev := range a.DomainEvents {
 			ca.DomainEvents = append(ca.DomainEvents, ADDomainEvent{ID: dev.ID, Name: dev.Name, Topic: dev.Topic})
@@ -1038,6 +1058,86 @@ func CompactADContractForStageD(c ADContract, subStage string) ADContract {
 		out.Tables = append(out.Tables, ADTable{
 			ID: tbl.ID, Name: tbl.Name, AggregateID: tbl.AggregateID, PBCID: tbl.PBCID,
 		})
+	}
+	return out
+}
+
+// CompactADContractForStageDCorrection 为 Stage D（及 D1/D2 子步骤）的定点修正轮准备只读快照：
+// 精简前序 A/B/C 冗余描述的同时，完整保留本轮允许修改的全部既有块，避免整块替换时盲修或丢失未出错对象。
+func CompactADContractForStageDCorrection(c ADContract, subStage string) ADContract {
+	out := CompactADContractForStageD(c, subStage)
+	switch subStage {
+	case ADDesignStageD1:
+		out.Components = c.Components
+		out.Datastores = c.Datastores
+		out.Middleware = c.Middleware
+		out.Deployments = c.Deployments
+		out.Tables = c.Tables
+		out.Indexes = c.Indexes
+		out.Constraints = c.Constraints
+		out.Migrations = c.Migrations
+	case ADDesignStageD2:
+		out.APIs = c.APIs
+		out.APISpecs = c.APISpecs
+		out.Events = c.Events
+		out.EventSpecs = c.EventSpecs
+		out.SystemSequences = c.SystemSequences
+		out.PBCSequences = c.PBCSequences
+	default:
+		out.Components = c.Components
+		out.Datastores = c.Datastores
+		out.Middleware = c.Middleware
+		out.Deployments = c.Deployments
+		out.Tables = c.Tables
+		out.Indexes = c.Indexes
+		out.Constraints = c.Constraints
+		out.Migrations = c.Migrations
+		out.APIs = c.APIs
+		out.APISpecs = c.APISpecs
+		out.Events = c.Events
+		out.EventSpecs = c.EventSpecs
+		out.SystemSequences = c.SystemSequences
+		out.PBCSequences = c.PBCSequences
+	}
+	return out
+}
+
+// selectCompactD1Fields 在大规模 D1 裁剪字段时，优先保留必填列及含 id/status/state/code 语义的关键列。
+func selectCompactD1Fields(fields []ADField, limit int) []ADField {
+	if len(fields) <= limit {
+		return fields
+	}
+	isKey := func(f ADField) bool {
+		if f.Required {
+			return true
+		}
+		n := strings.ToLower(strings.TrimSpace(f.Name))
+		for _, kw := range []string{"id", "status", "state", "code", "tenant"} {
+			if strings.Contains(n, kw) {
+				return true
+			}
+		}
+		return false
+	}
+	out := make([]ADField, 0, limit)
+	used := make([]bool, len(fields))
+	for i, f := range fields {
+		if isKey(f) {
+			out = append(out, f)
+			used[i] = true
+			if len(out) == limit {
+				return out
+			}
+		}
+	}
+	for i, f := range fields {
+		if used[i] {
+			continue
+		}
+		out = append(out, f)
+		if len(out) == limit {
+			break
+		}
 	}
 	return out
 }
@@ -1798,6 +1898,9 @@ func ADDesignCorrectionPayload(c ADContract, targetIDs []string) json.RawMessage
 	}
 	blocks := ADDesignBlocksOf(c)
 	picked := ADContract{
+		Components:          adPickByID(c.Components, want, func(x ADComponent) string { return x.ID }),
+		APIs:                adPickByID(c.APIs, want, func(x ADAPI) string { return x.ID }),
+		Events:              adPickByID(c.Events, want, func(x ADEvent) string { return x.ID }),
 		Requirements:        adPickByID(blocks.Requirements, want, func(x ADRequirement) string { return x.ID }),
 		Actors:              adPickByID(blocks.Actors, want, func(x ADActor) string { return x.ID }),
 		Scenarios:           adPickByID(blocks.Scenarios, want, func(x ADScenario) string { return x.ID }),

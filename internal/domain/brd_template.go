@@ -382,7 +382,12 @@ func AnalyzeBRDTemplate(md string, opts BRDParseOptions) BRDTemplateReport {
 			ambiguousRoleCount++
 		}
 	}
-	highNoise := conflictCount > 5 || (conflictCount > 3 && ambiguousRoleCount >= 2)
+	reqTotal := counts.Requirements
+	if reqTotal < 1 {
+		reqTotal = 1
+	}
+	conflictRatio := float64(conflictCount) / float64(reqTotal)
+	highNoise := (conflictCount > 5 && conflictRatio >= 0.15) || (conflictCount > 3 && ambiguousRoleCount >= 2)
 	if highNoise {
 		extraIssues.add(ADSeverityWarn, CodeBRDTemplateNoiseHigh, "document",
 			fmt.Sprintf("检测到高噪声抽提（%d 条需求标题冲突、%d 条复合/歧义角色格），当前文档可能未按标准 BRD 模板组织（例如背景/风险/里程碑表被误抽为需求）",

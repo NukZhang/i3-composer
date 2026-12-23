@@ -156,7 +156,13 @@
         "providerComponentId": { "$ref": "#/$defs/id" },
         "consumers": { "type": "array", "items": { "$ref": "#/$defs/id" } },
         "version": { "type": "string" },
-        "schema": { "type": "string" }
+        "schema": { "type": "string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       },
       "required": ["method", "path"]
     },
@@ -173,7 +179,13 @@
         "producerComponentId": { "$ref": "#/$defs/id" },
         "consumers": { "type": "array", "items": { "$ref": "#/$defs/id" } },
         "version": { "type": "string" },
-        "schema": { "type": "string" }
+        "schema": { "type": "string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       },
       "required": ["topic", "direction"]
     },

@@ -225,6 +225,9 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 				if p.Design != nil {
 					r.Design = p.Design
 				}
+				// 任何阶段一旦完成（尤其是新跑的 A/B/C 或已完成的 D），先前的 D1 失败检查点均立即失效，
+				// 防止陈旧 D1 快照覆盖新版 Stage B/C 产物。
+				r.StageD1Design = nil
 				if p.Stage != "" {
 					r.Stage = p.Stage
 				}
@@ -235,13 +238,18 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 				r.Issues, r.Detail = p.Issues, ""
 			case FactADDesignStageFailed:
 				// 失败保留已完成阶段的快照；状态停在 blocked，不往前推。
-				// 若阶段 D 的子步骤 D1 已完成而 D2 失败，将 D1 快照记入 StageD1Design 供 resumeFrom=D 续跑复用。
+				// 若阶段 D 的子步骤 D1 最终处于 finished 状态而 D2/收敛失败，仅投影净化后的 D1 块
+				//（显式清除全部 D2 块残留）作为 StageD1Design，供 resumeFrom=D 干净复用；其余失败一律清空。
+				r.StageD1Design = nil
 				if p.Stage == domain.ADDesignStageD && p.Design != nil {
+					d1State := ""
 					for _, ss := range p.SubStages {
-						if ss.SubStage == domain.ADDesignStageD1 && ss.State == "finished" {
-							r.StageD1Design = p.Design
-							break
+						if ss.SubStage == domain.ADDesignStageD1 {
+							d1State = ss.State
 						}
+					}
+					if d1State == "finished" {
+						r.StageD1Design = sanitizeStageD1Checkpoint(p.Design)
 					}
 				}
 				r.State = domain.ADDesignStateBlocked
@@ -519,4 +527,20 @@ func FindReusableADDesignRun(facts []Fact, fingerprint string) (*ADDesignRunView
 		}
 	}
 	return nil, nil
+}
+
+// sanitizeStageD1Checkpoint 复制一份仅含 D1 及前序块的检查点副本，清空全部 D2 块，
+// 防止 D2 失败轮的脏接口/事件/时序污染下一次 resumeFrom=D。
+func sanitizeStageD1Checkpoint(src *domain.ADContract) *domain.ADContract {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	cp.APIs = nil
+	cp.APISpecs = nil
+	cp.Events = nil
+	cp.EventSpecs = nil
+	cp.SystemSequences = nil
+	cp.PBCSequences = nil
+	return &cp
 }

@@ -70,7 +70,11 @@ func ADDesignPrompt(in ADStageInput) (system, user string, ok bool) {
 
 	snapBase := in.Base
 	if in.Stage == ADDesignStageD && (subStage != "" || len(in.Base.Aggregates) > 16) {
-		snapBase = CompactADContractForStageD(in.Base, subStage)
+		if in.Attempt > 0 {
+			snapBase = CompactADContractForStageDCorrection(in.Base, subStage)
+		} else {
+			snapBase = CompactADContractForStageD(in.Base, subStage)
+		}
 	}
 	base, _ := json.Marshal(snapBase)
 	fmt.Fprintf(&b, "\n已有设计快照（只读，作为本阶段的输入）：\n%s\n", string(base))

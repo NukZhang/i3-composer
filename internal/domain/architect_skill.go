@@ -39,7 +39,7 @@ const ArchitectSkillVersion = "1.1.1"
 // 它有自守卫测试：技能目录内容一变而不改这个常量，测试红。改技能的流程是
 // 「改内容 → 跑 python3 -I scripts/skill_digest.py . → 把结果抄到这里 → 同步
 // internal/seed/agents.json 的提示词与 docs」。
-const ArchitectSkillDigest = "sha256:983adce7d661808a"
+const ArchitectSkillDigest = "sha256:4154b08cf9c3e9f9"
 
 // ArchitectSkillSummary 是给运行事实与平台员工配置用的一句话版本标识。
 func ArchitectSkillSummary() string {

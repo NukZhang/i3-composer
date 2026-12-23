@@ -1,7 +1,12 @@
 package domain
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -230,5 +235,274 @@ func TestBRDTemplateHighNoiseWarning(t *testing.T) {
 	}})
 	if !strings.Contains(rep.Summary, "高噪声") {
 		t.Fatalf("摘要应提示高噪声抽提：%s", rep.Summary)
+	}
+
+	// P2-4：大型规范模板文档（45 条需求中仅 6 条前缀重名，占比 13.3% < 15%）不应误报 BRD_TEMPLATE_NOISE_HIGH。
+	var large strings.Builder
+	large.WriteString("# 大型规范需求\n\n## 业务角色\n- 管理员：管理\n\n## 业务需求\n")
+	for i := 1; i <= 6; i++ {
+		fmt.Fprintf(&large, "- 权限校验：子模块%d操作权限控制规则\n", i)
+	}
+	for i := 7; i <= 45; i++ {
+		fmt.Fprintf(&large, "- 独立需求%02d：独立描述内容%d\n", i, i)
+	}
+	large.WriteString("\n## 业务场景\n- 管理员执行业务操作\n")
+	largeRep := AnalyzeBRDTemplate(large.String(), BRDParseOptions{File: "large-template.md"})
+	for _, is := range largeRep.Issues {
+		if is.Code == CodeBRDTemplateNoiseHigh {
+			t.Fatalf("大型模板化 BRD（冲突占比 < 15%%）不应误报 BRD_TEMPLATE_NOISE_HIGH：%+v", is)
+		}
+	}
+}
+
+func TestStageDCorrectionPromptPreservesBlocksAndCorrectionPayload(t *testing.T) {
+	c := ginCodeBaseContract(2, 1)
+	c.OpenQuestions = []ADOpenQuestion{{ID: "OQ-001", Question: "是否允许跨租户查询"}}
+	c.Scenarios = []ADScenario{{
+		ID: "SCN-001", Name: "主流程", Goal: "完成验收提交与复核", ActorIDs: []string{"ACT-001"}, RequirementIDs: []string{"REQ-001"},
+	}}
+	c.Aggregates[0].StateMachine = []ADStateTransition{{ID: "ST-001", From: "draft", To: "submitted", Event: "submit", RuleID: "RUL-001"}}
+
+	// P0-1：D1 定点修正轮快照必须保留既有 D1 块（components/tables/datastores/deployments），不得裁空。
+	_, userD1Fix, ok := ADDesignPrompt(ADStageInput{
+		Stage: ADDesignStageD, SubStage: ADDesignStageD1, Attempt: 1, Base: c,
+		Issues: []DesignIssue{{Code: CodeTableFKMissing, Path: "tables[0].constraints", Severity: ADSeverityBlock, Text: "缺外键", Refs: []string{"TBL-001"}}},
+	})
+	if !ok {
+		t.Fatal("D1 修正提示词生成失败")
+	}
+	for _, want := range []string{"CMP-001", "TBL-001", "TBL-002", "DST-001", "DEP-001"} {
+		if !strings.Contains(userD1Fix, want) {
+			t.Fatalf("D1 修正轮快照丢失既有对象 %s", want)
+		}
+	}
+
+	// P0-1：D2 定点修正轮快照必须保留既有 D2 块（apis/events/systemSequences），不得裁空。
+	_, userD2Fix, ok := ADDesignPrompt(ADStageInput{
+		Stage: ADDesignStageD, SubStage: ADDesignStageD2, Attempt: 1, Base: c,
+		Issues: []DesignIssue{{Code: CodeAPIErrorMeaningConflict, Path: "apis[0].errors[0]", Severity: ADSeverityBlock, Text: "冲突", Refs: []string{"API-001"}}},
+	})
+	if !ok {
+		t.Fatal("D2 修正提示词生成失败")
+	}
+	for _, want := range []string{"API-001", "API-002", "EVT-001", "SSEQ-001", "ST-001", "OQ-001", "完成验收提交与复核", "INV-001"} {
+		if !strings.Contains(userD2Fix, want) {
+			t.Fatalf("D2 修正轮快照丢失对象或上下文 %s", want)
+		}
+	}
+
+	// P0-1：ADDesignCorrectionPayload 必须支持按 targetIDs 摘取 Components / APIs / Events。
+	raw := ADDesignCorrectionPayload(c, []string{"CMP-001", "API-001", "EVT-001"})
+	var picked ADContract
+	if err := json.Unmarshal(raw, &picked); err != nil {
+		t.Fatalf("解析修正载荷失败：%v", err)
+	}
+	if len(picked.Components) != 1 || picked.Components[0].ID != "CMP-001" ||
+		len(picked.APIs) != 1 || picked.APIs[0].ID != "API-001" ||
+		len(picked.Events) != 1 || picked.Events[0].ID != "EVT-001" {
+		t.Fatalf("ADDesignCorrectionPayload 未收录 Components/APIs/Events：%+v", picked)
+	}
+
+	// P2-3：大规模 D1 字段裁剪优先保留 required 与 id/status 语义列。
+	fields := []ADField{
+		{Name: "remark_1", Type: "string"}, {Name: "remark_2", Type: "string"},
+		{Name: "remark_3", Type: "string"}, {Name: "remark_4", Type: "string"},
+		{Name: "remark_5", Type: "string"}, {Name: "remark_6", Type: "string"},
+		{Name: "tenant_id", Type: "string", Required: true},
+		{Name: "order_status", Type: "string"},
+	}
+	kept := selectCompactD1Fields(fields, 6)
+	joined := ""
+	for _, f := range kept {
+		joined += f.Name + ","
+	}
+	if !strings.Contains(joined, "tenant_id") || !strings.Contains(joined, "order_status") {
+		t.Fatalf("大规模 D1 字段裁剪应优先保留 tenant_id 与 order_status，实际：%s", joined)
+	}
+}
+
+func TestGinCodeGoPythonParityAndEdgeCases(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 不可用，跳过跨语言一致性校验")
+	}
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vgScript := filepath.Join(repoRoot, ".agents/skills/pbc-ddd-architect/scripts/validate_gincode.py")
+	vcScript := filepath.Join(repoRoot, ".agents/skills/pbc-ddd-architect/scripts/validate_contract.py")
+	schemaPath := filepath.Join(repoRoot, "docs/ad-design-model-v2.schema.json")
+	tmpDir := t.TempDir()
+
+	// P1-2：给 apis[0] 与 events[0] 注入 ADMeta 全部 6 个字段后 validate_contract.py 必须通过。
+	cMeta := ginCodeBaseContract(1, 1)
+	cMeta.APIs[0].ADMeta = ADMeta{
+		Provenance: ADProvenanceSourceFact, Confidence: 0.95, DecisionStatus: ADDecisionConfirmed,
+		Source: &ADSourceLoc{File: "brd.md", LineStart: 10, LineEnd: 12}, ConfirmedBy: "PA", ConfirmedAt: "2026-12-23T12:00:00Z",
+	}
+	cMeta.Events[0].ADMeta = cMeta.APIs[0].ADMeta
+	metaPath := filepath.Join(tmpDir, "meta-contract.json")
+	rawMeta, _ := json.MarshalIndent(cMeta, "", "  ")
+	if err := os.WriteFile(metaPath, rawMeta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(py, "-I", vcScript, metaPath, schemaPath).CombinedOutput(); err != nil {
+		t.Fatalf("带 ADMeta 的 apis/events 必须通过 validate_contract.py：%v\n%s", err, out)
+	}
+
+	type pyResult struct {
+		Status string `json:"status"`
+		Issues []struct {
+			Code     string `json:"code"`
+			Severity string `json:"severity"`
+			Path     string `json:"path"`
+		} `json:"issues"`
+	}
+	runBoth := func(name string, c ADContract, profJSON []byte) (GinCodeValidationResult, pyResult) {
+		t.Helper()
+		var prof GinCodeProfile
+		if err := json.Unmarshal(profJSON, &prof); err != nil {
+			t.Fatalf("[%s] unmarshal profile: %v", name, err)
+		}
+		goRes := ValidateGinCodeProfile(c, prof)
+		cPath := filepath.Join(tmpDir, name+"-c.json")
+		pPath := filepath.Join(tmpDir, name+"-p.json")
+		cb, _ := json.MarshalIndent(c, "", "  ")
+		_ = os.WriteFile(cPath, cb, 0o644)
+		_ = os.WriteFile(pPath, profJSON, 0o644)
+		cmd := exec.Command(py, "-I", vgScript, cPath, pPath, schemaPath)
+		stdout, _ := cmd.Output()
+		var pyRes pyResult
+		if err := json.Unmarshal(stdout, &pyRes); err != nil {
+			t.Fatalf("[%s] validate_gincode.py stdout 必须为纯净 JSON：%v\nstdout=%s", name, err, stdout)
+		}
+		if goRes.Status != pyRes.Status {
+			t.Fatalf("[%s] Go(%s) 与 Python(%s) 状态不一致\nGo=%+v\nPy=%+v", name, goRes.Status, pyRes.Status, goRes.Issues, pyRes.Issues)
+		}
+		goCodes := make([]string, 0, len(goRes.Issues))
+		for _, is := range goRes.Issues {
+			goCodes = append(goCodes, is.Code+"@"+is.Path)
+		}
+		pyCodes := make([]string, 0, len(pyRes.Issues))
+		for _, is := range pyRes.Issues {
+			pyCodes = append(pyCodes, is.Code+"@"+is.Path)
+		}
+		sort.Strings(goCodes)
+		sort.Strings(pyCodes)
+		if strings.Join(goCodes, ",") != strings.Join(pyCodes, ",") {
+			t.Fatalf("[%s] Go 与 Python 诊断不一致：\nGo=%v\nPy=%v", name, goCodes, pyCodes)
+		}
+		return goRes, pyRes
+	}
+
+	c1 := ginCodeBaseContract(1, 1)
+	baseProf := DeriveGinCodeProfile(c1, GinCodeEBC{ID: "EBC-001", Name: "验收", Value: "完工验收"})
+	baseRaw, _ := json.Marshal(baseProf)
+
+	// 1. limits 显式为 0 及 preferredComponentsPerPbc=99：双侧必报 GINCODE_LIMIT_MUTATED
+	var m map[string]any
+	_ = json.Unmarshal(baseRaw, &m)
+	m["limits"] = map[string]any{"maxPbcsPerProject": 0, "preferredComponentsPerPbc": 99, "maxComponentsPerPbc": 0}
+	mutRaw, _ := json.Marshal(m)
+	goRes, _ := runBoth("limits-mutated", c1, mutRaw)
+	if goRes.Status != "block" || len(goRes.Issues) != 3 {
+		t.Fatalf("limits 全部篡改应触发 3 条 GINCODE_LIMIT_MUTATED，实际 %+v", goRes.Issues)
+	}
+
+	// 2. 省略 scope：双侧必报 GINCODE_SCOPE_INVALID
+	_ = json.Unmarshal(baseRaw, &m)
+	delete(m, "scope")
+	noScopeRaw, _ := json.Marshal(m)
+	runBoth("scope-missing", c1, noScopeRaw)
+
+	// 3. 空白字符串（ebc.name / rationale 走完整 CLI，ownerPbcId="   " 走 validate_profile 单元对比，
+	//    因 contract schema 的 id 正则本身已在 schema 层拦住 "   "）：双侧诊断码一致。
+	_ = json.Unmarshal(baseRaw, &m)
+	m["ebc"] = map[string]any{"id": "EBC-001", "name": "   ", "value": "完工验收"}
+	m["pbcChecks"] = []any{map[string]any{"pbcId": "PBC-001", "componentCount": 1, "level": "preferred", "rationale": "   "}}
+	blankRaw, _ := json.Marshal(m)
+	runBoth("whitespace-profile", c1, blankRaw)
+
+	cBlankOwner := ginCodeBaseContract(1, 1)
+	cBlankOwner.Components[0].OwnerPBCID = "   "
+	goBlankOwner := ValidateGinCodeProfile(cBlankOwner, baseProf)
+	pyBlankCmd := exec.Command(py, "-I", "-c",
+		"import importlib.util,json,sys; spec=importlib.util.spec_from_file_location('vg',sys.argv[1]); mod=importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); st,iss,_=mod.validate_profile(json.loads(sys.argv[2]),json.loads(sys.argv[3])); print(json.dumps({'status':st,'issues':iss}))",
+		vgScript, func() string { b, _ := json.Marshal(cBlankOwner); return string(b) }(), string(baseRaw))
+	pyBlankOut, err := pyBlankCmd.Output()
+	if err != nil {
+		t.Fatalf("调用 Python validate_profile 失败：%v", err)
+	}
+	var pyBlankRes pyResult
+	if err := json.Unmarshal(pyBlankOut, &pyBlankRes); err != nil {
+		t.Fatalf("解析 Python validate_profile 输出失败：%v", err)
+	}
+	goBlankCodes, pyBlankCodes := []string{}, []string{}
+	for _, is := range goBlankOwner.Issues {
+		goBlankCodes = append(goBlankCodes, is.Code+"@"+is.Path)
+	}
+	for _, is := range pyBlankRes.Issues {
+		pyBlankCodes = append(pyBlankCodes, is.Code+"@"+is.Path)
+	}
+	sort.Strings(goBlankCodes)
+	sort.Strings(pyBlankCodes)
+	if strings.Join(goBlankCodes, ",") != strings.Join(pyBlankCodes, ",") {
+		t.Fatalf("[whitespace-owner] Go 与 Python 诊断不一致：\nGo=%v\nPy=%v", goBlankCodes, pyBlankCodes)
+	}
+
+	// 4. 重复 PBC ID：DeriveGinCodeProfile 去重且双侧诊断一致
+	cDup := ginCodeBaseContract(1, 1)
+	cDup.PBCs = append(cDup.PBCs, cDup.PBCs[0])
+	dupProf := DeriveGinCodeProfile(cDup, GinCodeEBC{ID: "EBC-001", Name: "验收", Value: "完工验收"})
+	if len(dupProf.PBCChecks) != 1 {
+		t.Fatalf("重复 PBC ID 不应生成重复 pbcChecks，实际 %d", len(dupProf.PBCChecks))
+	}
+	dupRaw, _ := json.Marshal(dupProf)
+	runBoth("dup-pbc-id", cDup, dupRaw)
+
+	// 5. 多 PBC 纯事件驱动（EDA）：无 east_west API，但有跨 PBC 事件 + sync_async 决策 -> 双侧 pass！
+	cEDA := ginCodeBaseContract(2, 1)
+	cEDA.APIs = cEDA.APIs[:1]
+	cEDA.APISpecs = cEDA.APISpecs[:1]
+	cEDA.Events = []ADEvent{{ID: "EVT-001", Topic: "acceptance.submitted", Direction: "pub", ProducerPBCID: "PBC-001", Consumers: []string{"PBC-002"}}}
+	cEDA.EventSpecs = []ADEventSpec{{ID: "ESPC-001", Topic: "acceptance.submitted", Direction: "pub", ProducerPBCID: "PBC-001", OwnerComponentID: "CMP-001", ConsumerPBCIDs: []string{"PBC-002"}}}
+	cEDA.Decisions = []ADDecision{{ID: "ADR-001", Title: "跨 PBC 异步事件协同", Kind: ADDecisionKindSyncAsync, Status: ADDecisionStatusAccepted, Affects: []string{"PBC-001", "PBC-002"}}}
+	edaProf := DeriveGinCodeProfile(cEDA, GinCodeEBC{ID: "EBC-001", Name: "EDA系统", Value: "事件驱动协作"})
+	edaRaw, _ := json.Marshal(edaProf)
+	edaGo, _ := runBoth("multi-pbc-eda", cEDA, edaRaw)
+	if edaGo.Status != "pass" || !edaGo.ActualDimensions["i"] {
+		t.Fatalf("多 PBC 纯 EDA（跨 PBC 事件 + sync_async）应通过并满足 i 维：%+v", edaGo)
+	}
+
+	// 6. 单 PBC 纯同步极简系统：无事件 + sync_async 决策 + dimensionWaivers.e -> 双侧 pass；
+	//    若伪造 dimensions.e=true 仍双侧阻断 GINCODE_DIMENSION_UNBACKED！
+	cSync := ginCodeBaseContract(1, 1)
+	cSync.Events = nil
+	cSync.EventSpecs = nil
+	cSync.Decisions = []ADDecision{{ID: "ADR-001", Title: "纯同步架构", Kind: ADDecisionKindSyncAsync, Status: ADDecisionStatusAccepted, Affects: []string{"PBC-001"}}}
+	syncProf := DeriveGinCodeProfile(cSync, GinCodeEBC{ID: "EBC-001", Name: "同步系统", Value: "单 PBC 纯同步"})
+	syncRaw, _ := json.Marshal(syncProf)
+	syncGo, _ := runBoth("single-pbc-sync-waived", cSync, syncRaw)
+	if syncGo.Status != "pass" || syncProf.DimensionWaivers["e"] == "" {
+		t.Fatalf("单 PBC 纯同步（含 sync_async 决策与 e 豁免）应通过：%+v", syncGo)
+	}
+	syncProf.Dimensions["e"] = true
+	fakeSyncRaw, _ := json.Marshal(syncProf)
+	fakeGo, _ := runBoth("single-pbc-sync-unbacked", cSync, fakeSyncRaw)
+	if fakeGo.Status != "block" {
+		t.Fatalf("无事件却声明 dimensions.e=true 必须阻断 GINCODE_DIMENSION_UNBACKED：%+v", fakeGo)
+	}
+
+	// 7. P2-5：validate_contract.py 失败时，validate_gincode.py 的 stdout 仍必须是纯净 JSON（文本输出走 stderr）。
+	badCPath := filepath.Join(tmpDir, "bad-contract.json")
+	_ = os.WriteFile(badCPath, []byte(`{"schemaVersion":2,"apis":[{"method":"GET"}]}`), 0o644)
+	badPPath := filepath.Join(tmpDir, "bad-profile.json")
+	_ = os.WriteFile(badPPath, baseRaw, 0o644)
+	badCmd := exec.Command(py, "-I", vgScript, badCPath, badPPath, schemaPath)
+	badStdout, _ := badCmd.Output()
+	var badPy pyResult
+	if err := json.Unmarshal(badStdout, &badPy); err != nil || badPy.Status != "block" {
+		t.Fatalf("契约不合法时 validate_gincode.py stdout 仍必须为纯净 JSON：err=%v stdout=%s", err, badStdout)
 	}
 }

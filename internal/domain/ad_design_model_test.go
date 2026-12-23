@@ -583,20 +583,66 @@ func TestADDesignViewSchemaMatchesDocument(t *testing.T) {
 		}
 	}
 
-	// 同时核对关键嵌套对象（$defs）与 Go 结构体字段同步，避免再次出现 Go 新增字段后
-	// docs/ad-design-model-v2.schema.json 遗漏导致 validate_contract.py / validate_gincode.py 失败。
+	// 同时核对全部 49 个对象型 $defs 与 Go 结构体字段一一同步，任何新增或遗漏字段都会立即报红，
+	// 避免再次出现 Go 新增字段后 docs/ad-design-model-v2.schema.json 遗漏导致 validate_contract.py 失败。
 	nested := map[string]reflect.Type{
-		"aggregate":       reflect.TypeOf(ADAggregate{}),
-		"aggregateEntity": reflect.TypeOf(ADAggregateEntity{}),
-		"valueObject":     reflect.TypeOf(ADValueObject{}),
-		"constraint":      reflect.TypeOf(ADConstraint{}),
-		"decision":        reflect.TypeOf(ADDecision{}),
-		"decisionOption":  reflect.TypeOf(ADDecisionOption{}),
-		"pbc":             reflect.TypeOf(ADPBC{}),
-		"table":           reflect.TypeOf(ADTable{}),
-		"apiSpec":         reflect.TypeOf(ADAPISpec{}),
-		"eventSpec":       reflect.TypeOf(ADEventSpec{}),
-		"traceLink":       reflect.TypeOf(ADTraceLink{}),
+		"acceptanceScenario": reflect.TypeOf(ADAcceptanceScenario{}),
+		"activityFlow":       reflect.TypeOf(ADActivityFlow{}),
+		"actor":              reflect.TypeOf(ADActor{}),
+		"aggregate":          reflect.TypeOf(ADAggregate{}),
+		"aggregateEntity":    reflect.TypeOf(ADAggregateEntity{}),
+		"api":                reflect.TypeOf(ADAPI{}),
+		"apiSpec":            reflect.TypeOf(ADAPISpec{}),
+		"atWaiver":           reflect.TypeOf(ATWaiver{}),
+		"boundedContext":     reflect.TypeOf(ADBoundedContext{}),
+		"businessRule":       reflect.TypeOf(ADBusinessRule{}),
+		"column":             reflect.TypeOf(ADColumn{}),
+		"command":            reflect.TypeOf(ADCommand{}),
+		"component":          reflect.TypeOf(ADComponent{}),
+		"concept":            reflect.TypeOf(ADConcept{}),
+		"conceptRelation":    reflect.TypeOf(ADConceptRelation{}),
+		"constraint":         reflect.TypeOf(ADConstraint{}),
+		"contextMapping":     reflect.TypeOf(ADContextMapping{}),
+		"datastore":          reflect.TypeOf(ADDatastore{}),
+		"decision":           reflect.TypeOf(ADDecision{}),
+		"decisionOption":     reflect.TypeOf(ADDecisionOption{}),
+		"dependency":         reflect.TypeOf(ADDependency{}),
+		"deployment":         reflect.TypeOf(ADDeployment{}),
+		"domain":             reflect.TypeOf(ADDomain{}),
+		"domainEvent":        reflect.TypeOf(ADDomainEvent{}),
+		"domainService":      reflect.TypeOf(ADDomainService{}),
+		"entity":             reflect.TypeOf(ADEntity{}),
+		"event":              reflect.TypeOf(ADEvent{}),
+		"eventSpec":          reflect.TypeOf(ADEventSpec{}),
+		"field":              reflect.TypeOf(ADField{}),
+		"index":              reflect.TypeOf(ADIndex{}),
+		"invariant":          reflect.TypeOf(ADInvariant{}),
+		"meta":               reflect.TypeOf(ADMeta{}),
+		"middleware":         reflect.TypeOf(ADMiddleware{}),
+		"migration":          reflect.TypeOf(ADMigration{}),
+		"openQuestion":       reflect.TypeOf(ADOpenQuestion{}),
+		"pbc":                reflect.TypeOf(ADPBC{}),
+		"pbcSequence":        reflect.TypeOf(ADPBCSequence{}),
+		"relation":           reflect.TypeOf(ADRelation{}),
+		"requirement":        reflect.TypeOf(ADRequirement{}),
+		"scenario":           reflect.TypeOf(ADScenario{}),
+		"sequenceMessage":    reflect.TypeOf(ADSequenceMessage{}),
+		"sourceLoc":          reflect.TypeOf(ADSourceLoc{}),
+		"stateTransition":    reflect.TypeOf(ADStateTransition{}),
+		"subdomain":          reflect.TypeOf(ADSubdomain{}),
+		"systemSequence":     reflect.TypeOf(ADSystemSequence{}),
+		"table":              reflect.TypeOf(ADTable{}),
+		"traceLink":          reflect.TypeOf(ADTraceLink{}),
+		"useCase":            reflect.TypeOf(ADUseCase{}),
+		"valueObject":        reflect.TypeOf(ADValueObject{}),
+	}
+	for defName, def := range schema.Defs {
+		if len(def.Properties) == 0 {
+			continue
+		}
+		if _, ok := nested[defName]; !ok {
+			t.Fatalf("schema 新增了对象 $defs.%s，但未在 TestADDesignViewSchemaMatchesDocument 中登记 Go 结构体映射", defName)
+		}
 	}
 	for defName, typ := range nested {
 		def, ok := schema.Defs[defName]

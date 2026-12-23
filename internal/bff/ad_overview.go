@@ -164,8 +164,7 @@ func (s *Server) adProjectOverview(w http.ResponseWriter, r *http.Request, c req
 		},
 	}
 	if doneRun := adFindDoneSnapshotRun(runs, ""); doneRun != nil && doneRun.Design != nil && len(doneRun.Design.PBCs) > 0 {
-		prof := domain.DeriveGinCodeProfile(*doneRun.Design, domain.GinCodeEBC{ID: "EBC-001", Name: proj})
-		resp["gincode"] = domain.ValidateGinCodeProfile(*doneRun.Design, prof)
+		resp["gincode"] = domain.EvaluateADContractGinCode(*doneRun.Design, domain.GinCodeEBC{ID: "EBC-001", Name: proj})
 	}
 	writeJSON(w, http.StatusOK, resp)
 	return nil

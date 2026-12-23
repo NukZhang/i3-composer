@@ -82,16 +82,17 @@ type GinCodePBCCheck struct {
 
 // GinCodeProfile 对应 gincode-profile.json（schemaVersion=gincode-profile/v1）。
 type GinCodeProfile struct {
-	SchemaVersion string            `json:"schemaVersion"`
-	Scope         string            `json:"scope"`
-	EBC           GinCodeEBC        `json:"ebc"`
-	EBCs          []GinCodeEBC      `json:"ebcs,omitempty"`
-	Limits        GinCodeLimits     `json:"limits"`
-	Counts        GinCodeCounts     `json:"counts"`
-	PBCChecks     []GinCodePBCCheck `json:"pbcChecks"`
-	Dimensions    map[string]bool   `json:"dimensions"`
-	Status        string            `json:"status"` // pass | confirm | block
-	OpenQuestions []string          `json:"openQuestions"`
+	SchemaVersion    string            `json:"schemaVersion"`
+	Scope            string            `json:"scope"`
+	EBC              GinCodeEBC        `json:"ebc"`
+	EBCs             []GinCodeEBC      `json:"ebcs,omitempty"`
+	Limits           GinCodeLimits     `json:"limits"`
+	Counts           GinCodeCounts     `json:"counts"`
+	PBCChecks        []GinCodePBCCheck `json:"pbcChecks"`
+	Dimensions       map[string]bool   `json:"dimensions"`
+	DimensionWaivers map[string]string `json:"dimensionWaivers,omitempty"`
+	Status           string            `json:"status"` // pass | confirm | block
+	OpenQuestions    []string          `json:"openQuestions"`
 }
 
 // GinCodeValidationResult 是 GinCode 门禁的完整结构化结果。
@@ -129,8 +130,83 @@ func IsGinCodeDeliveryComponent(c ADComponent) bool {
 	return true
 }
 
+// adUniquePBCIDs 返回去重、去空白并按字典序排列的有效 PBC ID 集合。
+func adUniquePBCIDs(c ADContract) ([]string, map[string]bool) {
+	pbcSet := map[string]bool{}
+	pbcIDs := make([]string, 0, len(c.PBCs))
+	for _, p := range c.PBCs {
+		id := strings.TrimSpace(p.ID)
+		if id == "" || pbcSet[id] {
+			continue
+		}
+		pbcSet[id] = true
+		pbcIDs = append(pbcIDs, id)
+	}
+	sort.Strings(pbcIDs)
+	return pbcIDs, pbcSet
+}
+
+// adHasCrossPBCEvent 判断契约中是否存在跨 PBC 协作事件（生产者与消费者归属不同 PBC）。
+func adHasCrossPBCEvent(c ADContract, pbcSet map[string]bool) bool {
+	topicPBCs := map[string]map[string]bool{}
+	recordTopic := func(topic, pbcID string) bool {
+		t := strings.TrimSpace(topic)
+		p := strings.TrimSpace(pbcID)
+		if t == "" || p == "" || !pbcSet[p] {
+			return false
+		}
+		if topicPBCs[t] == nil {
+			topicPBCs[t] = map[string]bool{}
+		}
+		topicPBCs[t][p] = true
+		return len(topicPBCs[t]) >= 2
+	}
+	for _, e := range c.Events {
+		prod := strings.TrimSpace(e.ProducerPBCID)
+		if recordTopic(e.Topic, prod) {
+			return true
+		}
+		for _, cons := range e.Consumers {
+			cp := strings.TrimSpace(cons)
+			if pbcSet[cp] && prod != "" && cp != prod {
+				return true
+			}
+			if recordTopic(e.Topic, cp) {
+				return true
+			}
+		}
+	}
+	for _, es := range c.EventSpecs {
+		prod := strings.TrimSpace(es.ProducerPBCID)
+		if recordTopic(es.Topic, prod) {
+			return true
+		}
+		for _, cons := range es.ConsumerPBCIDs {
+			cp := strings.TrimSpace(cons)
+			if pbcSet[cp] && prod != "" && cp != prod {
+				return true
+			}
+			if recordTopic(es.Topic, cp) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// adHasSyncAsyncDecision 判断契约是否记录了显式的 sync_async 同步/异步决策。
+func adHasSyncAsyncDecision(c ADContract) bool {
+	for _, d := range c.Decisions {
+		if strings.TrimSpace(d.Kind) == ADDecisionKindSyncAsync {
+			return true
+		}
+	}
+	return false
+}
+
 // EvaluateGinCodeDimensions 直接基于 ADContract 真实结构判定 GinCode 七维（G/i/n/C/o/d/e）是否具备实体支撑。
 func EvaluateGinCodeDimensions(c ADContract) map[string]bool {
+	pbcIDs, pbcSet := adUniquePBCIDs(c)
 	deliveryComps := 0
 	for _, comp := range c.Components {
 		if IsGinCodeDeliveryComponent(comp) {
@@ -166,23 +242,18 @@ func EvaluateGinCodeDimensions(c ADContract) map[string]bool {
 		}
 	}
 	hasEvents := len(c.Events) > 0 || len(c.EventSpecs) > 0 || hasAggEvents
-	hasSyncAsyncDecision := false
-	for _, d := range c.Decisions {
-		if strings.TrimSpace(d.Kind) == ADDecisionKindSyncAsync {
-			hasSyncAsyncDecision = true
-			break
-		}
-	}
+	hasSyncAsyncDecision := adHasSyncAsyncDecision(c)
+	hasCrossPBCEvent := adHasCrossPBCEvent(c, pbcSet)
 	// 维度 i（Interservice）：
-	// - 多 PBC 项目（len(pbcs) >= 2）必须存在显式东西向接口（east_west）；
-	// - 单 PBC 项目（len(pbcs) <= 1）无内部第二个 PBC，有 east_west 接口、或有跨边界事件/同步异步决策即视为已交代。
-	interserviceOK := hasEW
-	if !interserviceOK && len(c.PBCs) <= 1 && (hasEvents || hasSyncAsyncDecision) {
-		interserviceOK = true
-	}
+	// - 有显式东西向接口（east_west）；
+	// - 或多 PBC 纯事件驱动（EDA）场景：存在跨 PBC 协作事件且有显式 sync_async 决策；
+	// - 或单 PBC 场景（len(pbcIDs) <= 1）：存在跨边界事件或显式 sync_async 决策。
+	interserviceOK := hasEW ||
+		(len(pbcIDs) >= 2 && hasCrossPBCEvent && hasSyncAsyncDecision) ||
+		(len(pbcIDs) <= 1 && (hasEvents || hasSyncAsyncDecision))
 
 	return map[string]bool{
-		"G": len(c.PBCs) > 0 && deliveryComps > 0 && (len(c.Deployments) > 0 || len(c.Domains) > 0 || len(c.BoundedContexts) > 0),
+		"G": len(pbcIDs) > 0 && deliveryComps > 0 && (len(c.Deployments) > 0 || len(c.Domains) > 0 || len(c.BoundedContexts) > 0),
 		"i": interserviceOK,
 		"n": hasNS,
 		"C": len(c.Aggregates) > 0 && (len(c.Concepts) > 0 || hasAggInvariants),
@@ -192,8 +263,8 @@ func EvaluateGinCodeDimensions(c ADContract) map[string]bool {
 	}
 }
 
-// DeriveGinCodeProfile 从 ADContract 确定性派生一份 gincode-profile/v1 摘要。
-func DeriveGinCodeProfile(c ADContract, ebc GinCodeEBC) GinCodeProfile {
+// buildGinCodeProfile 按 ADContract 确定性组装尚未执行状态回填的 gincode-profile/v1 结构体。
+func buildGinCodeProfile(c ADContract, ebc GinCodeEBC) GinCodeProfile {
 	if strings.TrimSpace(ebc.ID) == "" {
 		ebc.ID = "EBC-001"
 	}
@@ -212,7 +283,7 @@ func DeriveGinCodeProfile(c ADContract, ebc GinCodeEBC) GinCodeProfile {
 		}
 	}
 
-	pbcIDs := make([]string, 0, len(c.PBCs))
+	pbcIDs, _ := adUniquePBCIDs(c)
 	pbcNames := map[string]string{}
 	pbcResp := map[string]string{}
 	for _, p := range c.PBCs {
@@ -220,11 +291,11 @@ func DeriveGinCodeProfile(c ADContract, ebc GinCodeEBC) GinCodeProfile {
 		if id == "" {
 			continue
 		}
-		pbcIDs = append(pbcIDs, id)
-		pbcNames[id] = strings.TrimSpace(p.Name)
-		pbcResp[id] = strings.TrimSpace(p.Responsibility)
+		if _, seen := pbcNames[id]; !seen {
+			pbcNames[id] = strings.TrimSpace(p.Name)
+			pbcResp[id] = strings.TrimSpace(p.Responsibility)
+		}
 	}
-	sort.Strings(pbcIDs)
 
 	compCounts := map[string]int{}
 	for _, id := range pbcIDs {
@@ -259,6 +330,17 @@ func DeriveGinCodeProfile(c ADContract, ebc GinCodeEBC) GinCodeProfile {
 	}
 
 	dims := EvaluateGinCodeDimensions(c)
+	var waivers map[string]string
+	if len(pbcIDs) <= 1 && adHasSyncAsyncDecision(c) {
+		for _, d := range []string{"i", "e"} {
+			if !dims[d] {
+				if waivers == nil {
+					waivers = map[string]string{}
+				}
+				waivers[d] = "单 PBC 同步能力且已登记 sync_async 决策，暂不涉及该异步/跨服务维度"
+			}
+		}
+	}
 	oqs := make([]string, 0)
 	for _, oq := range c.OpenQuestions {
 		if q := strings.TrimSpace(oq.Question); q != "" {
@@ -266,7 +348,7 @@ func DeriveGinCodeProfile(c ADContract, ebc GinCodeEBC) GinCodeProfile {
 		}
 	}
 
-	prof := GinCodeProfile{
+	return GinCodeProfile{
 		SchemaVersion: GinCodeProfileSchemaVersion,
 		Scope:         GinCodeScopeProject,
 		EBC:           ebc,
@@ -279,13 +361,21 @@ func DeriveGinCodeProfile(c ADContract, ebc GinCodeEBC) GinCodeProfile {
 			PBCs:            len(c.PBCs),
 			ComponentsByPBC: compCounts,
 		},
-		PBCChecks:     checks,
-		Dimensions:    dims,
-		OpenQuestions: oqs,
+		PBCChecks:        checks,
+		Dimensions:       dims,
+		DimensionWaivers: waivers,
+		OpenQuestions:    oqs,
 	}
-	res := ValidateGinCodeProfile(c, prof)
-	prof.Status = res.Status
-	return prof
+}
+
+// EvaluateADContractGinCode 单次派生并校验 ADContract 的 GinCode 门禁，避免重复执行 ValidateGinCodeProfile。
+func EvaluateADContractGinCode(c ADContract, ebc GinCodeEBC) GinCodeValidationResult {
+	return ValidateGinCodeProfile(c, buildGinCodeProfile(c, ebc))
+}
+
+// DeriveGinCodeProfile 从 ADContract 确定性派生一份 gincode-profile/v1 摘要。
+func DeriveGinCodeProfile(c ADContract, ebc GinCodeEBC) GinCodeProfile {
+	return EvaluateADContractGinCode(c, ebc).Profile
 }
 
 // ValidateGinCodeProfile 按 1.1.1 规模门禁与七维真实内容交叉核验校验 profile 与 ADContract。
@@ -320,13 +410,17 @@ func ValidateGinCodeProfile(c ADContract, p GinCodeProfile) GinCodeValidationRes
 		add(CodeEBCProjectMultiple, ADSeverityBlock, "ebcs",
 			"一次设计运行只能有一个 EBC；多个产品领域应拆分设计范围", "移除多余 EBC 并拆成独立运行")
 	}
-	if p.Limits.MaxPBCsPerProject != 0 && p.Limits.MaxPBCsPerProject != GinCodeMaxPBCsPerProject {
+	if p.Limits.MaxPBCsPerProject != GinCodeMaxPBCsPerProject {
 		add(CodeGinCodeLimitMutated, ADSeverityBlock, "limits.maxPbcsPerProject",
-			"项目 PBC 上限固定为 5，不能由模型自行放宽", "保持 maxPbcsPerProject=5")
+			"项目 PBC 上限固定为 5，不能由模型自行放宽或置零", "保持 maxPbcsPerProject=5")
 	}
-	if p.Limits.MaxComponentsPerPBC != 0 && p.Limits.MaxComponentsPerPBC != GinCodeMaxComponentsPerPBC {
+	if p.Limits.PreferredComponentsPerPBC != GinCodePreferredComponentsPerPBC {
+		add(CodeGinCodeLimitMutated, ADSeverityBlock, "limits.preferredComponentsPerPbc",
+			"PBC 首选交付组件上限固定为 4，不能由模型自行放宽或置零", "保持 preferredComponentsPerPbc=4")
+	}
+	if p.Limits.MaxComponentsPerPBC != GinCodeMaxComponentsPerPBC {
 		add(CodeGinCodeLimitMutated, ADSeverityBlock, "limits.maxComponentsPerPbc",
-			"PBC 交付组件上限固定为 9，不能由模型自行放宽", "保持 maxComponentsPerPbc=9")
+			"PBC 交付组件上限固定为 9，不能由模型自行放宽或置零", "保持 maxComponentsPerPbc=9")
 	}
 
 	// 1. PBC 数量规模门禁
@@ -349,10 +443,16 @@ func ValidateGinCodeProfile(c ADContract, p GinCodeProfile) GinCodeValidationRes
 	}
 
 	// 4. 七维声明与 ADContract 真实内容交叉核验
+	// 单 PBC 且存在显式 sync_async 决策时，允许通过 dimensionWaivers["i"/"e"] 书面豁免不适用维度，
+	// 避免极简同步单 PBC 陷入缺少维度与未实证自声明的双重死锁；若自声明 true 但无实证仍一律阻断。
 	actualDims := EvaluateGinCodeDimensions(c)
+	canWaiveSinglePBC := len(pbcIDs) <= 1 && adHasSyncAsyncDecision(c)
 	missingDims := []string{}
 	for _, d := range ginCodeDimensionOrder {
 		if !p.Dimensions[d] {
+			if canWaiveSinglePBC && (d == "i" || d == "e") && strings.TrimSpace(p.DimensionWaivers[d]) != "" {
+				continue
+			}
 			missingDims = append(missingDims, d)
 		} else if !actualDims[d] {
 			add(CodeGinCodeDimensionUnbacked, ADSeverityBlock, "dimensions."+d,
@@ -389,9 +489,10 @@ func ValidateGinCodeProfile(c ADContract, p GinCodeProfile) GinCodeValidationRes
 				"PBC 检查必须说明为什么保持当前边界和组件数量", "填写边界与组件拆分理由", pid)
 		}
 		wantLevel := GinCodeComponentLevel(cnt)
-		switch chk.Level {
+		chkLevel := strings.TrimSpace(chk.Level)
+		switch chkLevel {
 		case "preferred", "review", "confirm", "block":
-			if chk.Level != wantLevel {
+			if chkLevel != wantLevel {
 				add(CodeGinCodePBCCheckIncomplete, ADSeverityBlock, fmt.Sprintf("pbcChecks[%s].level", pid),
 					fmt.Sprintf("PBC 有 %d 个组件时 level 应为 %s", cnt, wantLevel),
 					"按 1-4=preferred、5=review、6-9=confirm、0或>=10=block 修正 level", pid)
@@ -541,22 +642,22 @@ func ValidateADContractGinCodeStage(stage string, c ADContract) []DesignIssue {
 		compIssues, _, _ := adValidateGinCodeComponents(c)
 		out = append(out, compIssues...)
 		// 仅当存在完整多块设计（有表、有接口）时核对七维闭合，避免对半成品误报。
-		dims := EvaluateGinCodeDimensions(c)
-		missing := []string{}
-		for _, d := range ginCodeDimensionOrder {
-			if !dims[d] {
-				missing = append(missing, d)
+		if len(c.Tables) > 0 && len(c.APIs) > 0 {
+			dims := EvaluateGinCodeDimensions(c)
+			missing := []string{}
+			for _, d := range ginCodeDimensionOrder {
+				if !dims[d] {
+					missing = append(missing, d)
+				}
 			}
-		}
-		if len(missing) > 0 {
-			// 在阶段 D 时尚未生成 useCases/activityFlows，若仅因系统时序/PBC 时序为空导致 o 缺失才提示；
-			// 其余缺失维度（G/i/n/C/d/e）作为 warn 提示，避免破坏既有极简单测夹具。
-			out = append(out, DesignIssue{
-				Code: CodeGinCodeDimensionMissing, Path: "gincode.dimensions",
-				Severity: ADSeverityWarn,
-				Text:     "GinCode 七维尚未完全闭合，缺少维度：" + strings.Join(missing, ", "),
-				Hint:     "确认架构全景(G)、东西向(i)、南北向(n)、领域概念(C)、编排时序(o)、物理数据(d)、领域事件(e)均具备真实设计对象",
-			})
+			if len(missing) > 0 {
+				out = append(out, DesignIssue{
+					Code: CodeGinCodeDimensionMissing, Path: "gincode.dimensions",
+					Severity: ADSeverityWarn,
+					Text:     "GinCode 七维尚未完全闭合，缺少维度：" + strings.Join(missing, ", "),
+					Hint:     "确认架构全景(G)、东西向(i)、南北向(n)、领域概念(C)、编排时序(o)、物理数据(d)、领域事件(e)均具备真实设计对象",
+				})
+			}
 		}
 		return out
 	}
