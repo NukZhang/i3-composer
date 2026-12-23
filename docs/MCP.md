@@ -6,7 +6,7 @@ WorkBuddy 侧的配置步骤、安全边界，以及**没做**的部分。
 配套代码：
 
 - `internal/mcp/mcp.go` —— 协议层（JSON-RPC 2.0、握手、工具名片、错误码）。只依赖一个 `Service` 接口，能单独测。
-- `internal/bff/mcp.go` —— 鉴权、令牌生命周期、三个工具的实现（复用既有 BRD 读写路径）。
+- `internal/bff/mcp.go` —— 鉴权、令牌生命周期、五个工具的实现（复用既有 BRD 读写与模板校验路径）。
 - `internal/store/mcp_tokens.go` —— 令牌事实与投影（账本只落元数据，不含明文与摘要）。
 - `web/src/components/McpAccess.vue` + `web/src/mcpAccess.js` —— 配置页的「MCP 接入」区块与展示层纯函数。
 - `internal/bff/mcp_test.go`、`internal/mcp/mcp_test.go`、`web/test/mcpAccess.test.mjs` —— 单测。
@@ -20,11 +20,12 @@ WorkBuddy 侧的配置步骤、安全边界，以及**没做**的部分。
 客户机 WorkBuddy ──(出站 HTTP，Bearer 令牌)──▶ 服务器 锦程 POST /mcp
 ```
 
-WorkBuddy 支持自定义连接器：`~/.workbuddy/.mcp.json` 的 `mcpServers` 里可以加
+WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbuddy/mcp.json`（无前导点，对应 WorkBuddy「连接器 → 自定义连接器 → 添加 MCP」实际读取路径；项目级或插件级才使用 `.mcp.json`），其 `mcpServers` 里可以加
 `type: "http"` 的服务器，字段是 `url` 与普通键值对象 `headers: { "Authorization": "Bearer <令牌>" }`
-（已从 WorkBuddy 5.12.3 运行时核实：`hasStaticAuthorization` 通过 `headers.Authorization` 识别静态 Bearer 头，
+（已从 WorkBuddy 5.12.3 / 5.13.2 运行时核实：`hasStaticAuthorization` 通过 `headers.Authorization` 识别静态 Bearer 头，
 `StreamableHTTPClientTransport` 的 `normalizeHeaders` 仅接受键值对象或 `[k, v]` 二元组；
-数组格式 `[{name, value}]` 仅为其内部 ACP 协议类型，直接写入 `.mcp.json` 会导致静态鉴权失效或头解析异常）。
+数组格式 `[{name, value}]` 仅为其内部 ACP 协议类型，直接写入 `mcp.json` 会导致静态鉴权失效或头解析异常；
+首次添加该自定义 MCP 连接器后，需在 WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」界面点击「信任」确认才会启用工具）。
 因此**不需要分发任何客户端程序**。
 
 ## 二、协议与传输
@@ -256,7 +257,7 @@ WorkBuddy 支持自定义连接器：`~/.workbuddy/.mcp.json` 的 `mcpServers` �
 ## 六、WorkBuddy 侧配置步骤
 
 1. 在锦程「配置 · MCP 接入」里选好项目 → 「生成 MCP 访问令牌」→ 复制明文（只显示这一次）。
-2. 在客户机上编辑 `~/.workbuddy/.mcp.json`，在 `mcpServers` 里加：
+2. 在客户机上编辑 `~/.workbuddy/mcp.json`（WorkBuddy 桌面端「连接器 → 自定义连接器 → 添加 MCP」实际读取路径，无前导点；项目级或插件级才使用 `.mcp.json`），在 `mcpServers` 里加：
 
 ```json
 {
@@ -277,8 +278,8 @@ WorkBuddy 支持自定义连接器：`~/.workbuddy/.mcp.json` 的 `mcpServers` �
    - 配的是 `example.com` / `example.org` / `localhost` / `127.0.0.1` / `::1` 这类示例或本机地址：
      值照实显示（那是部署方配的，页面不自己换），旁边另标「示例 / 本机地址」并说明不能直接给客户机用。
    - **未配置 `I3_PUBLIC_URL`：显示「未配置对外地址」并点名这个环境变量**，不编一个地址出来。
-4. 重启 WorkBuddy（或重连 MCP），它会在握手时调 `initialize` → `notifications/initialized` → `tools/list`。
-5. 之后客户机上的 AI 即可读写该项目 BRD：列版本、取正文、提交草稿。
+4. 重启 WorkBuddy（或重连 MCP）；首次接入该自定义 MCP 连接器时，进入 WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」界面点击「信任」确认启用，它会在握手时调 `initialize` → `notifications/initialized` → `tools/list` 并载入 5 个工具。
+5. 之后客户机上的 AI 即可读写该项目 BRD：获取模板、模板体检、列版本、取正文、提交草稿。
 
 网络要求：客户机能出站访问服务器的 MCP 端点。若中间有反向代理，注意 `/mcp` 必须允许 POST 与
 `Authorization` 头，且不要缓冲长响应（本实现响应很短，一般无需调整）。

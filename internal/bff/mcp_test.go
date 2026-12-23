@@ -199,6 +199,9 @@ func TestMCPAuthFailuresAre401AndWriteNothing(t *testing.T) {
 	if out["error"] == nil {
 		t.Fatalf("401 也应是 JSON-RPC 错误对象：%v", out)
 	}
+	if msg, _ := out["error"].(map[string]any)["message"].(string); !strings.Contains(msg, "~/.workbuddy/mcp.json") {
+		t.Fatalf("无令牌 401 提示应指向 WorkBuddy 桌面端 ~/.workbuddy/mcp.json，实际：%q", msg)
+	}
 
 	// 2) 错令牌。
 	c.token = token + "x"

@@ -12,7 +12,7 @@ export function endpointState({ endpoint, publicUrl, publicUrlEnv, mcpPath } = {
   if (endpoint) {
     // 端点是部署方配的 I3_PUBLIC_URL 拼出来的，页面照实显示。若它落在 example.com /
     // example.org / 本机回环这类「一看就不是生产地址」的域上，另标一句：否则
-    // 人会把示例地址当成可用端点照抄进 .mcp.json，客户机上只会连不上。
+    // 人会把示例地址当成可用端点照抄进 ~/.workbuddy/mcp.json，客户机上只会连不上。
     const sample = isSampleEndpoint(endpoint);
     return {
       known: true,
@@ -63,7 +63,7 @@ export function tokenRowState(token) {
 
 // tokenPlainOnce 是一次生成/轮换之后的提示：明文只出现这一次。
 //
-// O 与 0、I 与 l 在等宽字体下几乎一样，人工把令牌抄进 .mcp.json 时容易错一位。
+// O 与 0、I 与 l 在等宽字体下几乎一样，人工把令牌抄进 ~/.workbuddy/mcp.json 时容易错一位。
 // 提示里直接点名「复制」而不是「照着抄」——错了只会得到 401，很难看出是抄错还是吊销。
 export function tokenPlainOnce(result) {
   if (!result || !result.token) return null;
@@ -82,11 +82,16 @@ export const MCP_DIRECTION_NOTE =
   'WorkBuddy 主动连到锦程：客户机上的 WorkBuddy 作为 MCP 客户端出站访问锦程的 MCP 端点，' +
   '服务器不读客户机文件、不要求客户机开入向端口；需客户机与服务器网络可达。';
 
-// configSnippet 给出可直接粘进 WorkBuddy ~/.workbuddy/.mcp.json 的片段。
+// MCP_CLIENT_SETUP_NOTE 说明 WorkBuddy 桌面端实际配置文件路径与首次「信任」授权步骤。
+export const MCP_CLIENT_SETUP_NOTE =
+  'WorkBuddy 桌面端用户级配置路径为 ~/.workbuddy/mcp.json（无前导点；项目级或插件级才使用 .mcp.json）。' +
+  '首次添加该自定义 MCP 连接器后，需在 WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」界面点击「信任」确认才会启用工具。';
+
+// configSnippet 给出可直接粘进 WorkBuddy ~/.workbuddy/mcp.json 的片段。
 // token 为空时用占位符——页面不应在「已经看不到明文」的时候假装能给出完整配置。
 export function configSnippet({ endpoint, token, mcpPath } = {}) {
   // 没配对外地址时不给任何带 scheme 的地址（连 https:// 都不写）：
-  // 写了就会有人直接粘进 .mcp.json，然后在客户机上得到一个连不上的端点。
+  // 写了就会有人直接粘进 ~/.workbuddy/mcp.json，然后在客户机上得到一个连不上的端点。
   const url = endpoint || `<配置 I3_PUBLIC_URL 后的域名>${mcpPath || '/mcp'}`;
   const auth = token ? `Bearer ${token}` : 'Bearer <MCP 访问令牌>';
   return JSON.stringify(

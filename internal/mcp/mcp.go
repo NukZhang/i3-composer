@@ -2,8 +2,10 @@
 //
 // 形态由 Gitee #IL367H 定：锦程部署在服务器，WorkBuddy 跑在客户机。服务器读不到
 // 客户机文件系统，也不能要求客户为每台机器开入向端口，所以方向倒过来——
-// **WorkBuddy 作为 MCP 客户端，经自定义连接器出站连到锦程**（`~/.workbuddy/.mcp.json`
-// 里 `type:"http"` 的服务器，字段 url 与键值对象 headers: {"Authorization": "Bearer ..."}）。
+// **WorkBuddy 作为 MCP 客户端，经自定义连接器出站连到锦程**（桌面端用户级配置位于
+// `~/.workbuddy/mcp.json`，项目级/插件级为 `.mcp.json`；配置 `type:"http"` 的服务器，
+// 字段为 url 与键值对象 headers: {"Authorization": "Bearer ..."}，首次接入需在
+// WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」点击「信任」确认启用）。
 //
 // 传输只做 streamable HTTP 的最小子集：JSON-RPC 2.0 走 HTTP POST，
 // Content-Type 与响应都是 application/json。不做 SSE、不做 Mcp-Session-Id：

@@ -8,6 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MCP_CLIENT_SETUP_NOTE,
   MCP_DIRECTION_NOTE,
   canManageTokens,
   canReadTokens,
@@ -110,6 +111,13 @@ test('方向文案：WorkBuddy 主动连到锦程，且写明网络可达', () =
   assert.match(MCP_DIRECTION_NOTE, /出站/);
   assert.match(MCP_DIRECTION_NOTE, /网络可达/);
   assert.match(MCP_DIRECTION_NOTE, /不要求客户机开入向端口/);
+});
+
+test('客户端配置指引：点名 ~/.workbuddy/mcp.json、项目级 .mcp.json 区别与首次信任确认', () => {
+  assert.match(MCP_CLIENT_SETUP_NOTE, /~\/\.workbuddy\/mcp\.json/);
+  assert.match(MCP_CLIENT_SETUP_NOTE, /\.mcp\.json/);
+  assert.match(MCP_CLIENT_SETUP_NOTE, /连接器 → 自定义连接器 → MCP 服务管理/);
+  assert.match(MCP_CLIENT_SETUP_NOTE, /信任/);
 });
 
 test('权限：生成/轮换/吊销只对签名 SA + 配置权限开放，读列表给 PA / SA', () => {

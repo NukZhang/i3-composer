@@ -4,6 +4,7 @@ import { S, currentProject, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import {
+  MCP_CLIENT_SETUP_NOTE,
   MCP_DIRECTION_NOTE,
   canManageTokens,
   canReadTokens,
@@ -78,7 +79,7 @@ async function issue(tokenId) {
 
 async function revoke(row) {
   if (!canManage.value || revoking.value) return;
-  if (!window.confirm('吊销令牌「' + row.mask + '」？吊销后该客户机立即连不上，需重新生成并更新 .mcp.json。')) return;
+  if (!window.confirm('吊销令牌「' + row.mask + '」？吊销后该客户机立即连不上，需重新生成并更新 ~/.workbuddy/mcp.json。')) return;
   revoking.value = row.id;
   try {
     await api.revokeMCPToken(row.id, proj.value.id);
@@ -177,17 +178,18 @@ watch([canRead, () => (proj.value ? proj.value.id : '')], load, { immediate: tru
       </div>
 
       <div class="field" style="margin-top: 10px">
-        <label>WorkBuddy 配置片段（粘进客户机 <span class="mono">~/.workbuddy/.mcp.json</span> 的 <span class="mono">mcpServers</span>）</label>
+        <label>WorkBuddy 配置片段（粘进客户机 <span class="mono">~/.workbuddy/mcp.json</span> 的 <span class="mono">mcpServers</span>；项目级/插件级才用 <span class="mono">.mcp.json</span>）</label>
         <pre class="mcp-snippet" data-mcp-snippet>{{ snippet }}</pre>
         <div class="row wrap" style="gap: 8px; margin-top: 6px">
           <button class="btn small" @click="copy(snippet)">复制片段</button>
           <span class="small muted">未给出明文时片段里是 <span class="mono">&lt;MCP 访问令牌&gt;</span> 占位符：请把刚生成的那把粘进去。</span>
         </div>
+        <p class="small muted" style="margin: 6px 0 0" data-mcp-setup-note>{{ MCP_CLIENT_SETUP_NOTE }}</p>
       </div>
 
       <div class="small muted" style="margin-top: 8px" data-mcp-scope>
         一个令牌只对签发它的项目有效；跨项目调用返回 403。令牌吊销后立即失效，客户端会收到 401，
-        需要在这里重新生成并更新客户机的 <span class="mono">.mcp.json</span>。
+        需要在这里重新生成并更新客户机的 <span class="mono">~/.workbuddy/mcp.json</span>。
         工具：<span class="mono">list_brd_versions</span> / <span class="mono">get_brd_version</span> /
         <span class="mono">get_brd_template</span> / <span class="mono">check_brd_template</span> /
         <span class="mono">submit_brd_draft</span>（只落草稿，不自动确认）。

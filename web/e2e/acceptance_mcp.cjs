@@ -7,7 +7,7 @@
 // 两段验收：
 //   一、真实链路（Node fetch / curl 等价）：initialize → notifications/initialized → tools/list →
 //       tools/call submit_brd_draft → list/get → GET /api/brd 读到新草稿 → 幂等 → 401/403；
-//   二、界面（Playwright）：配置页的「MCP 接入」区块——端点、生成/轮换/吊销、.mcp.json 片段、
+//   二、界面（Playwright）：配置页的「MCP 接入」区块——端点、生成/轮换/吊销、mcp.json 片段与首次信任指引、
 //       明文只显示一次、未配对外地址时的文案。
 //
 // 用法（两段都要跑时同时给 BASE 与 BASE_NO_PUBLIC_URL：后者是没配 I3_PUBLIC_URL 的实例）：
@@ -248,6 +248,9 @@ async function main() {
       const direction = await card.locator('[data-mcp-direction]').textContent();
       assert.match(direction, /WorkBuddy 主动连到锦程/);
       assert.match(direction, /网络可达/);
+      const setupNote = await card.locator('[data-mcp-setup-note]').textContent();
+      assert.match(setupNote, /~\/\.workbuddy\/mcp\.json/);
+      assert.match(setupNote, /信任/);
 
       const endpoint = await card.locator('[data-mcp-endpoint]').textContent();
       assert.match(endpoint, /\/mcp$/);
@@ -260,7 +263,7 @@ async function main() {
       assert.equal(await card.locator('[data-mcp-endpoint-missing]').count(), 0,
         '配了真实对外地址时不应出现「缺地址」标签：' + endpoint);
       await shot('01-config-mcp');
-      console.log('PASS 配置页显示端点、方向文案与 .mcp.json 片段');
+      console.log('PASS 配置页显示端点、方向文案、mcp.json 片段与首次信任指引');
 
       // 生成一把新令牌：明文只出现一次，页面之后只有掩码。
       await card.locator('[data-mcp-issue]').click();

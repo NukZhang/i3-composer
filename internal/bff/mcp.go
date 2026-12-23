@@ -117,7 +117,7 @@ func (s *Server) authenticateMCP(r *http.Request) (mcp.Scope, error) {
 	token = strings.TrimSpace(token)
 	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
 		return mcp.Scope{}, fmt.Errorf("%w：缺少 Authorization: Bearer <MCP 访问令牌>；"+
-			"请在客户机 ~/.workbuddy/.mcp.json 的 headers 里配置", errMCPUnauthorized)
+			"请在客户机 ~/.workbuddy/mcp.json（项目级/插件级为 .mcp.json）的 headers 里配置", errMCPUnauthorized)
 	}
 	digest := mcpDigest(token)
 	client := s.Log.Client()
@@ -535,11 +535,11 @@ func (s *Server) mcpEndpoint() string {
 	return base + s.MCPPath()
 }
 
-// mcpConfigExample 给一段能直接粘进 WorkBuddy ~/.workbuddy/.mcp.json 的片段。
+// mcpConfigExample 给一段能直接粘进 WorkBuddy ~/.workbuddy/mcp.json（项目级/插件级为 .mcp.json）的片段。
 func (s *Server) mcpConfigExample(authHeader string) string {
 	endpoint := s.mcpEndpoint()
 	if endpoint == "" {
-		// 未配对外地址时连 scheme 都不给：给了 https:// 就会有人直接粘进 .mcp.json，
+		// 未配对外地址时连 scheme 都不给：给了 https:// 就会有人直接粘进 ~/.workbuddy/mcp.json，
 		// 然后在客户机上得到一个连不上的端点。页面按「未配置对外地址」显示。
 		endpoint = "<配置 I3_PUBLIC_URL 后的域名>" + s.MCPPath()
 	}
@@ -548,8 +548,8 @@ func (s *Server) mcpConfigExample(authHeader string) string {
 			"jincheng": map[string]any{
 				"type": "http",
 				"url":  endpoint,
-				// WorkBuddy 5.12.3 运行时（hasStaticAuthorization / StreamableHTTPClientTransport）
-				// 要求 .mcp.json 的 headers 为普通键值对象；数组格式 [{name,value}] 会导致静态鉴权失效或报错。
+				// WorkBuddy 5.12.3 / 5.13.2 运行时（hasStaticAuthorization / StreamableHTTPClientTransport）
+				// 要求 mcp.json 的 headers 为普通键值对象；数组格式 [{name,value}] 会导致静态鉴权失效或报错。
 				"headers": map[string]string{"Authorization": authHeader},
 			},
 		},
