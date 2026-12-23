@@ -281,8 +281,17 @@ func TestScopeADContractToPBCKeepsTraceAndAvoidsDanglingRefs(t *testing.T) {
 	}
 	scoped.ExtractedFrom = "design-run:adrun-scope/PBC-001"
 	scoped2.ExtractedFrom = "design-run:adrun-scope/PBC-002"
-	scoped.Concepts = []ADConcept{{ID: "CON-001", Name: "申请", ContextID: "CTX-001"}}
-	scoped2.Concepts = []ADConcept{{ID: "CON-001", Name: "申请", ContextID: "CTX-001"}}
+	scoped.BoundedContexts = append(scoped.BoundedContexts, ADBoundedContext{ID: "CTX-002", Name: "结算上下文", SubdomainID: "SUB-001"})
+	scoped2.BoundedContexts = append(scoped2.BoundedContexts, ADBoundedContext{ID: "CTX-002", Name: "结算上下文", SubdomainID: "SUB-001"})
+	scoped2.PBCs[0].ContextID = "CTX-002"
+	scoped.Concepts = []ADConcept{
+		{ID: "CON-001", Name: "申请", Color: ADConceptMomentInterval, ContextID: "CTX-001"},
+		{ID: "CON-002", Name: "结算单", Color: "", ContextID: "CTX-002"},
+	}
+	scoped2.Concepts = []ADConcept{
+		{ID: "CON-001", Name: "申请", Color: ADConceptMomentInterval, ContextID: "CTX-001"},
+		{ID: "CON-002", Name: "结算单", Color: ADConceptMomentInterval, ContextID: "CTX-002"},
+	}
 	v1, ok1 := BuildADDesignWorkbenchView("u-pbc1", Version{T: AD, V: "1.0.1", Structured: &scoped}, nil, nil, nil, nil)
 	v2, ok2 := BuildADDesignWorkbenchView("u-pbc2", Version{T: AD, V: "1.0.1", Structured: &scoped2}, nil, nil, nil, nil)
 	if !ok1 || !ok2 {
@@ -292,6 +301,12 @@ func TestScopeADContractToPBCKeepsTraceAndAvoidsDanglingRefs(t *testing.T) {
 		{Unit: "u-pbc1", UnitName: "受理", View: v1, Source: ADProjectSourceDraft, Version: "1.0.1"},
 		{Unit: "u-pbc2", UnitName: "结算", View: v2, Source: ADProjectSourceDraft, Version: "1.0.1"},
 	})
+	if len(ov.Concepts) != 2 {
+		t.Fatalf("共享运行的概念应去重为 2 条，实际 %d：%+v", len(ov.Concepts), ov.Concepts)
+	}
+	if ov.Concepts[1].ID != "CON-002" || ov.Concepts[1].Unit != "u-pbc2" || ov.Concepts[1].UnitName != "结算" || ov.Concepts[1].Color != ADConceptMomentInterval {
+		t.Fatalf("CTX-002 的概念应归属结算单元 u-pbc2 并采用其四色标记，实际：%+v", ov.Concepts[1])
+	}
 	if len(ov.Endpoints) != 1 || ov.Endpoints[0] != "客户" {
 		t.Fatalf("顶层端节点只应保留真实角色，不含 PBC ID：%+v", ov.Endpoints)
 	}
@@ -307,8 +322,5 @@ func TestScopeADContractToPBCKeepsTraceAndAvoidsDanglingRefs(t *testing.T) {
 	}
 	if !hasSettle {
 		t.Fatalf("绑定后跨单元东西向 API 依赖应保留：%+v", ov.Dependencies)
-	}
-	if len(ov.Concepts) != 1 {
-		t.Fatalf("同一次设计运行绑定出的多单元不应重复概念：%+v", ov.Concepts)
 	}
 }

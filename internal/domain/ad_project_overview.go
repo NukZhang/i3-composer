@@ -724,11 +724,56 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 		return ""
 	}
 
+	type adOverviewUnitRef struct {
+		unit     string
+		unitName string
+	}
+	// 同一次分阶段设计运行绑定多个 PBC 单元时，每个单元草稿都保留全量战略概念；
+	// 先按各单元自有 PBC / 聚合声明的 contextId 汇总上下文的唯一归属单元，避免把
+	// 后续 PBC 的上下文概念全部误标成首个单元名（#IL57G6）。
+	runContextOwner := map[string]adOverviewUnitRef{}
+	runContextAmbig := map[string]bool{}
+	recordRunContextOwner := func(runOrigin, ctxID, u, uName string) {
+		if runOrigin == "" || ctxID == "" || u == "" {
+			return
+		}
+		k := runOrigin + "|" + ctxID
+		if runContextAmbig[k] {
+			return
+		}
+		if prev, ok := runContextOwner[k]; ok {
+			if prev.unit != u {
+				runContextAmbig[k] = true
+				delete(runContextOwner, k)
+			}
+			return
+		}
+		runContextOwner[k] = adOverviewUnitRef{unit: u, unitName: uName}
+	}
+	for _, in := range inputs {
+		u := strings.TrimSpace(in.Unit)
+		design := in.View.Design
+		if u == "" || design == nil {
+			continue
+		}
+		ro := adDesignRunOriginPrefix(design.ExtractedFrom)
+		if ro == "" {
+			continue
+		}
+		for _, p := range design.PBCs {
+			recordRunContextOwner(ro, strings.TrimSpace(p.ContextID), u, in.UnitName)
+		}
+		for _, a := range design.Aggregates {
+			recordRunContextOwner(ro, strings.TrimSpace(a.ContextID), u, in.UnitName)
+		}
+	}
+
 	pubs := []adOverviewPubRec{}
 	subs := []adOverviewSubRec{}
 	eventDecls := []adOverviewEventDecl{}
 	apiDecls := []adOverviewAPIDecl{}
 	runConceptKey := map[string]string{}
+	runConceptIdx := map[string]int{}
 	runConceptRelSeen := map[string]bool{}
 	runSeqSeen := map[string]bool{}
 
@@ -989,29 +1034,56 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 			}
 		}
 		for _, c := range view.Concepts {
-			key := scopeADKey(unit, c.ID)
-			if key == "" {
-				key = scopeADKey(unit, c.Name)
-			}
-			if runOrigin != "" && strings.TrimSpace(c.ID) != "" {
-				rk := runOrigin + "|" + strings.TrimSpace(c.ID)
-				if _, dup := runConceptKey[rk]; dup {
-					continue
+			ownerUnit, ownerUnitName := unit, in.UnitName
+			if runOrigin != "" {
+				if owner, ok := runContextOwner[runOrigin+"|"+strings.TrimSpace(c.ContextID)]; ok {
+					ownerUnit, ownerUnitName = owner.unit, owner.unitName
 				}
-				runConceptKey[rk] = key
+			}
+			key := scopeADKey(ownerUnit, c.ID)
+			if key == "" {
+				key = scopeADKey(ownerUnit, c.Name)
 			}
 			var src *ADSourceLoc
 			if c.Source != nil {
 				copied := *c.Source
 				src = &copied
 			}
-			out.Concepts = append(out.Concepts, ADOverviewConcept{
+			item := ADOverviewConcept{
 				Key: key, ID: c.ID, Name: c.Name, Definition: c.Definition, Color: c.Color,
 				ContextID: c.ContextID, ContextName: contextNames[strings.TrimSpace(c.ContextID)],
 				DomainID: c.DomainID, DomainName: domainNames[strings.TrimSpace(c.DomainID)],
-				Unit: unit, UnitName: in.UnitName,
+				Unit: ownerUnit, UnitName: ownerUnitName,
 				Provenance: c.Provenance, Source: src,
-			})
+			}
+			if runOrigin != "" && strings.TrimSpace(c.ID) != "" {
+				rk := runOrigin + "|" + strings.TrimSpace(c.ID)
+				if idx, dup := runConceptIdx[rk]; dup {
+					// 优先保留归属单元自身的最新编辑（例如补录四色语义），
+					// 若原条目缺色而当前单元带有效四色也一并补上。
+					cur := &out.Concepts[idx]
+					if unit == ownerUnit {
+						if strings.TrimSpace(item.Color) != "" {
+							cur.Color = item.Color
+						}
+						if strings.TrimSpace(item.Definition) != "" {
+							cur.Definition = item.Definition
+						}
+						if cur.ContextName == "" {
+							cur.ContextName = item.ContextName
+						}
+						if cur.DomainName == "" {
+							cur.DomainName = item.DomainName
+						}
+					} else if strings.TrimSpace(cur.Color) == "" && strings.TrimSpace(item.Color) != "" {
+						cur.Color = item.Color
+					}
+					continue
+				}
+				runConceptKey[rk] = key
+				runConceptIdx[rk] = len(out.Concepts)
+			}
+			out.Concepts = append(out.Concepts, item)
 		}
 		conceptNames := map[string]string{}
 		for _, c := range view.Concepts {

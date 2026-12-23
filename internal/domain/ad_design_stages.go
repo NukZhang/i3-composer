@@ -30,10 +30,12 @@ const (
 	CodeStageCarriedBlockMissing = "STAGE_CARRIED_BLOCK_MISSING"
 	// CodeRequirementUncovered 表示 E 阶段有关键需求没有任何用例或验收场景覆盖。
 	CodeRequirementUncovered = "AT_REQUIREMENT_UNCOVERED"
-	// 以下三条是 B 阶段的确定性判据：省掉归属的划分等于没有划分。
+	// 以下四条是 B 阶段的确定性判据：省掉归属或四色语义的划分等于没有划分。
 	CodeSubdomainDomainMissing = "SUBDOMAIN_DOMAIN_MISSING"
 	CodePBCContextMissing      = "PBC_CONTEXT_MISSING"
 	CodeConceptOrphan          = "CONCEPT_ORPHAN"
+	// CodeConceptColorMissing 表示阶段 B 产出的领域概念缺少四色原型语义标记（#IL57G6）。
+	CodeConceptColorMissing = "CONCEPT_COLOR_MISSING"
 	// CodePBCBoundaryViolation 表示 BRD 已锁定既定 PBC 边界，阶段 B 却新增了清单之外的 PBC（#IL5685）。
 	CodePBCBoundaryViolation = "PBC_BOUNDARY_VIOLATION"
 	// CodeDomainTechnicalComponent 是「把技术组件当领域」的最小确定性判据：
@@ -51,6 +53,8 @@ const (
 	CodeAPISpecMissing = "API_SPEC_MISSING"
 	// CodeTablePBCMissing 表示拥有聚合的 PBC 没有任何物理表。
 	CodeTablePBCMissing = "TABLE_PBC_MISSING"
+	// CodeTableFKMissing 表示同 PBC 关联物理表缺少完整外键约束（columns/refTable/refColumns/cardinality）（#IL57G6）。
+	CodeTableFKMissing = "TABLE_FK_MISSING"
 )
 
 // adTechnicalWords 是「属于实现、不属于业务领域」的名称线索。
@@ -190,6 +194,9 @@ func ValidateADDesignStage(stage string, c ADContract) []DesignIssue {
 	switch stage {
 	case ADDesignStageB:
 		out = append(out, adValidateStageB(c)...)
+		// 阶段 B 生成的领域概念必须带合法四色语义：结构层仍保持 CONCEPT_COLOR_UNKNOWN
+		// 为 warn（兼容存量契约与人工手写草稿），但在阶段 B 提升为 block，交给有界修正轮改对。
+		out = adUpgradeStageBConceptColors(out)
 	case ADDesignStageC:
 		out = append(out, adValidateStageC(c)...)
 	case ADDesignStageD:
@@ -205,6 +212,16 @@ func ValidateADDesignStage(stage string, c ADContract) []DesignIssue {
 		out = append(out, adValidateStageF(c)...)
 	}
 	return sortDesignIssues(out)
+}
+
+// adUpgradeStageBConceptColors 把阶段 B 的 CONCEPT_COLOR_UNKNOWN 从 warn 提升为 block。
+func adUpgradeStageBConceptColors(issues []DesignIssue) []DesignIssue {
+	for i := range issues {
+		if issues[i].Code == CodeConceptColorUnknown && issues[i].Severity == ADSeverityWarn {
+			issues[i].Severity = ADSeverityBlock
+		}
+	}
+	return issues
 }
 
 // adUpgradeStageDSequenceRefs 把阶段 D 的 SEQUENCE_REF_UNKNOWN 从 warn 提升为 block。
@@ -280,6 +297,15 @@ func adValidateStageB(c ADContract) []DesignIssue {
 				Severity: ADSeverityWarn,
 				Text:     fmt.Sprintf("概念 %q 没有任何领域或上下文归属", strings.TrimSpace(con.Name)),
 				Hint:     "孤立概念要么补归属，要么确认它其实不属于本系统", Refs: idRef(con.ID),
+			})
+		}
+		if strings.TrimSpace(con.Color) == "" {
+			out = append(out, DesignIssue{
+				Code: CodeConceptColorMissing, Path: fmt.Sprintf("concepts[%d].color", i),
+				Severity: ADSeverityBlock,
+				Text:     fmt.Sprintf("概念 %q 缺少四色原型语义标记（color）", strings.TrimSpace(con.Name)),
+				Hint:     "必须从四色枚举中选择其一：moment_interval（时标与凭证）/ role（角色）/ party_place_thing（参与方、地点与物品）/ description（描述），不得留空",
+				Refs:     idRef(con.ID),
 			})
 		}
 	}
@@ -502,6 +528,93 @@ func adValidateStageD(c ADContract) []DesignIssue {
 			Text:     fmt.Sprintf("PBC %s《%s》拥有聚合但没有物理表", id, strings.TrimSpace(p.Name)),
 			Hint:     "每个拥有聚合的 PBC 至少有一张表（写主键、关键业务列、约束与索引及迁移）", Refs: idRef(id),
 		})
+	}
+	// 物理表外键与基数（#IL57G6）：同 PBC 内含 <目标表名>_id 关联列却未写外键约束，或外键约束
+	// 缺源列/目标表/基数（1:1 / 1:N / N:1 / N:M）时阻断阶段 D，避免物理模型 ER 图呈现 0 条关系。
+	pbcTables := map[string]map[string]ADTable{}
+	for _, t := range c.Tables {
+		pbc := strings.TrimSpace(t.PBCID)
+		name := strings.ToLower(strings.TrimSpace(t.Name))
+		if pbc == "" || name == "" {
+			continue
+		}
+		if pbcTables[pbc] == nil {
+			pbcTables[pbc] = map[string]ADTable{}
+		}
+		pbcTables[pbc][name] = t
+	}
+	isFK := func(kind string) bool {
+		switch strings.ToLower(strings.TrimSpace(kind)) {
+		case "foreign", "foreign_key", "fk", "reference":
+			return true
+		}
+		return false
+	}
+	validCard := func(v string) bool {
+		switch strings.ToUpper(strings.TrimSpace(v)) {
+		case "1:1", "1:N", "N:1", "N:M", "0:1", "1:0", "0:N", "N:0":
+			return true
+		}
+		return false
+	}
+	for i, t := range c.Tables {
+		pbc := strings.TrimSpace(t.PBCID)
+		tName := strings.ToLower(strings.TrimSpace(t.Name))
+		coveredCol := map[string]bool{}
+		for j, cons := range t.Constraints {
+			if !isFK(cons.Kind) {
+				continue
+			}
+			for _, col := range cons.Columns {
+				if cn := strings.ToLower(strings.TrimSpace(col)); cn != "" {
+					coveredCol[cn] = true
+				}
+			}
+			missingParts := []string{}
+			if len(cons.Columns) == 0 {
+				missingParts = append(missingParts, "columns")
+			}
+			if strings.TrimSpace(cons.RefTable) == "" {
+				missingParts = append(missingParts, "refTable")
+			}
+			if !validCard(cons.Cardinality) {
+				missingParts = append(missingParts, "cardinality（如 1:1 / N:1 / 1:N）")
+			}
+			if len(missingParts) > 0 {
+				out = append(out, DesignIssue{
+					Code: CodeTableFKMissing, Path: fmt.Sprintf("tables[%d].constraints[%d]", i, j),
+					Severity: ADSeverityBlock,
+					Text:     fmt.Sprintf("表 %q 的外键约束 %q 缺少 %s", strings.TrimSpace(t.Name), strings.TrimSpace(cons.Name), strings.Join(missingParts, "、")),
+					Hint:     "外键约束必须补全 columns、refTable、refColumns（如 [\"id\"]）与 cardinality（1:1 / N:1 / 1:N）",
+					Refs:     idRef(t.ID),
+				})
+			}
+		}
+		peers := pbcTables[pbc]
+		if len(peers) < 2 {
+			continue
+		}
+		for _, col := range t.Columns {
+			cn := strings.ToLower(strings.TrimSpace(col.Name))
+			if !strings.HasSuffix(cn, "_id") || len(cn) <= 3 || coveredCol[cn] {
+				continue
+			}
+			stem := strings.TrimSuffix(cn, "_id")
+			if stem == tName {
+				continue
+			}
+			target, ok := peers[stem]
+			if !ok {
+				continue
+			}
+			out = append(out, DesignIssue{
+				Code: CodeTableFKMissing, Path: fmt.Sprintf("tables[%d].constraints", i),
+				Severity: ADSeverityBlock,
+				Text:     fmt.Sprintf("表 %q 包含同 PBC 关联列 %q（对应表 %q），但未登记外键约束与关系基数", strings.TrimSpace(t.Name), col.Name, target.Name),
+				Hint:     fmt.Sprintf("在 tables[%d].constraints 增加 kind=\"foreign_key\" 约束：name=\"fk_%s__%s\"、columns=[%q]、refTable=%q、refColumns=[\"id\"]、cardinality=\"N:1\"（或 \"1:1\"）", i, t.Name, target.Name, col.Name, target.Name),
+				Refs:     idRef(t.ID),
+			})
+		}
 	}
 	return out
 }

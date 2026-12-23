@@ -15,6 +15,7 @@ import { S, refresh, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { isMermaidCode, renderMermaidSVG } from '../mermaidRender.js';
+import { conceptTone } from '../adConceptGraph.js';
 import {
   apiGroups,
   authorizationSummary,
@@ -1011,7 +1012,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         <div class="ad-box" style="margin-top: 6px">
           <div v-for="c in view.concepts || []" :key="'con-' + (c.id || c.name)" class="ad-row">
             <span class="small" style="font-weight: 550">{{ c.name || c.id }}</span>
-            <span class="tag" :class="c.color ? 't-info' : 't-gray'" style="font-size: 9px">{{ conceptColorText(c.color) }}</span>
+            <span class="tag concept-tone-tag" :class="conceptTone(c.color)" style="font-size: 9px">{{ conceptColorText(c.color) }}</span>
             <span class="small muted">{{ c.definition || '' }}</span>
           </div>
           <div v-if="!(view.concepts || []).length" class="small muted">这一版没有登记概念（判不了）</div>
@@ -2090,4 +2091,14 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
   box-shadow: 0 24px 60px var(--shadow-1);
   z-index: 111;
 }
+.concept-tone-tag {
+  border-left: 3px solid var(--tone, #8d99aa);
+  background: color-mix(in srgb, var(--tone, #8d99aa) 16%, var(--bg-card));
+  color: color-mix(in srgb, var(--tone, #8d99aa) 82%, var(--tx-2));
+}
+.concept-tone-tag.tone0 { --tone: #dc6797; }
+.concept-tone-tag.tone1 { --tone: #edab36; }
+.concept-tone-tag.tone2 { --tone: #40a473; }
+.concept-tone-tag.tone3 { --tone: #489ada; }
+.concept-tone-tag.tone-unknown { --tone: #8d99aa; color: var(--tx-6); }
 </style>

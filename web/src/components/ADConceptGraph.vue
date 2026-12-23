@@ -17,8 +17,10 @@ const props = defineProps({
   relations: { type: Array, default: () => [] },
   flows: { type: Array, default: () => [] },
   pbcs: { type: Array, default: () => [] },
+  editable: { type: Boolean, default: false },
+  savingColor: { type: Boolean, default: false },
 });
-const emit = defineEmits(['enter-pbc']);
+const emit = defineEmits(['enter-pbc', 'update-concept-color']);
 
 function groupSubtitle(g) {
   // 上下文名只是域名加「上下文」时不重复显示，直接写限界上下文语义。
@@ -30,6 +32,60 @@ const zoom = ref(1);
 const selectedKey = ref('');
 const selectedRelationKey = ref('');
 const selectedFlowKey = ref('');
+const activeColorFilter = ref(''); // '' | 'moment_interval' | 'role' | 'party_place_thing' | 'description' | 'unknown'
+const hoveredKey = ref('');
+const animateFlow = ref(true);
+
+const colorCounts = computed(() => {
+  const counts = { moment_interval: 0, role: 0, party_place_thing: 0, description: 0, unknown: 0 };
+  for (const c of props.concepts || []) {
+    if (c && Object.prototype.hasOwnProperty.call(counts, c.color)) counts[c.color]++;
+    else counts.unknown++;
+  }
+  return counts;
+});
+function toggleColorFilter(val) {
+  activeColorFilter.value = activeColorFilter.value === val ? '' : val;
+}
+function conceptMatchesFilter(c) {
+  if (!activeColorFilter.value) return true;
+  if (activeColorFilter.value === 'unknown') return conceptTone(c && c.color) === 'tone-unknown';
+  return (c && c.color) === activeColorFilter.value;
+}
+const hoveredNeighbors = computed(() => {
+  const k = hoveredKey.value;
+  if (!k) return null;
+  const set = new Set([k]);
+  for (const r of props.relations || []) {
+    if (r.fromKey === k) set.add(r.toKey);
+    if (r.toKey === k) set.add(r.fromKey);
+  }
+  return set;
+});
+function isNodeDimmed(n) {
+  if (activeColorFilter.value && !conceptMatchesFilter(n.concept)) return true;
+  if (hoveredNeighbors.value && !hoveredNeighbors.value.has(n.key)) return true;
+  return false;
+}
+function isEdgeDimmed(e) {
+  if (hoveredKey.value) {
+    return e.relation.fromKey !== hoveredKey.value && e.relation.toKey !== hoveredKey.value;
+  }
+  if (activeColorFilter.value) {
+    const a = conceptByKey.value.get(e.relation.fromKey);
+    const b = conceptByKey.value.get(e.relation.toKey);
+    return !conceptMatchesFilter(a) && !conceptMatchesFilter(b);
+  }
+  return false;
+}
+function isEdgeHot(e) {
+  return !!hoveredKey.value && (e.relation.fromKey === hoveredKey.value || e.relation.toKey === hoveredKey.value);
+}
+function pickConceptColor(color) {
+  if (!selectedConcept.value || !props.editable || props.savingColor) return;
+  if (selectedConcept.value.color === color) return;
+  emit('update-concept-color', { concept: selectedConcept.value, color });
+}
 
 const conceptByKey = computed(() => {
   const m = new Map();
@@ -143,8 +199,34 @@ watch(() => [props.concepts.length, props.relations.length], () => {
 
 <template>
   <div class="ad-concept-graph" data-testid="ad-concept-graph">
-    <div class="row wrap legend4">
-      <span v-for="c in CONCEPT_COLORS" :key="c.value" :class="'tone ' + c.tone">{{ c.label }}</span>
+    <div class="row wrap legend4" data-testid="ad-concept-legend4">
+      <button
+        v-for="c in CONCEPT_COLORS"
+        :key="c.value"
+        type="button"
+        class="tone-pill"
+        :class="[c.tone, { on: activeColorFilter === c.value, dim: activeColorFilter && activeColorFilter !== c.value }]"
+        :data-testid="'ad-concept-color-filter-' + c.value"
+        :title="'点击筛选「' + c.label + '」概念'"
+        @click="toggleColorFilter(c.value)"
+      >
+        <i class="tone-swatch" />
+        <span>{{ c.label }}</span>
+        <em class="tone-cnt">{{ colorCounts[c.value] }}</em>
+      </button>
+      <button
+        v-if="colorCounts.unknown > 0"
+        type="button"
+        class="tone-pill tone-unknown"
+        :class="{ on: activeColorFilter === 'unknown', dim: activeColorFilter && activeColorFilter !== 'unknown' }"
+        data-testid="ad-concept-color-filter-unknown"
+        title="点击筛选尚未标注四色语义的概念（点开概念可补标四色）"
+        @click="toggleColorFilter('unknown')"
+      >
+        <i class="tone-swatch" />
+        <span>未定色</span>
+        <em class="tone-cnt">{{ colorCounts.unknown }}</em>
+      </button>
       <span class="spacer" style="flex: 1" />
       <span class="small muted">{{ board.groups.length }} 个限界上下文 · {{ concepts.length }} 个概念 · {{ relations.length }} 条关系</span>
     </div>
@@ -152,8 +234,16 @@ watch(() => [props.concepts.length, props.relations.length], () => {
     <div class="ad-concept-tools">
       <span class="line-legend"><i class="solid" /> 实线 概念关系</span>
       <span class="line-legend"><i class="dash" /> 虚线 跨域事件</span>
-      <span class="small muted">点击域名下钻 PBC AD · 点击概念看定义与关联 · 点击关系看语义</span>
+      <span class="small muted">点击四色图例筛选 · 悬停概念高亮关联 · 点击概念查看或补标四色</span>
       <span class="spacer" style="flex: 1" />
+      <button
+        type="button"
+        class="btn tiny"
+        :class="{ primary: animateFlow }"
+        data-testid="ad-concept-animate-toggle"
+        title="切换跨域事件流向动效"
+        @click="animateFlow = !animateFlow"
+      >{{ animateFlow ? '✦ 动效开' : '动效关' }}</button>
       <button type="button" class="btn tiny" data-testid="ad-concept-zoom-out" title="缩小" @click="zoomBy(0.85)">－</button>
       <button type="button" class="btn tiny" data-testid="ad-concept-zoom-reset" title="重置缩放" @click="resetZoom">{{ Math.round(zoom * 100) }}%</button>
       <button type="button" class="btn tiny" data-testid="ad-concept-zoom-in" title="放大" @click="zoomBy(1.18)">＋</button>
@@ -211,7 +301,7 @@ watch(() => [props.concepts.length, props.relations.length], () => {
             v-for="e in board.edges"
             :key="'ce-' + e.id"
             class="ad-concept-edge selectable"
-            :class="{ selected: selectedRelationKey === e.id }"
+            :class="{ selected: selectedRelationKey === e.id, dim: isEdgeDimmed(e), hot: isEdgeHot(e) }"
             data-testid="ad-concept-edge"
             :data-from="e.relation.fromKey"
             :data-to="e.relation.toKey"
@@ -228,7 +318,7 @@ watch(() => [props.concepts.length, props.relations.length], () => {
             v-for="e in board.crossEdges"
             :key="'cxe-' + e.id"
             class="ad-concept-edge cross selectable"
-            :class="{ selected: selectedRelationKey === e.id }"
+            :class="{ selected: selectedRelationKey === e.id, dim: isEdgeDimmed(e), hot: isEdgeHot(e), flowing: animateFlow }"
             data-testid="ad-concept-edge"
             :data-from="e.relation.fromKey"
             :data-to="e.relation.toKey"
@@ -245,6 +335,7 @@ watch(() => [props.concepts.length, props.relations.length], () => {
             v-for="a in board.flowArcs"
             :key="'fa-' + a.id"
             class="ad-concept-flow-arc"
+            :class="{ flowing: animateFlow }"
             data-testid="ad-concept-flow-arc"
             :data-from="a.fromGroup"
             :data-to="a.toGroup"
@@ -258,7 +349,7 @@ watch(() => [props.concepts.length, props.relations.length], () => {
             v-for="e in board.edges"
             :key="'cl-' + e.id"
             class="ad-concept-edge-label selectable"
-            :class="{ selected: selectedRelationKey === e.id }"
+            :class="{ selected: selectedRelationKey === e.id, dim: isEdgeDimmed(e), hot: isEdgeHot(e) }"
             data-testid="ad-concept-edge-label"
             :data-from="e.relation.fromKey"
             :data-to="e.relation.toKey"
@@ -279,7 +370,7 @@ watch(() => [props.concepts.length, props.relations.length], () => {
             v-for="e in board.crossEdges"
             :key="'cxl-' + e.id"
             class="ad-concept-edge-label cross selectable"
-            :class="{ selected: selectedRelationKey === e.id }"
+            :class="{ selected: selectedRelationKey === e.id, dim: isEdgeDimmed(e), hot: isEdgeHot(e) }"
             data-testid="ad-concept-edge-label"
             :data-from="e.relation.fromKey"
             :data-to="e.relation.toKey"
@@ -298,13 +389,15 @@ watch(() => [props.concepts.length, props.relations.length], () => {
           :key="'cn-' + n.key"
           type="button"
           class="object ad-concept-node colored"
-          :class="[conceptTone(n.concept.color), { picked: selectedKey === n.key, 'long-title': ((n.concept.name || n.concept.id || '').length > 6) }]"
+          :class="[conceptTone(n.concept.color), { picked: selectedKey === n.key, dim: isNodeDimmed(n), hot: hoveredKey === n.key, 'long-title': ((n.concept.name || n.concept.id || '').length > 6) }]"
           :style="{ left: n.x + 'px', top: n.y + 'px', width: n.w + 'px', height: n.h + 'px' }"
           data-testid="ad-overview-concept-item"
           :data-concept-key="n.key"
           :data-color="n.concept.color || ''"
           :data-group="n.groupKey"
           :title="(n.concept.name || n.concept.id || '') + ' · ' + conceptColorLabel(n.concept.color)"
+          @mouseenter="hoveredKey = n.key"
+          @mouseleave="hoveredKey = ''"
           @click.stop="selectConcept(n.concept)"
         >
           <b>{{ n.concept.name || n.concept.id }}</b>
@@ -371,6 +464,24 @@ watch(() => [props.concepts.length, props.relations.length], () => {
           <h5>定义</h5>
           <p class="small">{{ selectedConcept.definition || '契约未登记定义' }}</p>
           <div class="small"><span class="muted">四色语义</span>：<span :class="'tone-chip ' + conceptTone(selectedConcept.color)">{{ conceptColorLabel(selectedConcept.color) }}</span></div>
+          <div v-if="editable && selectedConcept.unit" class="concept-color-picker" data-testid="ad-concept-color-picker">
+            <span class="small muted">补标 / 调整四色：</span>
+            <div class="row wrap" style="gap: 6px; margin-top: 6px">
+              <button
+                v-for="c in CONCEPT_COLORS"
+                :key="'pick-' + c.value"
+                type="button"
+                class="tone-pill"
+                :class="[c.tone, { on: selectedConcept.color === c.value }]"
+                :disabled="savingColor"
+                :data-testid="'ad-concept-color-set-' + c.value"
+                @click="pickConceptColor(c.value)"
+              >
+                <i class="tone-swatch" />
+                <span>{{ c.label }}</span>
+              </button>
+            </div>
+          </div>
           <div class="small"><span class="muted">标识</span>：{{ selectedConcept.id || selectedConcept.key }}</div>
         </div>
         <div class="drawer-section">
@@ -468,12 +579,34 @@ watch(() => [props.concepts.length, props.relations.length], () => {
 
 <style scoped>
 .ad-concept-graph { min-width: 0; color: var(--ad-ink, var(--tx-2)); }
-.legend4 { gap: 14px; align-items: center; margin: 2px 0 6px; font-size: 12px; color: var(--ad-dim, var(--tx-7)); }
-.legend4 .tone { border-left: 5px solid var(--tone); padding: 0 9px; line-height: 1.6; }
-.legend4 .tone0 { --tone: #dc6797; }
-.legend4 .tone1 { --tone: #edab36; }
-.legend4 .tone2 { --tone: #40a473; }
-.legend4 .tone3 { --tone: #489ada; }
+.legend4 { gap: 8px; align-items: center; margin: 2px 0 6px; font-size: 12px; color: var(--ad-dim, var(--tx-7)); }
+.tone-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px;
+  border-radius: 999px; border: 1px solid color-mix(in srgb, var(--tone) 42%, var(--ad-line, var(--line-e)));
+  background: color-mix(in srgb, var(--tone) 12%, var(--ad-paper, var(--bg-card)));
+  color: var(--ad-ink, var(--tx-2)); font-size: 11.5px; cursor: pointer;
+  transition: transform .15s ease, box-shadow .15s ease, opacity .18s ease, background .15s ease;
+}
+.tone-pill:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--tone) 22%, var(--ad-paper, var(--bg-card)));
+}
+.tone-pill.on {
+  border-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 26%, var(--ad-paper, var(--bg-card)));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tone) 25%, transparent);
+  font-weight: 600;
+}
+.tone-pill.dim { opacity: .45; }
+.tone-pill:disabled { opacity: .6; cursor: wait; }
+.tone-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 3px; background: var(--tone); flex: 0 0 auto; }
+.tone-cnt { font-style: normal; font-size: 10.5px; opacity: .78; font-variant-numeric: tabular-nums; }
+.tone-pill.tone0 { --tone: #dc6797; }
+.tone-pill.tone1 { --tone: #edab36; }
+.tone-pill.tone2 { --tone: #40a473; }
+.tone-pill.tone3 { --tone: #489ada; }
+.tone-pill.tone-unknown { --tone: #8d99aa; }
+.concept-color-picker { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--ad-line, var(--line-e)); }
 .ad-concept-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 8px; font-size: 11.5px; color: var(--ad-dim, var(--tx-7)); }
 .line-legend { display: inline-flex; align-items: center; gap: 5px; color: var(--ad-dim, var(--tx-7)); }
 .line-legend i { display: inline-block; width: 20px; height: 0; border-top: 2px solid var(--ad-dim, var(--tx-6)); }
@@ -510,13 +643,20 @@ watch(() => [props.concepts.length, props.relations.length], () => {
 .ad-concept-edge-label { pointer-events: visiblePainted; cursor: pointer; }
 .ad-concept-edge-label text { pointer-events: all; }
 .ad-concept-flow-arc { pointer-events: none; }
-.ad-concept-edge .edge-line { stroke: var(--ad-dim, var(--tx-6)); stroke-width: 1.3; }
+.ad-concept-edge .edge-line { stroke: var(--ad-dim, var(--tx-6)); stroke-width: 1.3; transition: opacity .18s ease, stroke .18s ease, stroke-width .18s ease; }
 .ad-concept-edge.cross .edge-line { stroke: var(--ad-blue, #236da8); }
+.ad-concept-edge.dim, .ad-concept-edge-label.dim { opacity: .18; }
+.ad-concept-edge.hot .edge-line { stroke: var(--ad-accent, #c45120); stroke-width: 2; }
+.ad-concept-edge-label.hot text { fill: var(--ad-accent, #c45120); font-weight: 600; }
+.ad-concept-edge.cross.flowing .edge-line,
+.ad-concept-flow-arc.flowing path { animation: ad-concept-dash-flow 1.4s linear infinite; }
+@keyframes ad-concept-dash-flow { from { stroke-dashoffset: 18; } to { stroke-dashoffset: 0; } }
 .ad-concept-edge .edge-hit { stroke: transparent; stroke-width: 12; }
 .ad-concept-edge:hover .edge-line, .ad-concept-edge.selected .edge-line { stroke: var(--ad-accent, #c45120); stroke-width: 2; }
 .ad-concept-edge-label text {
   font-size: 10px; fill: var(--ad-dim, var(--tx-7)); text-anchor: middle;
   paint-order: stroke; stroke: var(--ad-canvas, var(--bg-card)); stroke-width: 4px; stroke-linejoin: round;
+  transition: opacity .18s ease, fill .18s ease;
 }
 .ad-concept-edge-label:hover text, .ad-concept-edge-label.selected text { fill: var(--ad-accent, #c45120); font-weight: 600; }
 .ad-concept-flow-arc { pointer-events: none; }
@@ -524,21 +664,36 @@ watch(() => [props.concepts.length, props.relations.length], () => {
 .concept-flow-arrow { fill: var(--ad-blue, #236da8); }
 .object.ad-concept-node {
   position: absolute; z-index: 3; box-sizing: border-box;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
-  border: 1px solid var(--tone, var(--ad-line)); border-left: 4px solid var(--tone, var(--ad-line));
-  border-radius: 5px; padding: 2px 3px; cursor: pointer; text-align: center; overflow: hidden;
-  background: color-mix(in srgb, var(--tone, var(--ad-line)) 15%, var(--ad-paper, #fff));
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  border: 1px solid color-mix(in srgb, var(--tone, var(--ad-line)) 55%, var(--ad-line, var(--line-c)));
+  border-left: 4px solid var(--tone, var(--ad-line));
+  border-radius: 6px; padding: 2px 4px; cursor: pointer; text-align: center; overflow: hidden;
+  background: color-mix(in srgb, var(--tone, var(--ad-line)) 22%, var(--ad-paper, #fff));
   color: var(--ad-ink, var(--tx-2));
+  transition: transform .16s ease, box-shadow .16s ease, opacity .18s ease;
 }
 .object.ad-concept-node b { font-size: 10px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .object.ad-concept-node.long-title b { font-size: 9px; }
-.object.ad-concept-node span { font-size: 8px; line-height: 1.2; opacity: .82; color: var(--ad-dim, var(--tx-7)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.object.ad-concept-node span {
+  font-size: 8.5px; line-height: 1.2; font-weight: 600;
+  color: color-mix(in srgb, var(--tone, var(--ad-dim)) 82%, var(--ad-ink, #1c2430));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+.object.ad-concept-node.tone-unknown {
+  background: color-mix(in srgb, var(--tone) 12%, var(--ad-paper, #fff));
+}
+.object.ad-concept-node.tone-unknown span { color: var(--ad-dim, var(--tx-7)); font-weight: 400; }
 .ad-concept-node.tone0 { --tone: #dc6797; }
 .ad-concept-node.tone1 { --tone: #edab36; }
 .ad-concept-node.tone2 { --tone: #40a473; }
 .ad-concept-node.tone3 { --tone: #489ada; }
 .ad-concept-node.tone-unknown { --tone: #8d99aa; }
-.object.ad-concept-node:hover, .object.ad-concept-node.picked { outline: 2px solid var(--ad-accent, #c45120); outline-offset: 2px; }
+.object.ad-concept-node.dim { opacity: .24; }
+.object.ad-concept-node:hover, .object.ad-concept-node.picked, .object.ad-concept-node.hot {
+  outline: 2px solid var(--ad-accent, #c45120); outline-offset: 2px;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--tone, #8d99aa) 24%, transparent);
+}
 .map-note.ad-concept-flow-note {
   position: absolute; z-index: 4; box-sizing: border-box;
   border: 1px solid var(--ad-line, var(--line-e)); border-radius: 9px;

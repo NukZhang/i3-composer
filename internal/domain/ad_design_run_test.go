@@ -154,6 +154,41 @@ func TestValidateADDesignStageTechnicalComponentWarnOnly(t *testing.T) {
 	}
 }
 
+// B 阶段必须为领域概念标注合法四色语义（#IL57G6）：缺色或非法枚举词均阻断并交修正轮补齐。
+func TestValidateADDesignStageBRequiresConceptColors(t *testing.T) {
+	c := ADContract{
+		SchemaVersion:   2,
+		Requirements:    []ADRequirement{{ID: "REQ-001"}},
+		Domains:         []ADDomain{{ID: "DOM-001", Name: "园区运维"}},
+		Subdomains:      []ADSubdomain{{ID: "SUB-001", Name: "工单", Kind: "core", DomainID: "DOM-001"}},
+		BoundedContexts: []ADBoundedContext{{ID: "CTX-001", Name: "工单上下文", SubdomainID: "SUB-001"}},
+		PBCs:            []ADPBC{{ID: "PBC-001", Name: "维护与安全域", Responsibility: "工单与巡检", ContextID: "CTX-001"}},
+		Concepts: []ADConcept{
+			{ID: "CON-001", Name: "工单", Color: ADConceptMomentInterval, ContextID: "CTX-001"},
+			{ID: "CON-002", Name: "巡检计划", Color: "", ContextID: "CTX-001"},
+			{ID: "CON-003", Name: "设备", Color: "green", ContextID: "CTX-001"},
+		},
+	}
+	issues := ValidateADDesignStage(ADDesignStageB, c)
+	blocks := BlockingDesignIssues(issues)
+	got := map[string]string{}
+	for _, b := range blocks {
+		got[b.Code] = b.Path
+	}
+	if got[CodeConceptColorMissing] != "concepts[1].color" {
+		t.Fatalf("阶段 B 缺四色语义应阻断在 concepts[1].color，实际：%+v", blocks)
+	}
+	if got[CodeConceptColorUnknown] != "concepts[2].color" {
+		t.Fatalf("阶段 B 非法四色词应升级为阻断在 concepts[2].color，实际：%+v", blocks)
+	}
+	// 全部补齐合法四色后，阶段 B 无阻断项。
+	c.Concepts[1].Color = ADConceptMomentInterval
+	c.Concepts[2].Color = ADConceptPartyPlaceThing
+	if blocks := BlockingDesignIssues(ValidateADDesignStage(ADDesignStageB, c)); len(blocks) != 0 {
+		t.Fatalf("合法四色不应阻断阶段 B：%+v", blocks)
+	}
+}
+
 // C 阶段：命令/不变量/状态迁移必须回指规则，聚合必须有 PBC。
 func TestValidateADDesignStageCRequiresRuleSources(t *testing.T) {
 	c := ADContract{SchemaVersion: 2,
@@ -201,6 +236,69 @@ func TestValidateADDesignStageD(t *testing.T) {
 	}
 	if !codes[CodeTablePBCMismatch] {
 		t.Fatalf("表与聚合不同域应报 TABLE_PBC_MISMATCH：%v", issues)
+	}
+}
+
+// D 阶段：同 PBC 关联物理表存在 <目标表>_id 外键列时必须登记外键约束与关系基数（#IL57G6）。
+func TestValidateADDesignStageDRequiresTableFKs(t *testing.T) {
+	c := ADContract{
+		SchemaVersion: 2,
+		Requirements:  []ADRequirement{{ID: "REQ-001"}},
+		PBCs:          []ADPBC{{ID: "PBC-001", Name: "维护与安全域", Responsibility: "工单", ContextID: "CTX-001"}},
+		Aggregates: []ADAggregate{{
+			ID: "AGG-001", Name: "巡检与隐患", Root: "巡检计划", PBCID: "PBC-001",
+			Entities: []ADAggregateEntity{{ID: "ENT-001", Name: "巡检计划"}},
+		}},
+		Components: []ADComponent{{ID: "CMP-001", Name: "维护服务", OwnerPBCID: "PBC-001"}},
+		APIs:       []ADAPI{{ID: "API-01", Method: "POST", Path: "/api/v1/hazards", Direction: ADAPIDirectionNorthSouth, ProviderPBCID: "PBC-001", ProviderComponentID: "CMP-001", Response: "id"}},
+		APISpecs:   []ADAPISpec{{ID: "ASPC-01", APIID: "POST /api/v1/hazards", Direction: ADAPIDirectionNorthSouth, OwnerPBCID: "PBC-001", OwnerComponentID: "CMP-001"}},
+		Tables: []ADTable{
+			{
+				ID: "TBL-01", Name: "inspection_plan", AggregateID: "AGG-001", PBCID: "PBC-001",
+				Columns:     []ADColumn{{ID: "COL-01", Name: "id", Type: "uuid", PrimaryKey: true}},
+				Constraints: []ADConstraint{{ID: "CONS-01", Name: "pk_inspection_plan", Kind: "primary", Columns: []string{"id"}}},
+			},
+			{
+				ID: "TBL-02", Name: "hazard", AggregateID: "AGG-001", PBCID: "PBC-001",
+				Columns: []ADColumn{
+					{ID: "COL-02", Name: "id", Type: "uuid", PrimaryKey: true},
+					{ID: "COL-03", Name: "inspection_plan_id", Type: "uuid"},
+				},
+				Constraints: []ADConstraint{{ID: "CONS-02", Name: "pk_hazard", Kind: "primary", Columns: []string{"id"}}},
+			},
+		},
+	}
+	blocks := BlockingDesignIssues(ValidateADDesignStage(ADDesignStageD, c))
+	foundMissing := false
+	for _, b := range blocks {
+		if b.Code == CodeTableFKMissing && b.Path == "tables[1].constraints" {
+			foundMissing = true
+		}
+	}
+	if !foundMissing {
+		t.Fatalf("含同 PBC 关联列 inspection_plan_id 却无外键约束应报 TABLE_FK_MISSING：%+v", blocks)
+	}
+	// 补上缺 cardinality 的外键约束：仍应拦截。
+	c.Tables[1].Constraints = append(c.Tables[1].Constraints, ADConstraint{
+		ID: "CONS-03", Name: "fk_hazard__inspection_plan", Kind: "foreign_key",
+		Columns: []string{"inspection_plan_id"}, RefTable: "inspection_plan", RefColumns: []string{"id"},
+	})
+	blocks = BlockingDesignIssues(ValidateADDesignStage(ADDesignStageD, c))
+	foundIncomplete := false
+	for _, b := range blocks {
+		if b.Code == CodeTableFKMissing && b.Path == "tables[1].constraints[1]" {
+			foundIncomplete = true
+		}
+	}
+	if !foundIncomplete {
+		t.Fatalf("外键约束缺少 cardinality 应报 TABLE_FK_MISSING：%+v", blocks)
+	}
+	// 补齐 cardinality=N:1 后无 TABLE_FK_MISSING。
+	c.Tables[1].Constraints[1].Cardinality = "N:1"
+	for _, b := range BlockingDesignIssues(ValidateADDesignStage(ADDesignStageD, c)) {
+		if b.Code == CodeTableFKMissing {
+			t.Fatalf("完整外键与基数不应再报 TABLE_FK_MISSING：%+v", b)
+		}
 	}
 }
 
