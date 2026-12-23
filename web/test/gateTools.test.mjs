@@ -49,6 +49,11 @@ test('对话事件流认得按草稿生成工作项的工具名', () => {
   assert.match(vue, /^\s*materialize_backlog_items: '[^']+',/m, '事件流缺少 materialize_backlog_items 标签');
 });
 
+test('对话事件流认得查询 Backlog 生成进度的工具名', () => {
+  const vue = readSrc('components/ConversationEvents.vue');
+  assert.match(vue, /^\s*get_backlog_generation: '[^']+',/m, '事件流缺少 get_backlog_generation 标签');
+});
+
 test('BacklogEdits 有「按本版生成工作项」入口并展示逐条结论', () => {
   const vue = readSrc('components/BacklogEdits.vue');
   assert.match(vue, /data-testid="backlog-materialize"/, '缺少生成入口');

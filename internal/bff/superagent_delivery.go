@@ -78,15 +78,117 @@ type superAgentBacklogDraft struct {
 
 // superAgentBacklogGeneration 对应 GET …/backlog-generations/{id} 的读回投影。
 type superAgentBacklogGeneration struct {
-	ID                  string                  `json:"id"`
-	Status              string                  `json:"status"`
-	StoryCount          int                     `json:"storyCount"`
-	TaskCount           int                     `json:"taskCount"`
-	TestCount           int                     `json:"testCount"`
-	Error               string                  `json:"error,omitempty"`
-	CanExecute          bool                    `json:"canExecute"`
-	NotExecutableReason string                  `json:"notExecutableReason,omitempty"`
-	Draft               *superAgentBacklogDraft `json:"draft"`
+	ID                  string                           `json:"id"`
+	RootID              string                           `json:"rootId,omitempty"`
+	Attempt             int                              `json:"attempt"`
+	RetryOf             string                           `json:"retryOf,omitempty"`
+	CanRetry            bool                             `json:"canRetry"`
+	StartedAt           string                           `json:"startedAt,omitempty"`
+	SnapshotSeq         int                              `json:"snapshotSeq"`
+	SnapshotHash        string                           `json:"snapshotHash"`
+	Status              string                           `json:"status"`
+	StoryCount          int                              `json:"storyCount"`
+	TaskCount           int                              `json:"taskCount"`
+	TestCount           int                              `json:"testCount"`
+	Error               string                           `json:"error,omitempty"`
+	Progress            *store.BacklogGenerationProgress `json:"progress,omitempty"`
+	Failure             *backlogGenerationFailure        `json:"failure,omitempty"`
+	Edition             int                              `json:"edition"`
+	Current             bool                             `json:"current"`
+	Historical          bool                             `json:"historical"`
+	Confirmed           bool                             `json:"confirmed"`
+	ConfirmedCurrent    bool                             `json:"confirmedCurrent"`
+	ConfirmationSeq     int                              `json:"confirmationSeq,omitempty"`
+	CanExecute          bool                             `json:"canExecute"`
+	NotExecutableReason string                           `json:"notExecutableReason,omitempty"`
+	Draft               *superAgentBacklogDraft          `json:"draft"`
+}
+
+// backlogGenerationRetryAfterMs 是异步生成期间给模型的建议查询间隔，与交付工作台首轮轮询节拍一致。
+const backlogGenerationRetryAfterMs = 1500
+
+// backlogGenerationEffectiveStatus 将后端投影归一化为模型可直接决策的生命周期状态：
+// 后端在排队与运行中都保留原始 status="queued"，以 startedAt / progress 区分是否已开始执行（running）；
+// 草稿落出后（generated）进一步区分 rejected / confirmed / generated，避免模型重复盲试确认。
+func backlogGenerationEffectiveStatus(job superAgentBacklogGeneration) string {
+	raw := strings.ToLower(strings.TrimSpace(job.Status))
+	switch raw {
+	case store.BacklogGenerationQueued:
+		if strings.TrimSpace(job.StartedAt) != "" || job.Progress != nil {
+			return "running"
+		}
+		return store.BacklogGenerationQueued
+	case "running":
+		return "running"
+	case store.BacklogGenerationFailed:
+		return store.BacklogGenerationFailed
+	case store.BacklogGenerationGenerated:
+		if job.Draft != nil && job.Draft.Rejection != nil {
+			return "rejected"
+		}
+		if job.ConfirmedCurrent || (job.Draft != nil && job.Draft.ConfirmedCurrent) {
+			return "confirmed"
+		}
+		return store.BacklogGenerationGenerated
+	default:
+		if raw == "" {
+			return "unknown"
+		}
+		return raw
+	}
+}
+
+func backlogGenerationInProgress(status string) bool {
+	return status == store.BacklogGenerationQueued || status == "running"
+}
+
+func backlogGenerationStageLabel(stage string) string {
+	switch strings.TrimSpace(stage) {
+	case store.BacklogStagePlan:
+		return "生成 Story 与 Task"
+	case store.BacklogStageChecks:
+		return "生成验收用例"
+	default:
+		return strings.TrimSpace(stage)
+	}
+}
+
+func backlogGenerationFailureReason(job superAgentBacklogGeneration) string {
+	if s := strings.TrimSpace(job.Error); s != "" {
+		return s
+	}
+	if job.Failure != nil {
+		if s := strings.TrimSpace(job.Failure.Reason); s != "" {
+			return s
+		}
+	}
+	return "生成结束时没有可核对的草稿结果"
+}
+
+func backlogGenerationPendingConflicts(draft *superAgentBacklogDraft) []string {
+	if draft == nil || len(draft.Conflicts) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(draft.Conflicts))
+	for _, c := range draft.Conflicts {
+		if c.Blocking && c.Status != domain.BacklogConflictClosed {
+			out = append(out, c.ID)
+		}
+	}
+	return out
+}
+
+func backlogGenerationCheckIssues(draft *superAgentBacklogDraft) []string {
+	if draft == nil || len(draft.Check.Issues) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(draft.Check.Issues))
+	for _, issue := range draft.Check.Issues {
+		if reason := strings.TrimSpace(issue.Reason); reason != "" {
+			out = append(out, reason)
+		}
+	}
+	return out
 }
 
 // superAgentBacklogNav 让三个 Backlog 工具统一回到 Backlog 页（不落到单元首页）。
@@ -211,23 +313,199 @@ func (s *Server) toolGenerateBacklog(ctx context.Context, req domain.ProjectSess
 		return superAgentToolOutcome{}, extractAPIError(code, body)
 	}
 	var job struct {
-		ID     string `json:"id"`
-		Status string `json:"status"`
+		ID        string `json:"id"`
+		Status    string `json:"status"`
+		StartedAt string `json:"startedAt,omitempty"`
 	}
 	if err := json.Unmarshal(body, &job); err != nil || strings.TrimSpace(job.ID) == "" {
 		return superAgentToolOutcome{}, errors.New("发起生成后没有拿到 generationId：无法确认这次生成是否已预约")
 	}
+	effectiveStatus := backlogGenerationEffectiveStatus(superAgentBacklogGeneration{
+		ID: job.ID, Status: job.Status, StartedAt: job.StartedAt,
+	})
+	inProgress := backlogGenerationInProgress(effectiveStatus)
+	payload := map[string]any{
+		"ok": true, "unitId": u.ID, "projectId": u.Proj,
+		"generationId": job.ID, "status": effectiveStatus,
+		"async": true, "inProgress": inProgress,
+		"snapshotSeq": snapshot.Seq, "snapshotHash": snapshot.Hash,
+		"sessionId": req.SessionID,
+	}
+	var summary string
+	if inProgress {
+		payload["retryAfterMs"] = backlogGenerationRetryAfterMs
+		payload["nextAction"] = "get_backlog_generation"
+		payload["hint"] = "Backlog 生成为异步执行，草稿就绪前确认会被拒；请使用 get_backlog_generation 查询进度，待就绪后再调用 confirm_backlog_generation。"
+		summary = fmt.Sprintf("已按锁定快照（第 %d 条，%s）发起单元 %s 的异步 Backlog 生成：%s（状态 %s，请使用 get_backlog_generation 查询进度待就绪后再确认）",
+			snapshot.Seq, shortDigest(snapshot.Hash), u.ID, job.ID, effectiveStatus)
+	} else {
+		payload["nextAction"] = "get_backlog_generation"
+		payload["hint"] = "请先使用 get_backlog_generation 查看该生成记录当前状态与核对结论，待可确认后再调用 confirm_backlog_generation。"
+		summary = fmt.Sprintf("已按锁定快照（第 %d 条，%s）取得单元 %s 的 Backlog 生成记录：%s（状态 %s）",
+			snapshot.Seq, shortDigest(snapshot.Hash), u.ID, job.ID, effectiveStatus)
+	}
 	return superAgentToolOutcome{
-		Payload: map[string]any{
-			"ok": true, "unitId": u.ID, "projectId": u.Proj,
-			"generationId": job.ID, "status": job.Status,
-			"snapshotSeq": snapshot.Seq, "snapshotHash": snapshot.Hash,
-			"sessionId": req.SessionID,
-		},
-		Summary: fmt.Sprintf("已按锁定快照（第 %d 条，%s）发起单元 %s 的 Backlog 生成：%s",
-			snapshot.Seq, shortDigest(snapshot.Hash), u.ID, job.ID),
+		Payload:    payload,
+		Summary:    summary,
 		NotifyUnit: u.ID,
 		NavTarget:  superAgentBacklogNav(u),
+	}, nil
+}
+
+// toolGetBacklogGeneration 只读查询一条 Backlog 生成记录的进度与状态（Gitee #IL4913）。
+//
+// 与 GET …/backlog-generations/{id} 完全同源：走 invokeAsRole 继承 ActView 与私有项目边界，
+// 不写账本、不触发 L2 拍板，也不推送写变更 SSE。返回清晰的状态、计数、阶段进度、失败原因、
+// 可重试/可确认标志以及下一步建议，消除模型在异步生成期间盲重试 confirm_backlog_generation。
+func (s *Server) toolGetBacklogGeneration(ctx context.Context, role Role, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID       string `json:"unitId"`
+		GenerationID string `json:"generationId"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	args.GenerationID = strings.TrimSpace(args.GenerationID)
+	if args.UnitID == "" || args.GenerationID == "" {
+		return superAgentToolOutcome{}, errors.New("unitId 和 generationId 均为必填")
+	}
+	u, found, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	job, err := s.readSuperAgentBacklogGeneration(ctx, role, u, args.GenerationID)
+	if err != nil {
+		return superAgentToolOutcome{NavTarget: superAgentBacklogNav(u)}, err
+	}
+	status := backlogGenerationEffectiveStatus(job)
+	inProgress := backlogGenerationInProgress(status)
+	confirmed := job.Confirmed || (job.Draft != nil && job.Draft.Confirmed)
+	confirmedCurrent := job.ConfirmedCurrent || (job.Draft != nil && job.Draft.ConfirmedCurrent)
+	blocking := backlogGenerationPendingConflicts(job.Draft)
+	issues := backlogGenerationCheckIssues(job.Draft)
+	canConfirm := status == store.BacklogGenerationGenerated && job.Draft != nil && !job.Historical &&
+		job.Draft.Rejection == nil && !confirmedCurrent && job.Draft.Check.Eligible
+	errMsg := strings.TrimSpace(job.Error)
+	if status == store.BacklogGenerationFailed {
+		errMsg = backlogGenerationFailureReason(job)
+	}
+
+	out := map[string]any{
+		"ok":               true,
+		"unitId":           u.ID,
+		"projectId":        u.Proj,
+		"generationId":     job.ID,
+		"status":           status,
+		"inProgress":       inProgress,
+		"storyCount":       job.StoryCount,
+		"taskCount":        job.TaskCount,
+		"testCount":        job.TestCount,
+		"error":            errMsg,
+		"canRetry":         job.CanRetry,
+		"canConfirm":       canConfirm,
+		"canExecute":       job.CanExecute,
+		"confirmed":        confirmed,
+		"confirmedCurrent": confirmedCurrent,
+		"snapshotSeq":      job.SnapshotSeq,
+		"snapshotHash":     job.SnapshotHash,
+		"attempt":          job.Attempt,
+		"edition":          job.Edition,
+	}
+	if strings.TrimSpace(job.StartedAt) != "" {
+		out["startedAt"] = job.StartedAt
+	}
+	if job.Progress != nil {
+		out["progress"] = job.Progress
+	}
+	if job.Failure != nil {
+		out["failure"] = job.Failure
+	}
+	if strings.TrimSpace(job.NotExecutableReason) != "" {
+		out["notExecutableReason"] = job.NotExecutableReason
+	}
+	if job.Draft != nil {
+		out["revision"] = job.Draft.Revision
+		if len(blocking) > 0 {
+			out["blockingConflicts"] = blocking
+		}
+		if len(issues) > 0 {
+			out["checkIssues"] = issues
+		}
+		if job.Draft.Rejection != nil {
+			out["rejection"] = job.Draft.Rejection
+		}
+	}
+
+	var hint, summary string
+	switch status {
+	case store.BacklogGenerationQueued:
+		out["retryAfterMs"] = backlogGenerationRetryAfterMs
+		out["nextAction"] = "get_backlog_generation"
+		hint = "Backlog 生成任务已排队，等待执行；请稍后再次调用 get_backlog_generation 查询进度，待状态变为可确认（canConfirm=true）后再调用 confirm_backlog_generation。"
+		summary = fmt.Sprintf("查询单元 %s 的 Backlog 生成进度（%s）：排队中（queued）", u.ID, job.ID)
+	case "running":
+		out["retryAfterMs"] = backlogGenerationRetryAfterMs
+		out["nextAction"] = "get_backlog_generation"
+		if job.Progress != nil && strings.TrimSpace(job.Progress.Stage) != "" {
+			stageLabel := backlogGenerationStageLabel(job.Progress.Stage)
+			hint = fmt.Sprintf("Backlog 正在生成中（阶段：%s，执行角色：%s），请稍后再次调用 get_backlog_generation 查询进度，待状态变为可确认（canConfirm=true）后再调用 confirm_backlog_generation。",
+				stageLabel, nonEmpty(job.Progress.Agent, "unknown"))
+			summary = fmt.Sprintf("查询单元 %s 的 Backlog 生成进度（%s）：生成中（running，阶段：%s）", u.ID, job.ID, stageLabel)
+		} else {
+			hint = "Backlog 正在生成中，请稍后再次调用 get_backlog_generation 查询进度，待状态变为可确认（canConfirm=true）后再调用 confirm_backlog_generation。"
+			summary = fmt.Sprintf("查询单元 %s 的 Backlog 生成进度（%s）：生成中（running）", u.ID, job.ID)
+		}
+	case "confirmed":
+		out["nextAction"] = "materialize_backlog_items"
+		hint = "该版 Backlog 草稿已确认，可直接调用 materialize_backlog_items 按已确认草稿生成工作项。"
+		summary = fmt.Sprintf("查询单元 %s 的 Backlog 生成进度（%s）：已确认（%d Story / %d Task / %d Test）",
+			u.ID, job.ID, job.StoryCount, job.TaskCount, job.TestCount)
+	case "rejected":
+		hint = "该版 Backlog 草稿已被拒绝，不可再确认；如需重新生成请核对并锁定输入后再次调用 generate_backlog。"
+		summary = fmt.Sprintf("查询单元 %s 的 Backlog 生成进度（%s）：已拒绝（%d Story / %d Task / %d Test）",
+			u.ID, job.ID, job.StoryCount, job.TaskCount, job.TestCount)
+	case store.BacklogGenerationFailed:
+		if job.CanRetry {
+			hint = fmt.Sprintf("Backlog 生成失败（%s），当前记录可重试生成。", errMsg)
+		} else {
+			hint = fmt.Sprintf("Backlog 生成失败（%s），当前记录不可直接重试。", errMsg)
+		}
+		summary = fmt.Sprintf("查询单元 %s 的 Backlog 生成进度（%s）：生成失败（%s）", u.ID, job.ID, errMsg)
+	case store.BacklogGenerationGenerated:
+		switch {
+		case canConfirm:
+			out["nextAction"] = "confirm_backlog_generation"
+			hint = "Backlog 草稿已就绪且核对清单通过，可调用 confirm_backlog_generation 确认（pass）或拒绝（reject）。"
+			summary = fmt.Sprintf("查询单元 %s 的 Backlog 生成进度（%s）：草稿已就绪，可确认（%d Story / %d Task / %d Test）",
+				u.ID, job.ID, job.StoryCount, job.TaskCount, job.TestCount)
+		case job.Historical:
+			hint = "该版为历史 Backlog 草稿，只读不可确认；请查看最新生成记录。"
+			summary = fmt.Sprintf("查询单元 %s 的 Backlog 生成进度（%s）：历史草稿，不可确认（%d Story / %d Task / %d Test）",
+				u.ID, job.ID, job.StoryCount, job.TaskCount, job.TestCount)
+		case len(blocking) > 0:
+			out["nextAction"] = "answer_backlog_conflict"
+			hint = fmt.Sprintf("Backlog 草稿已生成，但仍有 %d 条阻塞待确认项（%s）未答复，请先调用 answer_backlog_conflict 答复后再确认。",
+				len(blocking), strings.Join(blocking, "、"))
+			summary = fmt.Sprintf("查询单元 %s 的 Backlog 生成进度（%s）：草稿已生成但存在 %d 条阻塞待确认项，暂不可确认",
+				u.ID, job.ID, len(blocking))
+		default:
+			hint = fmt.Sprintf("Backlog 草稿已生成，但核对清单还有 %d 项未通过，暂不可确认。", len(issues))
+			summary = fmt.Sprintf("查询单元 %s 的 Backlog 生成进度（%s）：草稿已生成但核对未通过（%d 项），暂不可确认",
+				u.ID, job.ID, len(issues))
+		}
+	default:
+		hint = fmt.Sprintf("当前生成记录状态为 %s，暂不可确认。", status)
+		summary = fmt.Sprintf("查询单元 %s 的 Backlog 生成进度（%s）：状态 %s", u.ID, job.ID, status)
+	}
+	out["hint"] = hint
+	return superAgentToolOutcome{
+		Payload:   out,
+		Summary:   summary,
+		NavTarget: superAgentBacklogNav(u),
 	}, nil
 }
 
@@ -286,8 +564,59 @@ func (s *Server) toolConfirmBacklogGeneration(ctx context.Context, req domain.Pr
 	if err != nil {
 		return superAgentToolOutcome{}, err
 	}
+	effectiveStatus := backlogGenerationEffectiveStatus(job)
+	if backlogGenerationInProgress(effectiveStatus) {
+		msg := fmt.Sprintf("Backlog 生成仍在进行中（当前状态：%s），请先通过 get_backlog_generation 查询进度并在状态变为可确认后再确认", effectiveStatus)
+		if effectiveStatus == "running" && job.Progress != nil && strings.TrimSpace(job.Progress.Stage) != "" {
+			msg = fmt.Sprintf("Backlog 生成仍在进行中（当前状态：running，阶段：%s），请先通过 get_backlog_generation 查询进度并在状态变为可确认后再确认",
+				backlogGenerationStageLabel(job.Progress.Stage))
+		}
+		out := map[string]any{
+			"ok":           false,
+			"confirmed":    false,
+			"unitId":       u.ID,
+			"projectId":    u.Proj,
+			"generationId": args.GenerationID,
+			"status":       effectiveStatus,
+			"inProgress":   true,
+			"retryable":    true,
+			"retryAfterMs": backlogGenerationRetryAfterMs,
+			"nextAction":   "get_backlog_generation",
+			"error":        msg,
+			"message":      msg,
+			"sessionId":    req.SessionID,
+		}
+		if strings.TrimSpace(job.StartedAt) != "" {
+			out["startedAt"] = job.StartedAt
+		}
+		if job.Progress != nil {
+			out["progress"] = job.Progress
+		}
+		// 异步生成尚未就绪：返回可机读 JSON 让模型按 retryAfterMs 改调 get_backlog_generation，
+		// 同时把会话证据记为 failed/error，页面不会误显示为「确认成功」。
+		return superAgentToolOutcome{
+			Payload:        out,
+			EvidenceState:  "failed",
+			EvidenceStatus: "error",
+			Summary:        msg,
+			NavTarget:      superAgentBacklogNav(u),
+		}, nil
+	}
+	if job.Status == store.BacklogGenerationFailed {
+		return superAgentToolOutcome{NavTarget: superAgentBacklogNav(u)},
+			fmt.Errorf("生成记录 %s 生成失败，没有可确认的草稿：%s", args.GenerationID, backlogGenerationFailureReason(job))
+	}
 	if job.Draft == nil {
-		return superAgentToolOutcome{}, fmt.Errorf("生成记录 %s 还没有可确认的草稿（状态 %s）：%s", args.GenerationID, job.Status, nonEmpty(job.Error, "后端没有给出失败原因"))
+		return superAgentToolOutcome{NavTarget: superAgentBacklogNav(u)},
+			fmt.Errorf("生成记录 %s 还没有可确认的草稿（状态 %s）", args.GenerationID, effectiveStatus)
+	}
+	if job.Draft.ConfirmedCurrent {
+		if reject {
+			return superAgentToolOutcome{NavTarget: superAgentBacklogNav(u)},
+				fmt.Errorf("生成记录 %s 当前版本已确认，不能再拒绝；请先保存新的草稿修订", args.GenerationID)
+		}
+		return superAgentToolOutcome{NavTarget: superAgentBacklogNav(u)},
+			fmt.Errorf("生成记录 %s 当前版本已确认，无需重复确认；可直接调用 materialize_backlog_items 按已确认草稿生成工作项", args.GenerationID)
 	}
 	payload := map[string]any{"expectedRevision": job.Draft.Revision}
 	if args.Note != "" {

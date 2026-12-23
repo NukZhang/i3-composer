@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -115,6 +117,19 @@ func TestSuperAgentGenerateBacklogStartsWithCurrentSnapshot(t *testing.T) {
 	}
 	if !strings.Contains(out.Summary, generationID) {
 		t.Fatalf("摘要应写明这次生成记录：%q", out.Summary)
+	}
+	if payload["async"] != true || payload["inProgress"] != true || payload["nextAction"] != "get_backlog_generation" {
+		t.Fatalf("generate_backlog 回执应明确异步状态与后续查询工具：%+v", payload)
+	}
+	if payload["retryAfterMs"] != backlogGenerationRetryAfterMs {
+		t.Fatalf("generate_backlog 回执应带建议轮询间隔 %d：%+v", backlogGenerationRetryAfterMs, payload)
+	}
+	hint, _ := payload["hint"].(string)
+	if !strings.Contains(hint, "异步") || !strings.Contains(hint, "get_backlog_generation") || !strings.Contains(hint, "confirm_backlog_generation") {
+		t.Fatalf("generate_backlog 回执提示应说明异步与后续调用顺序：%q", hint)
+	}
+	if !strings.Contains(out.Summary, "get_backlog_generation") {
+		t.Fatalf("摘要应提示使用 get_backlog_generation 查询进度：%q", out.Summary)
 	}
 	if n := countFacts(t, s, "fee", store.FactBacklogGenerationRequested); n != 1 {
 		t.Fatalf("一次发起应只落一条预约事实，实际 %d", n)
@@ -495,5 +510,586 @@ func TestSuperAgentDeliveryToolsRefusedWithoutActPbc(t *testing.T) {
 	}
 	if strings.Contains(string(ledgerJSON(t, mustFacts(t, s, "fee"))), "越权答复") {
 		t.Fatal("越权请求的正文不应出现在账本里")
+	}
+}
+
+// startTrackedBacklogGeneration 发起一次带进度跟踪的异步 Backlog 生成并返回预约请求，
+// 不自动完成，方便测试 queued / running / failed / generated 各个中间态（Gitee #IL4913）。
+func startTrackedBacklogGeneration(t *testing.T, s *Server, handler http.Handler) store.BacklogGenerationRequest {
+	t.Helper()
+	var req store.BacklogGenerationRequest
+	s.StartBacklog = func(_ context.Context, _ string, in wf.BacklogGenerationInput) error {
+		req = in.Request
+		return nil
+	}
+	backlogReadyDrafts(t, s.Log)
+	backlogDraft(t, s.Log, "fee", domain.PRD, "1.0.2", "draft",
+		"## US-001 登记领料\n作为仓管员，我希望登记领料，以便追踪库存。\n- Task: 校验领料单\n- Task: 记录领料流水")
+	backlogDraft(t, s.Log, "fee", domain.AT, "1.0.2", "draft",
+		"## AC-001 登记成功\nStory: US-001\nGiven 已录入领料单\nWhen 仓管员确认\nThen 保存登记")
+	preflight := backlogPreflight(t, handler, backlogInputsPath)
+	backlogRequest(t, handler, http.MethodPost, backlogInputsPath, RolePA,
+		map[string]string{"token": preflight.Token}, http.StatusCreated)
+	out, err := s.toolGenerateBacklog(t.Context(),
+		domain.ProjectSessionRun{SessionID: "sess-1", Role: "PA"}, `{"unitId":"fee"}`)
+	if err != nil {
+		t.Fatalf("发起异步 Backlog 生成失败：%v", err)
+	}
+	if req.ID == "" {
+		t.Fatalf("StartBacklog 未捕获到生成请求：%+v", out.Payload)
+	}
+	return req
+}
+
+func TestSuperAgentGetBacklogGenerationLifecycle(t *testing.T) {
+	s, handler, _ := deliveryFixture(t)
+	req := startTrackedBacklogGeneration(t, s, handler)
+
+	// 1. queued：刚预约尚未开始执行，不得写账本或推送写通知。
+	beforeFacts := len(mustFacts(t, s, "fee"))
+	queuedOut, err := s.toolGetBacklogGeneration(t.Context(), RoleBA,
+		`{"unitId":"fee","generationId":"`+req.ID+`"}`)
+	if err != nil {
+		t.Fatalf("queued 阶段查询进度失败：%v", err)
+	}
+	if queuedOut.NotifyUnit != "" {
+		t.Fatalf("只读查询工具不得设置 NotifyUnit：%q", queuedOut.NotifyUnit)
+	}
+	if afterFacts := len(mustFacts(t, s, "fee")); afterFacts != beforeFacts {
+		t.Fatalf("只读查询工具不得写入账本事实：%d -> %d", beforeFacts, afterFacts)
+	}
+	q := queuedOut.Payload.(map[string]any)
+	if q["generationId"] != req.ID || q["unitId"] != "fee" || q["status"] != "queued" ||
+		q["inProgress"] != true || q["canConfirm"] != false || q["canRetry"] != false ||
+		q["retryAfterMs"] != backlogGenerationRetryAfterMs || q["nextAction"] != "get_backlog_generation" {
+		t.Fatalf("queued 状态字段不符合预期：%+v", q)
+	}
+
+	// 2. running：推进到 plan 与 checks 阶段，应如实返回 running、progress 与制品计数。
+	if err := s.Log.RecordBacklogGenerationProgress(t.Context(), unitsLog, req, store.BacklogStagePlan); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Log.RecordBacklogGenerationProgress(t.Context(), unitsLog, req, store.BacklogStagePlan,
+		store.BacklogGenerationArtifact{Kind: "stories", Count: 2},
+		store.BacklogGenerationArtifact{Kind: "tasks", Count: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Log.RecordBacklogGenerationProgress(t.Context(), unitsLog, req, store.BacklogStageChecks); err != nil {
+		t.Fatal(err)
+	}
+	runningOut, err := s.toolGetBacklogGeneration(t.Context(), RoleBA,
+		`{"unitId":"fee","generationId":"`+req.ID+`"}`)
+	if err != nil {
+		t.Fatalf("running 阶段查询进度失败：%v", err)
+	}
+	r := runningOut.Payload.(map[string]any)
+	if r["status"] != "running" || r["inProgress"] != true || r["canConfirm"] != false ||
+		r["retryAfterMs"] != backlogGenerationRetryAfterMs || r["nextAction"] != "get_backlog_generation" {
+		t.Fatalf("running 状态字段不符合预期：%+v", r)
+	}
+	prog, ok := r["progress"].(*store.BacklogGenerationProgress)
+	if !ok || prog == nil || prog.Stage != store.BacklogStageChecks || prog.Agent != "DA" || len(prog.Artifacts) != 2 {
+		t.Fatalf("running 阶段应带出真实 progress：%+v", r["progress"])
+	}
+
+	// 3. generated（草稿就绪且可确认）：返回 storyCount / taskCount / testCount 与 canConfirm=true。
+	sources, err := s.BacklogGenerationSources(t.Context(), s.Log, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := domain.GenerateBacklogPlan(sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks, err := domain.GenerateBacklogChecks(sources, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := domain.AssembleBacklogDraft(plan, checks)
+	if _, err := s.Log.FinishBacklogGeneration(t.Context(), unitsLog, req, store.BacklogGenerationResult{
+		Draft: &draft, Workers: []string{"PA", "DA"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	readyOut, err := s.toolGetBacklogGeneration(t.Context(), RoleBA,
+		`{"unitId":"fee","generationId":"`+req.ID+`"}`)
+	if err != nil {
+		t.Fatalf("草稿就绪后查询进度失败：%v", err)
+	}
+	g := readyOut.Payload.(map[string]any)
+	if g["status"] != "generated" || g["inProgress"] != false || g["canConfirm"] != true ||
+		g["canRetry"] != false || g["nextAction"] != "confirm_backlog_generation" ||
+		g["storyCount"] != len(draft.Stories) || g["taskCount"] != len(draft.Tasks) || g["testCount"] != len(draft.Tests) {
+		t.Fatalf("草稿就绪字段不符合预期：%+v", g)
+	}
+	if len(draft.Stories) == 0 || len(draft.Tasks) == 0 || len(draft.Tests) == 0 {
+		t.Fatalf("测试草稿应包含非零计数：%+v", draft)
+	}
+
+	// 4. confirmed：确认后再次查询，status=confirmed、canConfirm=false、canExecute=true。
+	if _, err := s.toolConfirmBacklogGeneration(t.Context(),
+		domain.ProjectSessionRun{SessionID: "sess-1", Role: "PA"},
+		`{"unitId":"fee","generationId":"`+req.ID+`","confirm":"pass"}`); err != nil {
+		t.Fatalf("确认草稿失败：%v", err)
+	}
+	confirmedOut, err := s.toolGetBacklogGeneration(t.Context(), RoleBA,
+		`{"unitId":"fee","generationId":"`+req.ID+`"}`)
+	if err != nil {
+		t.Fatalf("已确认后查询进度失败：%v", err)
+	}
+	c := confirmedOut.Payload.(map[string]any)
+	if c["status"] != "confirmed" || c["inProgress"] != false || c["confirmed"] != true ||
+		c["confirmedCurrent"] != true || c["canConfirm"] != false || c["canExecute"] != true ||
+		c["nextAction"] != "materialize_backlog_items" {
+		t.Fatalf("confirmed 状态字段不符合预期：%+v", c)
+	}
+}
+
+func TestSuperAgentGetBacklogGenerationBlockedRejectedAndFailed(t *testing.T) {
+	t.Run("blocking_conflicts_and_rejected", func(t *testing.T) {
+		s, handler, _ := deliveryFixture(t)
+		job := conflictedBacklog(t, s, handler)
+
+		blockedOut, err := s.toolGetBacklogGeneration(t.Context(), RoleBA,
+			`{"unitId":"fee","generationId":"`+job.ID+`"}`)
+		if err != nil {
+			t.Fatalf("查询含冲突草稿失败：%v", err)
+		}
+		b := blockedOut.Payload.(map[string]any)
+		if b["status"] != "generated" || b["canConfirm"] != false || b["nextAction"] != "answer_backlog_conflict" {
+			t.Fatalf("存在阻塞待确认项时 canConfirm 应为 false 并引导答复：%+v", b)
+		}
+		blocking, _ := b["blockingConflicts"].([]string)
+		if len(blocking) == 0 {
+			t.Fatalf("应返回阻塞待确认项 ID 列表：%+v", b)
+		}
+
+		// 拒绝草稿后再查：status=rejected、canConfirm=false。
+		if _, err := s.toolConfirmBacklogGeneration(t.Context(),
+			domain.ProjectSessionRun{SessionID: "sess-1", Role: "PA"},
+			`{"unitId":"fee","generationId":"`+job.ID+`","confirm":"reject","note":"范围需重拆"}`); err != nil {
+			t.Fatalf("拒绝草稿失败：%v", err)
+		}
+		rejOut, err := s.toolGetBacklogGeneration(t.Context(), RoleBA,
+			`{"unitId":"fee","generationId":"`+job.ID+`"}`)
+		if err != nil {
+			t.Fatalf("查询已拒绝草稿失败：%v", err)
+		}
+		rj := rejOut.Payload.(map[string]any)
+		if rj["status"] != "rejected" || rj["canConfirm"] != false {
+			t.Fatalf("已拒绝草稿状态不符合预期：%+v", rj)
+		}
+	})
+
+	t.Run("failed_with_error_and_canRetry", func(t *testing.T) {
+		s, handler, _ := deliveryFixture(t)
+		req := startTrackedBacklogGeneration(t, s, handler)
+		if _, err := s.Log.FinishBacklogGeneration(t.Context(), unitsLog, req, store.BacklogGenerationResult{
+			Error: "模型网关 504 超时", Stage: store.BacklogStagePlan,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		failOut, err := s.toolGetBacklogGeneration(t.Context(), RoleBA,
+			`{"unitId":"fee","generationId":"`+req.ID+`"}`)
+		if err != nil {
+			t.Fatalf("查询失败记录应成功返回状态而非报错：%v", err)
+		}
+		f := failOut.Payload.(map[string]any)
+		if f["status"] != "failed" || f["inProgress"] != false || f["canConfirm"] != false ||
+			f["canRetry"] != true || f["error"] != "模型网关 504 超时" {
+			t.Fatalf("failed 状态字段不符合预期：%+v", f)
+		}
+		// 发起重试后，原失败记录 canRetry 应变为 false，新尝试为 queued。
+		retried := backlogRequest(t, handler, http.MethodPost,
+			backlogGenerationPath+"/"+req.ID+"/retry", RolePA, nil, http.StatusAccepted)
+		var child backlogGenerationSummary
+		if err := json.Unmarshal(retried.Body.Bytes(), &child); err != nil {
+			t.Fatal(err)
+		}
+		parentAfter, err := s.toolGetBacklogGeneration(t.Context(), RoleBA,
+			`{"unitId":"fee","generationId":"`+req.ID+`"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parentAfter.Payload.(map[string]any)["canRetry"] != false {
+			t.Fatalf("已有重试子任务后父记录 canRetry 应为 false：%+v", parentAfter.Payload)
+		}
+		childOut, err := s.toolGetBacklogGeneration(t.Context(), RoleBA,
+			`{"unitId":"fee","generationId":"`+child.ID+`"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if childOut.Payload.(map[string]any)["status"] != "queued" {
+			t.Fatalf("新重试尝试应为 queued：%+v", childOut.Payload)
+		}
+	})
+}
+
+func TestSuperAgentGetBacklogGenerationValidationAndAuthorization(t *testing.T) {
+	s, handler, _ := deliveryFixture(t)
+	req := startTrackedBacklogGeneration(t, s, handler)
+
+	// 注册同项目另一个 PBC 单元和一个 Agent 单元，验证错误单元与非 PBC 单元均被拒绝。
+	if _, err := s.Log.AppendShared(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: "other", Name: "其他单元", Proj: "p1", Kind: "pbc",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Log.AppendShared(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: "bot-a", Name: "审批助手", Proj: "p1", Kind: "agent",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	errCases := []struct {
+		name string
+		args string
+		want string
+	}{
+		{"empty_unitId", `{"unitId":"","generationId":"` + req.ID + `"}`, "必填"},
+		{"empty_generationId", `{"unitId":"fee","generationId":""}`, "必填"},
+		{"invalid_json", `{bad`, "JSON"},
+		{"missing_unit", `{"unitId":"no-such-unit","generationId":"` + req.ID + `"}`, "不存在"},
+		{"missing_generation", `{"unitId":"fee","generationId":"backlog_missing"}`, "没有该 Backlog 生成任务"},
+		{"wrong_unit", `{"unitId":"other","generationId":"` + req.ID + `"}`, "没有该 Backlog 生成任务"},
+		{"agent_unit", `{"unitId":"bot-a","generationId":"` + req.ID + `"}`, "没有 PBC"},
+	}
+	for _, tc := range errCases {
+		if _, err := s.toolGetBacklogGeneration(t.Context(), RoleBA, tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s 应返回包含 %q 的错误，实际 err=%v", tc.name, tc.want, err)
+		}
+	}
+
+	// 越权场景 1：私有项目（仅 PA 可见），BA 查询该私有项目下单元的生成记录应被 403 拒绝。
+	if _, err := s.Log.AppendShared(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-priv", "name": "私有项目", "owner": "PA", "private": true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Log.AppendShared(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: "priv-unit", Name: "私有单元", Proj: "p-priv", Kind: "pbc",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.toolGetBacklogGeneration(t.Context(), RoleBA,
+		`{"unitId":"priv-unit","generationId":"any-gen"}`); err == nil || !strings.Contains(err.Error(), ErrForbidden.Error()) {
+		t.Fatalf("非所属角色查询私有项目生成进度应被 403 拒绝，实际 err=%v", err)
+	}
+
+	// 越权场景 2：移除 BA 的 ActView 权限后，BA 查询公开项目生成进度也应被 403 拒绝，且不写账本。
+	revoke := backlogRequest(t, handler, http.MethodPut, "/api/ops/permissions/roles/BA", RoleSA,
+		map[string]any{"acts": []string{string(ActBrd)}, "reason": "单测移除查看权"}, http.StatusOK)
+	_ = revoke
+	before := len(mustFacts(t, s, "fee"))
+	if _, err := s.toolGetBacklogGeneration(t.Context(), RoleBA,
+		`{"unitId":"fee","generationId":"`+req.ID+`"}`); err == nil || !strings.Contains(err.Error(), ErrForbidden.Error()) {
+		t.Fatalf("无 ActView 权限查询生成进度应被 403 拒绝，实际 err=%v", err)
+	}
+	if after := len(mustFacts(t, s, "fee")); after != before {
+		t.Fatalf("越权只读查询不得写入账本：%d -> %d", before, after)
+	}
+}
+
+func TestSuperAgentConfirmBacklogGenerationInProgressAndErrorBranches(t *testing.T) {
+	t.Run("queued_running_ready_and_already_confirmed", func(t *testing.T) {
+		s, handler, _ := deliveryFixture(t)
+		req := startTrackedBacklogGeneration(t, s, handler)
+
+		// 1. queued 阶段确认：返回可机读进行中状态与 retryAfterMs，且不含误导文案。
+		beforeConfirm := countFacts(t, s, "fee", store.FactBacklogGenerationConfirmed)
+		qOut, err := s.toolConfirmBacklogGeneration(t.Context(),
+			domain.ProjectSessionRun{SessionID: "sess-1", Role: "PA"},
+			`{"unitId":"fee","generationId":"`+req.ID+`","confirm":"pass"}`)
+		if err != nil {
+			t.Fatalf("queued 阶段应返回结构化进行中结果而非无结构错误：%v", err)
+		}
+		if qOut.EvidenceState != "failed" || qOut.EvidenceStatus != "error" || qOut.NotifyUnit != "" {
+			t.Fatalf("queued 阶段未确认不应标记成功或推送单元变更：%+v", qOut)
+		}
+		qp := qOut.Payload.(map[string]any)
+		if qp["ok"] != false || qp["confirmed"] != false || qp["status"] != "queued" ||
+			qp["inProgress"] != true || qp["retryable"] != true ||
+			qp["retryAfterMs"] != backlogGenerationRetryAfterMs || qp["nextAction"] != "get_backlog_generation" {
+			t.Fatalf("queued 阶段返回字段不符合预期：%+v", qp)
+		}
+		qMsg, _ := qp["message"].(string)
+		if strings.Contains(qMsg, "后端没有给出失败原因") || strings.Contains(qOut.Summary, "后端没有给出失败原因") ||
+			!strings.Contains(qMsg, "get_backlog_generation") {
+			t.Fatalf("queued 提示文案不应含误导原因且应指引 get_backlog_generation：msg=%q summary=%q", qMsg, qOut.Summary)
+		}
+		if countFacts(t, s, "fee", store.FactBacklogGenerationConfirmed) != beforeConfirm {
+			t.Fatal("queued 阶段不得写入确认事实")
+		}
+
+		// 2. running 阶段确认：返回 status=running + progress + retryAfterMs，且不含误导文案。
+		if err := s.Log.RecordBacklogGenerationProgress(t.Context(), unitsLog, req, store.BacklogStagePlan); err != nil {
+			t.Fatal(err)
+		}
+		rOut, err := s.toolConfirmBacklogGeneration(t.Context(),
+			domain.ProjectSessionRun{SessionID: "sess-1", Role: "PA"},
+			`{"unitId":"fee","generationId":"`+req.ID+`","confirm":"pass"}`)
+		if err != nil {
+			t.Fatalf("running 阶段应返回结构化进行中结果：%v", err)
+		}
+		rp := rOut.Payload.(map[string]any)
+		if rp["ok"] != false || rp["status"] != "running" || rp["inProgress"] != true ||
+			rp["retryable"] != true || rp["retryAfterMs"] != backlogGenerationRetryAfterMs ||
+			rp["progress"] == nil {
+			t.Fatalf("running 阶段返回字段不符合预期：%+v", rp)
+		}
+		rMsg, _ := rp["message"].(string)
+		if strings.Contains(rMsg, "后端没有给出失败原因") || !strings.Contains(rMsg, "get_backlog_generation") {
+			t.Fatalf("running 提示文案不符合预期：%q", rMsg)
+		}
+
+		// 3. 草稿就绪后确认成功。
+		sources, err := s.BacklogGenerationSources(t.Context(), s.Log, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := domain.GenerateBacklogPlan(sources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checks, err := domain.GenerateBacklogChecks(sources, plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		draft := domain.AssembleBacklogDraft(plan, checks)
+		if _, err := s.Log.FinishBacklogGeneration(t.Context(), unitsLog, req, store.BacklogGenerationResult{
+			Draft: &draft, Workers: []string{"PA", "DA"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		okOut, err := s.toolConfirmBacklogGeneration(t.Context(),
+			domain.ProjectSessionRun{SessionID: "sess-1", Role: "PA"},
+			`{"unitId":"fee","generationId":"`+req.ID+`","confirm":"pass"}`)
+		if err != nil {
+			t.Fatalf("草稿就绪后确认应成功：%v", err)
+		}
+		if okOut.Payload.(map[string]any)["ok"] != true {
+			t.Fatalf("确认成功应返回 ok=true：%+v", okOut.Payload)
+		}
+		if countFacts(t, s, "fee", store.FactBacklogGenerationConfirmed) != beforeConfirm+1 {
+			t.Fatal("确认成功应落一条确认事实")
+		}
+
+		// 4. 已确认版本重复确认应明确报错且不重复落账。
+		_, err = s.toolConfirmBacklogGeneration(t.Context(),
+			domain.ProjectSessionRun{SessionID: "sess-1", Role: "PA"},
+			`{"unitId":"fee","generationId":"`+req.ID+`","confirm":"pass"}`)
+		if err == nil || !strings.Contains(err.Error(), "已确认") {
+			t.Fatalf("已确认版本重复确认应返回清晰提示，实际 err=%v", err)
+		}
+		if countFacts(t, s, "fee", store.FactBacklogGenerationConfirmed) != beforeConfirm+1 {
+			t.Fatal("已确认版本重复调用不得追加重复确认事实")
+		}
+	})
+
+	t.Run("failed_and_missing", func(t *testing.T) {
+		s, handler, _ := deliveryFixture(t)
+		req := startTrackedBacklogGeneration(t, s, handler)
+		if _, err := s.Log.FinishBacklogGeneration(t.Context(), unitsLog, req, store.BacklogGenerationResult{
+			Error: "规则引擎解析 AD 失败", Stage: store.BacklogStagePlan,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := s.toolConfirmBacklogGeneration(t.Context(),
+			domain.ProjectSessionRun{SessionID: "sess-1", Role: "PA"},
+			`{"unitId":"fee","generationId":"`+req.ID+`","confirm":"pass"}`)
+		if err == nil || !strings.Contains(err.Error(), "规则引擎解析 AD 失败") || strings.Contains(err.Error(), "后端没有给出失败原因") {
+			t.Fatalf("failed 分支应返回真实失败原因且不含误导文案，实际 err=%v", err)
+		}
+		_, err = s.toolConfirmBacklogGeneration(t.Context(),
+			domain.ProjectSessionRun{SessionID: "sess-1", Role: "PA"},
+			`{"unitId":"fee","generationId":"backlog_not_found","confirm":"pass"}`)
+		if err == nil || !strings.Contains(err.Error(), "没有该 Backlog 生成任务") {
+			t.Fatalf("不存在的生成记录应返回明确 404 错误，实际 err=%v", err)
+		}
+	})
+}
+
+// TestSuperAgentBacklogProgressAndConfirmToolDispatch 验证经 dispatchSuperAgentTool 调度时：
+//   - get_backlog_generation 为 L0 只读工具，不创建 L2 拍板卡，证据为 completed/ok；
+//   - confirm_backlog_generation 在 running 态下向模型返回可机读 JSON（status/inProgress/retryAfterMs），
+//     同时会话证据落为 failed/error 避免页面误显「成功」。
+func TestSuperAgentBacklogProgressAndConfirmToolDispatch(t *testing.T) {
+	s, handler, _ := deliveryFixture(t)
+	s.WorkerModel = newScriptedToolModel(t, func(int32, openAIWireReq) string { return "" })
+	base := t.TempDir()
+	if err := s.ConfigureNativeAgentSessions(filepath.Join(base, "sessions"), "super-agent-v1", filepath.Join(base, "artifacts")); err != nil {
+		t.Fatal(err)
+	}
+	appendTestProject(t, s, "p1", "测试项目-p1", false)
+	req := startTrackedBacklogGeneration(t, s, handler)
+	if err := s.Log.RecordBacklogGenerationProgress(t.Context(), unitsLog, req, store.BacklogStagePlan); err != nil {
+		t.Fatal(err)
+	}
+	res := nativeSessionRequest(s, http.MethodPost, "/api/projects/p1/goals", `{}`, RolePA)
+	requireSessionResponse(t, res, http.StatusCreated)
+	var sess domain.Session
+	if err := json.Unmarshal(res.Body.Bytes(), &sess); err != nil {
+		t.Fatal(err)
+	}
+	run := domain.ProjectSessionRun{SessionID: sess.ID, ProjectID: "p1", Role: "PA"}
+
+	// 1. 调度 get_backlog_generation：只读返回 running，不产生 L2 拍板。
+	rawGet, err := s.dispatchSuperAgentTool(t.Context(), run, agentexec.ToolCall{
+		ID: "call-get", Name: "get_backlog_generation",
+		Arguments: `{"unitId":"fee","generationId":"` + req.ID + `"}`,
+	})
+	if err != nil {
+		t.Fatalf("dispatch get_backlog_generation 失败：%v", err)
+	}
+	var gotGet map[string]any
+	if err := json.Unmarshal([]byte(rawGet), &gotGet); err != nil {
+		t.Fatal(err)
+	}
+	if gotGet["status"] != "running" || gotGet["canConfirm"] != false {
+		t.Fatalf("dispatch get_backlog_generation 返回不符合预期：%s", rawGet)
+	}
+
+	// 2. 调度 confirm_backlog_generation（running 态）：返回结构化 JSON 而非 error，
+	//    但账本里的会话证据应为 failed/error。
+	rawConfirm, err := s.dispatchSuperAgentTool(t.Context(), run, agentexec.ToolCall{
+		ID: "call-confirm", Name: "confirm_backlog_generation",
+		Arguments: `{"unitId":"fee","generationId":"` + req.ID + `","confirm":"pass"}`,
+	})
+	if err != nil {
+		t.Fatalf("dispatch confirm_backlog_generation（running 态）应返回结构化 JSON，实际 err=%v", err)
+	}
+	if strings.Contains(rawConfirm, "后端没有给出失败原因") {
+		t.Fatalf("返回体不得含误导文案：%s", rawConfirm)
+	}
+	var gotConfirm map[string]any
+	if err := json.Unmarshal([]byte(rawConfirm), &gotConfirm); err != nil {
+		t.Fatal(err)
+	}
+	if gotConfirm["ok"] != false || gotConfirm["status"] != "running" || gotConfirm["inProgress"] != true ||
+		gotConfirm["retryable"] != true || gotConfirm["retryAfterMs"] != float64(backlogGenerationRetryAfterMs) {
+		t.Fatalf("dispatch confirm_backlog_generation 返回字段不符合预期：%s", rawConfirm)
+	}
+
+	// 校验会话账本：无 L2 决策卡，get_backlog_generation 为 completed/ok，confirm_backlog_generation 为 failed/error。
+	sessFacts, err := s.Log.Load(t.Context(), store.SessionLedger(sess.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := store.ProjectSession(sess.ID, sessFacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Decisions) != 0 {
+		t.Fatalf("只读查询与进行中拒单均不得创建 L2 拍板卡：%+v", view.Decisions)
+	}
+	var sawGetOK, sawConfirmFailed bool
+	for _, ev := range view.Events {
+		if ev.Kind != "tool" {
+			continue
+		}
+		if ev.Evidence.ToolName == "get_backlog_generation" && ev.Evidence.State == "completed" && ev.Evidence.Status == "ok" {
+			sawGetOK = true
+		}
+		if ev.Evidence.ToolName == "confirm_backlog_generation" && ev.Evidence.State == "failed" && ev.Evidence.Status == "error" {
+			sawConfirmFailed = true
+		}
+	}
+	if !sawGetOK || !sawConfirmFailed {
+		t.Fatalf("会话证据状态不符合预期：sawGetOK=%v sawConfirmFailed=%v events=%+v", sawGetOK, sawConfirmFailed, view.Events)
+	}
+}
+
+func TestSuperAgentBacklogGenerationProgressConcurrentRace(t *testing.T) {
+	s, handler, _ := deliveryFixture(t)
+	req := startTrackedBacklogGeneration(t, s, handler)
+	sources, err := s.BacklogGenerationSources(t.Context(), s.Log, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := domain.GenerateBacklogPlan(sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks, err := domain.GenerateBacklogChecks(sources, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := domain.AssembleBacklogDraft(plan, checks)
+
+	argsGet := `{"unitId":"fee","generationId":"` + req.ID + `"}`
+	argsConfirm := `{"unitId":"fee","generationId":"` + req.ID + `","confirm":"pass"}`
+	run := domain.ProjectSessionRun{SessionID: "sess-race", Role: "PA"}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 32)
+
+	// 推进线程：按真实顺序记录进度并完成草稿。
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_ = s.Log.RecordBacklogGenerationProgress(t.Context(), unitsLog, req, store.BacklogStagePlan)
+		_ = s.Log.RecordBacklogGenerationProgress(t.Context(), unitsLog, req, store.BacklogStagePlan,
+			store.BacklogGenerationArtifact{Kind: "stories", Count: len(draft.Stories)},
+			store.BacklogGenerationArtifact{Kind: "tasks", Count: len(draft.Tasks)})
+		_ = s.Log.RecordBacklogGenerationProgress(t.Context(), unitsLog, req, store.BacklogStageChecks)
+		if _, err := s.Log.FinishBacklogGeneration(t.Context(), unitsLog, req, store.BacklogGenerationResult{
+			Draft: &draft, Workers: []string{"PA", "DA"},
+		}); err != nil {
+			errCh <- err
+		}
+	}()
+
+	// 并发查询线程：任意时刻读回都必须合法，不得出现数据竞争或非法状态。
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 6 {
+				out, err := s.toolGetBacklogGeneration(t.Context(), RoleBA, argsGet)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				st, _ := out.Payload.(map[string]any)["status"].(string)
+				switch st {
+				case "queued", "running", "generated", "confirmed":
+				default:
+					errCh <- store.ErrEditInvalid
+					return
+				}
+			}
+		}()
+	}
+
+	// 并发确认线程：进行中时必须返回可机读 status + retryAfterMs，绝不含误导文案；
+	// 就绪后最多成功一次，其余命中并发 CAS 或已确认分支。
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 5 {
+				out, err := s.toolConfirmBacklogGeneration(t.Context(), run, argsConfirm)
+				if err != nil {
+					if strings.Contains(err.Error(), "后端没有给出失败原因") {
+						errCh <- err
+						return
+					}
+					continue
+				}
+				p := out.Payload.(map[string]any)
+				if p["ok"] == false {
+					if p["inProgress"] != true || p["retryAfterMs"] != backlogGenerationRetryAfterMs {
+						errCh <- store.ErrEditInvalid
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("并发进度查询/确认出现异常：%v", err)
 	}
 }

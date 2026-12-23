@@ -66,6 +66,7 @@ const toolLabels = {
   propose_tag_unit: '提请给单元打 Tag',
   start_story_batch: '提请批量并行启动',
   generate_backlog: '发起 Backlog 生成',
+  get_backlog_generation: '查询 Backlog 生成进度',
   confirm_backlog_generation: '确认/拒绝 Backlog 草稿',
   materialize_backlog_items: '按已确认草稿生成工作项',
   answer_backlog_conflict: '答复 Backlog 待确认项',
