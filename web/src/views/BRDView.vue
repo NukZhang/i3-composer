@@ -17,6 +17,13 @@ import {
   groupBRDReviewItems,
 } from '../brdReview.js';
 import { brdPullCanRun, pullKindLabel, pullResult } from '../connectorPull.js';
+import {
+  brdTemplateAlertItems,
+  brdTemplateBadge,
+  brdTemplateCountSummary,
+  brdTemplateSectionLabel,
+  brdTemplateSectionTone,
+} from '../brdTemplate.js';
 
 const brd = computed(() => S.brd?.project === S.projId ? S.brd : null);
 const proj = computed(() => currentProject());
@@ -79,6 +86,19 @@ const dirty = computed(() => text.value !== (brd.value?.text || ''));
 const canConfirm = computed(() => canEdit.value && !dirty.value && brd.value?.v && brd.value.st === 'draft');
 const templateOpen = ref(false);
 const insertedTemplate = ref('');
+// 标准 BRD 模板解析与缺失检查（Gitee #IL5685）：默认读服务端 GET /api/brd 随版本下发的 templateCheck，
+// 编辑草稿未保存时可点「立即按模板检查」走 POST /api/brd/check 实时刷新。
+const liveTemplateCheck = ref(null);
+const templateChecking = ref(false);
+const templateLoading = ref(false);
+const activeTemplateCheck = computed(() => {
+  if (readingHistory.value) return null;
+  if (liveTemplateCheck.value) return liveTemplateCheck.value;
+  return brd.value?.templateCheck || null;
+});
+const templateBadge = computed(() => brdTemplateBadge(activeTemplateCheck.value));
+const templateCounts = computed(() => brdTemplateCountSummary(activeTemplateCheck.value));
+const templateAlerts = computed(() => brdTemplateAlertItems(activeTemplateCheck.value));
 const templateText = computed(() => [
   '## 待确认事项',
   '- ' + (proj.value?.name || '本项目') + '：谁在什么场景下用、现在怎么解决',
@@ -98,6 +118,7 @@ function replaceDraft(snapshot) {
   text.value = snapshot?.text || '';
   templateOpen.value = false;
   insertedTemplate.value = '';
+  liveTemplateCheck.value = null;
 }
 
 // 评审轮询的定时器声明放在主 watch 之前：主 watch 是 immediate 的，
@@ -145,7 +166,43 @@ onBeforeUnmount(() => {
 });
 
 function onEditorUpdate(val) {
-  if (canEdit.value) text.value = val;
+  if (canEdit.value) {
+    text.value = val;
+    liveTemplateCheck.value = null;
+  }
+}
+
+async function runTemplateCheck() {
+  if (templateChecking.value) return;
+  templateChecking.value = true;
+  try {
+    const file = visibleVersion.value?.file || (brd.value?.v || 'draft.md');
+    liveTemplateCheck.value = await brdAPI.checkTemplate(text.value, file);
+  } catch (e) {
+    toast('模板检查失败：' + e.message, 'err');
+  } finally {
+    templateChecking.value = false;
+  }
+}
+
+async function loadStandardTemplate() {
+  if (!canEdit.value || templateLoading.value) return;
+  if (text.value.trim() && !window.confirm('当前编辑器已有正文，载入标准模板将替换编辑器中的未保存内容（不会自动覆盖已保存版本）。确定继续？')) {
+    return;
+  }
+  templateLoading.value = true;
+  try {
+    const spec = await brdAPI.templateSpec(proj.value?.name || '');
+    if (spec?.markdown) {
+      text.value = spec.markdown;
+      liveTemplateCheck.value = await brdAPI.checkTemplate(spec.markdown, spec.filename || 'i3-brd-template.md');
+      toast('已载入标准 BRD 模板，请替换为实际业务内容后保存', 'ok');
+    }
+  } catch (e) {
+    toast('载入标准模板失败：' + e.message, 'err');
+  } finally {
+    templateLoading.value = false;
+  }
 }
 
 function showLatest() {
@@ -477,6 +534,13 @@ function undoTemplate() {
     </button>
     <template v-if="can">
       <input id="brd-file" ref="fileInput" type="file" accept=".md,.markdown" hidden @change="upload" />
+      <a
+        class="btn small"
+        :href="brdAPI.templateDownloadURL(proj?.name || '')"
+        download="i3-brd-template.md"
+        title="下载标准 BRD Markdown 模板，按章节填写可避免解析缺项与 PBC 漂移"
+        data-testid="brd-download-template"
+      ><span v-html="icon('doc', 12)" /> 下载 BRD 模板</a>
       <button class="btn small" :disabled="!canEdit" title=".md / .markdown · UTF-8 · 1 MiB" @click="chooseFile">上传 Markdown</button>
     </template>
     <!-- 从连接器拉 BRD（Gitee #IL2RJ7）：显式动作，不后台轮询；只对 PA / SA 显示入口。 -->
@@ -545,6 +609,85 @@ function undoTemplate() {
         @update:model-value="onEditorUpdate"
       />
     </div>
+
+    <!-- 模板解析与缺失检查（Gitee #IL5685）：上传或保存后自动按标准模板核对 7 个章节，
+         明确提醒缺失内容、格式问题与修复方法，确保后续路径 A 解析与输出稳定。 -->
+    <section v-if="!readingHistory" class="card" aria-labelledby="brd-template-check-heading" data-testid="brd-template-check">
+      <div class="ch">
+        <span v-html="icon('doc')" /><h3 id="brd-template-check-heading">模板解析与缺失检查</h3>
+        <span class="tag" :class="templateBadge.tone" role="status" data-testid="brd-template-check-badge">{{ templateBadge.text }}</span>
+        <span class="spacer" />
+        <a
+          class="btn small"
+          :href="brdAPI.templateDownloadURL(proj?.name || '')"
+          download="i3-brd-template.md"
+          data-testid="brd-template-check-download"
+        >下载标准模板</a>
+        <button
+          v-if="canEdit"
+          type="button"
+          class="btn small"
+          :disabled="templateLoading"
+          data-testid="brd-load-standard-template"
+          @click="loadStandardTemplate"
+        >{{ templateLoading ? '载入中…' : '填入标准模板' }}</button>
+        <button
+          type="button"
+          class="btn small"
+          :disabled="templateChecking || !text.trim()"
+          data-testid="brd-template-check-run"
+          @click="runTemplateCheck"
+        >{{ templateChecking ? '检查中…' : '立即按模板检查' }}</button>
+      </div>
+
+      <div v-if="!activeTemplateCheck" class="small muted" data-testid="brd-template-check-empty">
+        尚未上传或保存 BRD。建议先点击「下载标准模板」或「填入标准模板」，按标准章节填写后保存/上传，系统会自动解析并提醒缺失项。
+      </div>
+      <template v-else>
+        <div class="small" style="line-height: 1.7; margin-bottom: 6px" data-testid="brd-template-check-summary">
+          <b>{{ activeTemplateCheck.summary }}</b>
+          <span v-if="dirty && !liveTemplateCheck" class="tag t-warn" style="margin-left: 6px; font-size: 9px">正文有未保存修改，点「立即按模板检查」刷新</span>
+        </div>
+        <div class="small muted" style="margin-bottom: 8px" data-testid="brd-template-check-counts">
+          识别统计：{{ templateCounts }}
+        </div>
+
+        <div class="brd-tpl-grid" data-testid="brd-template-sections">
+          <div
+            v-for="sec in (activeTemplateCheck.sections || [])"
+            :key="sec.key"
+            class="brd-tpl-cell"
+            :data-testid="'brd-tpl-sec-' + sec.key"
+            :data-status="sec.status"
+          >
+            <div class="row" style="gap: 6px; align-items: center">
+              <b class="small">{{ sec.title }}</b>
+              <span class="spacer" />
+              <span class="tag" :class="brdTemplateSectionTone(sec)" style="font-size: 9px">{{ brdTemplateSectionLabel(sec) }}</span>
+            </div>
+            <div class="small muted" style="margin-top: 3px; line-height: 1.5">{{ sec.message }}</div>
+          </div>
+        </div>
+
+        <div v-if="templateAlerts.length" class="brd-tpl-alerts" role="alert" data-testid="brd-template-alerts">
+          <div class="small" style="font-weight: 600; color: var(--tx-3); margin-bottom: 4px">
+            缺失与格式提醒（共 {{ templateAlerts.length }} 项）
+          </div>
+          <ul class="brd-review-items">
+            <li v-for="al in templateAlerts" :key="al.key" data-testid="brd-template-alert-item">
+              <div class="row" style="gap: 6px; align-items: center; margin-bottom: 2px">
+                <span class="tag" :class="al.tone" style="font-size: 9px">{{ al.badge }}</span>
+                <span class="small" style="font-weight: 600">{{ al.title }}</span>
+              </div>
+              <div class="small" style="color: var(--tx-4); line-height: 1.65">
+                {{ al.text }}
+                <template v-if="al.guidance"><br /><span class="muted">建议：{{ al.guidance }}</span></template>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </template>
+    </section>
 
     <!-- BRD 评审（Gitee #IL2RJ8）：结论分级 + 分组条目 + 版本失效提示。
          只读服务端下发的 review / reviewStale；这一块不写账本、不改正文。 -->
@@ -730,5 +873,24 @@ function undoTemplate() {
   background: var(--bg-card);
   border: 1px solid var(--line-h);
   border-radius: 6px;
+}
+.brd-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.brd-tpl-cell {
+  padding: 8px 10px;
+  border: 1px solid var(--line-e);
+  border-radius: 7px;
+  background: var(--bg-inset);
+}
+.brd-tpl-alerts {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border: 1px dashed var(--line-warn2);
+  border-radius: 8px;
+  background: var(--bg-warn-soft2);
 }
 </style>

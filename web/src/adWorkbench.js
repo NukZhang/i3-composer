@@ -598,6 +598,10 @@ export function designRunDetailRows(run) {
   add('模型', run.model);
   add('规范版本', run.specVersion);
   add('技能版本', run.skillVersion);
+  add('输入指纹', run.inputFingerprint ? shortDigest(run.inputFingerprint) : '');
+  add('复用来源', run.deterministicReuse && run.reusedFromRunId
+    ? `确定性复用自 ${run.reusedFromRunId}（输入指纹一致，产出 100% 相同）`
+    : '');
   add('开始时间', run.startedAt);
   add('结束时间', run.finishedAt);
   add('错误摘要', run.errorSummary);
@@ -635,10 +639,12 @@ export function designRunStartBody(run, actions, opts = {}) {
       resumeFrom: a.resumeStage || (run && run.stage) || '',
     };
   }
-  return {
+  const body = {
     brdVersion: a.startBrdVersion || (run && run.currentBrdVersion) || '',
     scope: 'system',
   };
+  if (opts.forceRegenerate) body.forceRegenerate = true;
+  return body;
 }
 
 export function overviewCandidates(out) {

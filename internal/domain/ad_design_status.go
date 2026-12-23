@@ -141,7 +141,10 @@ type ADDesignRunStatusInput struct {
 	SpecVersion  string
 	SkillVersion string
 	SkillDigest  string
-	StartedAt    string
+	// InputFingerprint / ReusedFromRunID 记录输入指纹与跨项目确定性复用来源（#IL5685）。
+	InputFingerprint string
+	ReusedFromRunID  string
+	StartedAt        string
 	FinishedAt   string
 	Detail       string
 	Voided       bool
@@ -174,9 +177,12 @@ type ADDesignRunSummary struct {
 	BRDChangeText     string                 `json:"brdChangeText,omitempty"`
 	Model             string                 `json:"model,omitempty"`
 	SpecVersion       string                 `json:"specVersion,omitempty"`
-	SkillVersion      string                 `json:"skillVersion,omitempty"`
-	SkillDigest       string                 `json:"skillDigest,omitempty"`
-	StartedAt         string                 `json:"startedAt,omitempty"`
+	SkillVersion       string                 `json:"skillVersion,omitempty"`
+	SkillDigest        string                 `json:"skillDigest,omitempty"`
+	InputFingerprint   string                 `json:"inputFingerprint,omitempty"`
+	ReusedFromRunID    string                 `json:"reusedFromRunId,omitempty"`
+	DeterministicReuse bool                   `json:"deterministicReuse,omitempty"`
+	StartedAt          string                 `json:"startedAt,omitempty"`
 	FinishedAt        string                 `json:"finishedAt,omitempty"`
 	Detail            string                 `json:"detail,omitempty"`
 	ErrorSummary      string                 `json:"errorSummary,omitempty"`
@@ -270,7 +276,9 @@ func BuildADDesignRunSummary(in ADDesignRunStatusInput) ADDesignRunSummary {
 		CurrentBRDVersion: in.CurrentBRDVersion, CurrentBRDDigest: in.CurrentBRDDigest,
 		Model: in.Model, SpecVersion: in.SpecVersion,
 		SkillVersion: in.SkillVersion, SkillDigest: in.SkillDigest,
-		StartedAt: in.StartedAt, FinishedAt: in.FinishedAt,
+		InputFingerprint: in.InputFingerprint, ReusedFromRunID: in.ReusedFromRunID,
+		DeterministicReuse: strings.TrimSpace(in.ReusedFromRunID) != "",
+		StartedAt:          in.StartedAt, FinishedAt: in.FinishedAt,
 		Voided: in.Voided, Canceled: in.Canceled, DesignAvailable: in.HasDesign,
 		Issues: adIssueSummaries(in.Issues),
 	}
@@ -336,7 +344,11 @@ func shortDigestText(digest string) string {
 }
 
 // adErrorSummary 从运行级诊断与失败阶段里挑出可读的错误摘要。
+// 运行已正常完成（done）时，Detail 记录的是完成/复用说明而非错误，不作为错误摘要展示（#IL5685）。
 func adErrorSummary(s ADDesignRunSummary) string {
+	if s.Status == ADDesignStateDone {
+		return ""
+	}
 	for _, i := range s.Issues {
 		if i.Severity == ADSeverityBlock && i.Text != "" {
 			return i.Code + "：" + i.Text
@@ -386,6 +398,9 @@ func adRunSuggestion(s ADDesignRunSummary) string {
 	case ADDesignStateDone:
 		if s.BRDChanged {
 			return "设计已完成，但 BRD 已变更：请重新校验后按新版本发起新运行；当前完成快照仍可只读预览，不会自动授权。"
+		}
+		if s.DeterministicReuse {
+			return fmt.Sprintf("设计已完成（命中输入指纹，确定性复用自 %s，与原运行结果完全一致）：可只读预览候选 PBC 卡片；需要编辑时先显式确认绑定到交付单元，绑定不会自动确认或授权。", s.ReusedFromRunID)
 		}
 		return "设计已完成：可只读预览候选 PBC 卡片；需要编辑时先显式确认绑定到交付单元，绑定不会自动确认或授权。"
 	case ADDesignStateFailed:

@@ -40,6 +40,7 @@ func adDesignRunSummary(run *store.ADDesignRunView, curVersion, curDigest string
 		BRDVersion: run.Run.BRDVersion, BRDDigest: run.Run.BRDDigest,
 		Model: run.Run.Model, SpecVersion: run.Run.SpecVersion,
 		SkillVersion: run.Run.SkillVersion, SkillDigest: run.Run.SkillDigest,
+		InputFingerprint: run.Run.InputFingerprint, ReusedFromRunID: run.Run.ReusedFromRunID,
 		StartedAt: run.Run.At, FinishedAt: run.FinishedAt,
 		Detail: run.Detail, Voided: run.Voided, Canceled: run.Canceled,
 		HasDesign:         run.Design != nil,

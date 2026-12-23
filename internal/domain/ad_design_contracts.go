@@ -723,7 +723,7 @@ func adStageRelevantContracts(stage string, issues []DesignIssue) []ADStageField
 			add(block, code)
 		}
 		switch code {
-		case CodePBCContextMissing:
+		case CodePBCContextMissing, CodePBCBoundaryViolation:
 			add("pbcs", code)
 			add("boundedContexts", code)
 		case CodeSubdomainDomainMissing:

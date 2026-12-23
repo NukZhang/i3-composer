@@ -376,24 +376,24 @@ export function buildPbcArchModel(view, pbcId, actorName) {
 }
 
 const GEOM = {
-  width: 1220,
-  pad: 12,
-  topPad: 22,
-  leftW: 176,
-  boundW: 540,
-  rightW: 176,
-  gap: 144,
-  nodeGap: 14,
-  serviceW: 247,
-  serviceH: 50,
-  serviceGap: 14,
-  resH: 34,
+  width: 960,
+  pad: 14,
+  topPad: 18,
+  leftW: 164,
+  boundW: 460,
+  rightW: 164,
+  gap: 136,
+  nodeGap: 12,
+  serviceW: 208,
+  serviceH: 44,
+  serviceGap: 12,
+  resH: 30,
   resGap: 8,
-  labelMaxW: 132,
-  labelH: 18,
+  labelMaxW: 130,
+  labelH: 20,
 };
-const BOUND_HEADER = 44;
-const BOUND_PAD = 16;
+const BOUND_HEADER = 40;
+const BOUND_PAD = 14;
 
 function textWidth(text) {
   let w = 0;
@@ -432,26 +432,38 @@ function boxScore(box, blockers) {
 
 export function layoutPbcArch(model) {
   const g = GEOM;
-  const leftX = g.pad;
-  const boundX = leftX + g.leftW + g.gap;
-  const rightX = boundX + g.boundW + g.gap;
-
-  // ---------- 边界内部：服务 + 数据/中间件 ----------
   const services = model.services || [];
   const resources = model.resources || [];
-  const svcRows = Math.ceil(services.length / 2);
+  const hasLeft = (model.callers || []).length > 0;
+  const hasRight = (model.externals || []).length > 0;
+  // 按实际服务与资源数量动态收缩边界宽度：单服务始终撑满边界宽度，杜绝单服务偏居左侧、
+  // 右侧箭头穿越空白区的问题；双资源自动双列并排（#IL5685）。
+  const svcCols = services.length <= 1 ? 1 : 2;
+  const resCols = resources.length <= 1 ? 1 : 2;
+  const boundW = svcCols === 1 ? (resources.length <= 1 ? 290 : 368) : g.boundW;
+  const serviceW = svcCols === 1 ? (boundW - BOUND_PAD * 2) : g.serviceW;
+  const leftW = hasLeft ? g.leftW : 0;
+  const rightW = hasRight ? g.rightW : 0;
+  const leftGap = hasLeft ? g.gap : 0;
+  const rightGap = hasRight ? g.gap : 0;
+  const leftX = g.pad;
+  const boundX = leftX + leftW + leftGap;
+  const rightX = boundX + boundW + rightGap;
+  const totalW = Math.max(540, rightX + rightW + g.pad);
+
+  // ---------- 边界内部：服务 + 数据/中间件 ----------
+  const svcRows = Math.ceil(services.length / svcCols);
   const svcTopRel = BOUND_HEADER + 14;
   const svcBottomRel = services.length
     ? svcTopRel + svcRows * g.serviceH + Math.max(0, svcRows - 1) * g.serviceGap
     : BOUND_HEADER + 14;
-  const resHeadingRel = svcBottomRel + (resources.length ? 14 : 0);
-  const resTopRel = resHeadingRel + 22;
-  const resCols = Math.min(2, Math.max(1, resources.length || 1));
-  const resRows = Math.ceil(resources.length / 2);
+  const resHeadingRel = svcBottomRel + (resources.length ? 12 : 0);
+  const resTopRel = resHeadingRel + 20;
+  const resRows = Math.ceil(resources.length / resCols);
   const resBottomRel = resources.length
     ? resTopRel + resRows * g.resH + Math.max(0, resRows - 1) * g.resGap
     : svcBottomRel;
-  const contentH = Math.max(resBottomRel + BOUND_PAD, services.length || resources.length ? 0 : BOUND_HEADER + 52);
+  const contentH = Math.max(resBottomRel + BOUND_PAD, services.length || resources.length ? 0 : BOUND_HEADER + 48);
 
   // 端口计数：每个外部节点高度按连线条数展开，避免多接口挤在一起。
   const leftEdgeCount = new Map();
@@ -461,26 +473,17 @@ export function layoutPbcArch(model) {
     if (e.fromSide === 'right') rightEdgeCount.set(e.fromKey, (rightEdgeCount.get(e.fromKey) || 0) + 1);
     if (e.toSide === 'right') rightEdgeCount.set(e.toKey, (rightEdgeCount.get(e.toKey) || 0) + 1);
   }
-  const nodeHeight = (count) => Math.max(46, 18 + Math.max(1, count) * 15);
+  const nodeHeight = (count) => Math.max(44, 18 + Math.max(1, count) * 18);
   const leftNodes = model.callers.map((n) => ({ ...n, w: g.leftW, h: nodeHeight(leftEdgeCount.get(n.key) || 0) }));
   const rightNodes = model.externals.map((n) => ({ ...n, w: g.rightW, h: nodeHeight(rightEdgeCount.get(n.key) || 0) }));
   const stackHeight = (nodes) => nodes.reduce((s, n) => s + n.h, 0) + Math.max(0, nodes.length - 1) * g.nodeGap;
 
   const boundaryEdges = model.edges.filter((e) => e.fromSide === 'boundary' || e.toSide === 'boundary');
-  const boundaryH = Math.max(contentH, 72 + Math.max(0, boundaryEdges.length - 1) * 16);
-  const height = Math.max(boundaryH, stackHeight(leftNodes), stackHeight(rightNodes), 180) + g.topPad * 2;
+  const boundaryH = Math.max(contentH, 72 + Math.max(0, boundaryEdges.length - 1) * 18);
+  const height = Math.max(boundaryH, stackHeight(leftNodes), stackHeight(rightNodes), 164) + g.topPad * 2;
   const boundY = Math.round((height - boundaryH) / 2);
-  const boundary = { x: boundX, y: boundY, w: g.boundW, h: boundaryH };
+  const boundary = { x: boundX, y: boundY, w: boundW, h: boundaryH };
 
-  const placeStack = (nodes) => {
-    const total = stackHeight(nodes);
-    let y = Math.round((height - total) / 2);
-    for (const n of nodes) {
-      n.x = n === leftNodes[0] || leftNodes.includes(n) ? leftX : rightX;
-      n.y = y;
-      y += n.h + g.nodeGap;
-    }
-  };
   // 分开摆放，保证左右列各自水平对齐。
   let ly = Math.round((height - stackHeight(leftNodes)) / 2);
   for (const n of leftNodes) { n.x = leftX; n.y = ly; ly += n.h + g.nodeGap; }
@@ -489,21 +492,21 @@ export function layoutPbcArch(model) {
 
   // 服务与资源绝对位置（供渲染与连线锚点）。
   const svcNodes = services.map((s, i) => {
-    const col = i % 2;
-    const row = Math.floor(i / 2);
+    const col = i % svcCols;
+    const row = Math.floor(i / svcCols);
     return {
       ...s,
-      x: boundX + BOUND_PAD + col * (g.serviceW + g.serviceGap),
+      x: boundX + BOUND_PAD + col * (serviceW + g.serviceGap),
       y: boundY + svcTopRel + row * (g.serviceH + g.serviceGap),
-      w: g.serviceW, h: g.serviceH,
-      rx: BOUND_PAD + col * (g.serviceW + g.serviceGap),
+      w: serviceW, h: g.serviceH,
+      rx: BOUND_PAD + col * (serviceW + g.serviceGap),
       ry: svcTopRel + row * (g.serviceH + g.serviceGap),
     };
   });
-  const resW = (g.boundW - BOUND_PAD * 2 - 12) / 2;
+  const resW = resCols === 1 ? (boundW - BOUND_PAD * 2) : (boundW - BOUND_PAD * 2 - 12) / 2;
   const resNodes = resources.map((r, i) => {
-    const col = i % 2;
-    const row = Math.floor(i / 2);
+    const col = i % resCols;
+    const row = Math.floor(i / resCols);
     return {
       ...r,
       x: boundX + BOUND_PAD + col * (resW + 12),
@@ -697,10 +700,10 @@ export function layoutPbcArch(model) {
   });
 
   return {
-    width: g.width,
+    width: totalW,
     height,
     leftX, rightX, boundX,
-    leftW: g.leftW, rightW: g.rightW, boundW: g.boundW,
+    leftW, rightW, boundW,
     boundary,
     leftNodes,
     rightNodes,

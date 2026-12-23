@@ -105,6 +105,10 @@ type brdBlock struct {
 	Text string
 	// Title 是表格行给的首列值；其余块为空，标题由正文推导。
 	Title string
+	// Headers / Cells 仅在 Kind=="table_row" 时保留原始表头与各列清洗值，
+	// 供角色/外部系统/PBC 边界按表头精准定位对应列，避免把「类别」「序号」列误当主体名（#IL5685）。
+	Headers []string
+	Cells   []string
 }
 
 // brdDoc 是整份材料的解析结果。
@@ -288,11 +292,13 @@ func brdSectionKindOf(title string) string {
 	switch {
 	case has("待确认", "待定", "待补充", "待补", "待澄清", "未决", "开放问题", "tbd"):
 		return brdSectionOpenQuestion
+	case has("pbc边界", "pbc 边界", "pbc划分", "pbc 划分", "既定pbc", "既定 pbc", "pbc清单", "pbc 清单", "pbc列表", "pbc 列表"):
+		return brdSectionPBCBoundary
 	case has("场景", "用例", "业务流程", "流程", "旅程", "操作步骤", "业务过程", "业务步骤", "步骤"):
 		return brdSectionScenario
 	case has("需求", "功能", "业务能力", "验收标准", "用户故事", "故事", "要求"):
 		return brdSectionRequirement
-	case has("外部系统", "第三方系统", "外部服务", "对接系统", "外部平台"):
+	case has("外部系统", "第三方系统", "外部服务", "对接系统", "外部平台", "外部终端", "接入端"):
 		return brdSectionExternal
 	case has("角色", "参与方", "参与者", "干系人", "用户", "人员", "使用方", "岗位"):
 		return brdSectionActor
@@ -416,7 +422,12 @@ func brdParseBlocks(lines []string, start, end int, headingLines map[int]bool) [
 			}
 			text, title := brdTableFact(headers, cells)
 			if text != "" {
-				blocks = append(blocks, brdBlock{Kind: "table_row", LineStart: i + 1, LineEnd: i + 1, Text: text, Title: title})
+				blocks = append(blocks, brdBlock{
+					Kind: "table_row", LineStart: i + 1, LineEnd: i + 1,
+					Text: text, Title: title,
+					Headers: append([]string(nil), headers...),
+					Cells:   append([]string(nil), cells...),
+				})
 			}
 			continue
 		}

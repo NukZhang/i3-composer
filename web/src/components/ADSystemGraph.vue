@@ -1,8 +1,8 @@
 <script setup>
-// 项目级整体 AD 系统关系图（Gitee #IL4IG5）：
-// 五端在北、五域在南，域内服务独立节点、数据与中间件归本域；自动布局、可平移缩放。
-// 纯布局在 adOverviewGraph.js，这里只做 SVG/HTML 渲染、选中高亮与下钻。
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+// 项目级整体 AD 系统关系图（Gitee #IL4IG5 / #IL5685）：
+// 紧凑布局 + 交互式连线筛选 + 悬停聚焦高亮 + 流动方向动效 + 平移缩放与下钻。
+// 纯布局在 adOverviewGraph.js，这里只做 SVG/HTML 渲染、动效、聚焦与下钻。
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { buildSystemGraph, GRAPH_KIND_LABEL } from '../adOverviewGraph.js';
 
 const props = defineProps({
@@ -14,58 +14,84 @@ const emit = defineEmits(['enter-pbc']);
 const layout = computed(() => buildSystemGraph(props.graph, { endpoints: props.endpoints }));
 const selectedNode = ref(null); // { type: 'pbc'|'endpoint', key }
 const selectedEdge = ref(''); // edge id
+const hoveredNode = ref(null); // { type: 'pbc'|'endpoint', key }
+const hoveredEdge = ref(''); // edge id
+const animateFlow = ref(true);
+const visibleKinds = reactive({ entry: true, api: true, event: true });
 const viewport = ref(null);
 const scale = ref(1);
 const pan = ref({ x: 0, y: 0 });
-const viewportH = ref(420);
+const viewportH = ref(360);
 const dragging = ref(false);
 let dragStart = null;
 
+const activeNode = computed(() => selectedNode.value || hoveredNode.value);
+const activeEdgeId = computed(() => selectedEdge.value || hoveredEdge.value);
+
+const visibleEdges = computed(() => layout.value.edges.filter((e) => visibleKinds[e.kind] !== false));
+
 const selectedNodeData = computed(() => {
-  if (!selectedNode.value) return null;
-  if (selectedNode.value.type === 'pbc') {
-    return layout.value.pbcNodes.find((n) => n.key === selectedNode.value.key) || null;
+  const n = activeNode.value;
+  if (!n) return null;
+  if (n.type === 'pbc') {
+    return layout.value.pbcNodes.find((x) => x.key === n.key) || null;
   }
-  return layout.value.endpointNodes.find((n) => n.name === selectedNode.value.key) || null;
+  return layout.value.endpointNodes.find((x) => x.name === n.key) || null;
 });
-const selectedEdgeData = computed(() => layout.value.edges.find((e) => e.id === selectedEdge.value) || null);
+const selectedEdgeData = computed(() => visibleEdges.value.find((e) => e.id === activeEdgeId.value) || null);
+
+const hasFocus = computed(() => !!(activeNode.value || activeEdgeId.value));
 
 function edgeConnected(edge) {
-  if (selectedEdge.value) return edge.id === selectedEdge.value;
-  const n = selectedNode.value;
+  if (activeEdgeId.value) return edge.id === activeEdgeId.value;
+  const n = activeNode.value;
   if (!n) return true;
   if (n.type === 'pbc') return edge.from === n.key || edge.to === n.key;
   if (n.type === 'endpoint') return edge.from === n.key;
   return true;
 }
+function edgeHighlighted(edge) {
+  if (!hasFocus.value) return false;
+  return edgeConnected(edge);
+}
 function nodeActive(node) {
   if (selectedEdgeData.value) {
     return node.key === selectedEdgeData.value.from || node.key === selectedEdgeData.value.to;
   }
-  if (!selectedNode.value) return false;
-  if (selectedNode.value.type === 'pbc') return selectedNode.value.key === node.key;
-  return selectedNode.value.key === node.key;
+  if (!activeNode.value) return false;
+  return activeNode.value.key === node.key;
 }
 function nodeDim(node) {
   if (selectedEdgeData.value) {
     return !(node.key === selectedEdgeData.value.from || node.key === selectedEdgeData.value.to);
   }
-  const n = selectedNode.value;
-  if (!n || (n.type === 'pbc' && n.key === node.key) || (n.type === 'endpoint' && n.key === node.key)) return false;
-  const edges = layout.value.edges.filter((e) => edgeConnected(e));
-  return !edges.some((e) => e.from === node.key || e.to === node.key);
+  const n = activeNode.value;
+  if (!n || n.key === node.key) return false;
+  return !visibleEdges.value.some((e) => edgeConnected(e) && (e.from === node.key || e.to === node.key));
+}
+function toggleKind(kind) {
+  visibleKinds[kind] = !visibleKinds[kind];
+  if (selectedEdge.value && !visibleEdges.value.some((e) => e.id === selectedEdge.value)) {
+    selectedEdge.value = '';
+  }
 }
 function selectNode(node) {
   selectedEdge.value = '';
+  if (selectedNode.value && selectedNode.value.key === node.key) {
+    selectedNode.value = null;
+    return;
+  }
   selectedNode.value = { type: node.type, key: node.key };
 }
 function selectEdge(edge) {
   selectedNode.value = null;
-  selectedEdge.value = edge.id;
+  selectedEdge.value = selectedEdge.value === edge.id ? '' : edge.id;
 }
 function clearSelection() {
   selectedNode.value = null;
   selectedEdge.value = '';
+  hoveredNode.value = null;
+  hoveredEdge.value = '';
 }
 function enterPBC(pbc) {
   emit('enter-pbc', pbc.record || pbc);
@@ -73,14 +99,14 @@ function enterPBC(pbc) {
 function fit() {
   const el = viewport.value;
   const w = el ? el.clientWidth : 900;
-  const next = Math.min(1, Math.max(0.25, (w - 4) / layout.value.width));
+  const next = Math.min(1, Math.max(0.32, (w - 8) / layout.value.width));
   scale.value = Math.round(next * 1000) / 1000;
   const usedW = layout.value.width * scale.value;
-  pan.value = { x: usedW < w - 4 ? Math.round((w - usedW) / 2) : 0, y: 0 };
-  viewportH.value = Math.max(250, Math.min(640, Math.round(layout.value.height * scale.value + 6)));
+  pan.value = { x: usedW < w - 8 ? Math.round((w - usedW) / 2) : 4, y: 2 };
+  viewportH.value = Math.max(220, Math.min(520, Math.round(layout.value.height * scale.value + 12)));
 }
 function zoomBy(factor) {
-  const next = Math.min(2, Math.max(0.25, scale.value * factor));
+  const next = Math.min(2, Math.max(0.3, scale.value * factor));
   scale.value = Math.round(next * 1000) / 1000;
 }
 function onWheel(e) {
@@ -92,19 +118,29 @@ function onPointerDown(e) {
   if (e.button !== 0) return;
   if (e.target && e.target.closest && e.target.closest('[data-graph-node], [data-graph-edge-hit], button')) return;
   dragging.value = true;
-  dragStart = { x: e.clientX, y: e.clientY, panX: pan.value.x, panY: pan.value.y };
+  dragStart = { x: e.clientX, y: e.clientY, panX: pan.value.x, panY: pan.value.y, moved: false };
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
 }
 function onPointerMove(e) {
   if (!dragging.value || !dragStart) return;
-  pan.value = { x: dragStart.panX + (e.clientX - dragStart.x), y: dragStart.panY + (e.clientY - dragStart.y) };
+  const dx = e.clientX - dragStart.x;
+  const dy = e.clientY - dragStart.y;
+  if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragStart.moved = true;
+  pan.value = { x: dragStart.panX + dx, y: dragStart.panY + dy };
 }
 function onPointerUp() {
+  if (dragStart && !dragStart.moved) {
+    selectedNode.value = null;
+    selectedEdge.value = '';
+  }
   dragging.value = false;
   dragStart = null;
   window.removeEventListener('pointermove', onPointerMove);
   window.removeEventListener('pointerup', onPointerUp);
+}
+function onKeyDown(e) {
+  if (e.key === 'Escape' && (selectedNode.value || selectedEdge.value)) clearSelection();
 }
 function kindLabel(kind) {
   return GRAPH_KIND_LABEL[kind] || kind;
@@ -119,13 +155,14 @@ function pbcSourceText(record) {
 function entryItemsOfEndpoint(name) {
   return (props.graph.entryEdges || []).filter((e) => e.endpoint === name);
 }
-function edgeConnectedCount(kind) {
+function edgeCountByKind(kind) {
   return layout.value.edges.filter((e) => e.kind === kind).length;
 }
 
 let ro = null;
 onMounted(() => {
   fit();
+  window.addEventListener('keydown', onKeyDown);
   if (typeof ResizeObserver !== 'undefined' && viewport.value) {
     ro = new ResizeObserver(() => { fit(); });
     ro.observe(viewport.value);
@@ -133,6 +170,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   if (ro) ro.disconnect();
+  window.removeEventListener('keydown', onKeyDown);
   window.removeEventListener('pointermove', onPointerMove);
   window.removeEventListener('pointerup', onPointerUp);
 });
@@ -152,14 +190,47 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
   <div class="ad-sysgraph" data-testid="ad-system-graph">
     <div class="ad-graph-bar">
       <div class="ad-graph-legend">
-        <span class="lg entry"><i /> 入口调用</span>
-        <span class="lg api"><i /> PBC 调用</span>
-        <span class="lg event"><i /> 异步事件</span>
+        <button
+          type="button"
+          class="lg-btn entry"
+          :class="{ off: !visibleKinds.entry }"
+          :aria-pressed="visibleKinds.entry"
+          data-testid="ad-graph-filter-entry"
+          title="点击切换显示/隐藏入口调用连线"
+          @click="toggleKind('entry')"
+        ><i /> 入口调用 <b>{{ edgeCountByKind('entry') }}</b></button>
+        <button
+          type="button"
+          class="lg-btn api"
+          :class="{ off: !visibleKinds.api }"
+          :aria-pressed="visibleKinds.api"
+          data-testid="ad-graph-filter-api"
+          title="点击切换显示/隐藏 PBC 间调用连线"
+          @click="toggleKind('api')"
+        ><i /> PBC 调用 <b>{{ edgeCountByKind('api') }}</b></button>
+        <button
+          type="button"
+          class="lg-btn event"
+          :class="{ off: !visibleKinds.event }"
+          :aria-pressed="visibleKinds.event"
+          data-testid="ad-graph-filter-event"
+          title="点击切换显示/隐藏异步事件连线"
+          @click="toggleKind('event')"
+        ><i /> 异步事件 <b>{{ edgeCountByKind('event') }}</b></button>
       </div>
       <span class="spacer" />
-      <button type="button" class="btn tiny" data-testid="ad-graph-zoom-out" title="缩小" @click="zoomBy(0.82)">－</button>
+      <button
+        type="button"
+        class="btn tiny"
+        :class="{ 'btn-flow-on': animateFlow }"
+        :aria-pressed="animateFlow"
+        data-testid="ad-graph-flow-toggle"
+        title="切换连线流向动效"
+        @click="animateFlow = !animateFlow"
+      >{{ animateFlow ? '✦ 动效开' : '✧ 动效关' }}</button>
+      <button type="button" class="btn tiny" data-testid="ad-graph-zoom-out" title="缩小" @click="zoomBy(0.84)">－</button>
       <span class="small mono muted" data-testid="ad-graph-zoom">{{ Math.round(scale * 100) }}%</span>
-      <button type="button" class="btn tiny" data-testid="ad-graph-zoom-in" title="放大" @click="zoomBy(1.22)">＋</button>
+      <button type="button" class="btn tiny" data-testid="ad-graph-zoom-in" title="放大" @click="zoomBy(1.18)">＋</button>
       <button type="button" class="btn tiny" data-testid="ad-graph-fit" title="适配视图" @click="fit">适配</button>
       <button v-if="selectedNode || selectedEdge" type="button" class="btn tiny" data-testid="ad-graph-clear-select" @click="clearSelection">取消定位</button>
     </div>
@@ -167,7 +238,7 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
     <div
       ref="viewport"
       class="ad-sys-viewport"
-      :class="{ dragging }"
+      :class="{ dragging, 'flow-on': animateFlow }"
       :style="{ height: viewportH + 'px' }"
       data-testid="ad-graph-viewport"
       @pointerdown="onPointerDown"
@@ -200,10 +271,10 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
             </marker>
           </defs>
           <g
-            v-for="e in layout.edges"
+            v-for="e in visibleEdges"
             :key="e.id"
             class="ad-sys-edge"
-            :class="[e.kind, { selected: selectedEdge === e.id, dim: !edgeConnected(e) }]"
+            :class="[e.kind, { selected: activeEdgeId === e.id, highlighted: edgeHighlighted(e), dim: hasFocus && !edgeConnected(e) }]"
             :data-testid="'ad-graph-edge'"
             :data-kind="e.kind"
             :data-from="e.from"
@@ -223,17 +294,35 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
               :stroke-dasharray="e.kind === 'event' ? '6 4' : null"
               :marker-end="`url(#ad-arrow-${e.kind})`"
             />
+            <!-- 流动光点/虚线叠层：聚焦或开启异步动效时直观展示调用与事件流向 -->
+            <path
+              v-if="animateFlow && (edgeHighlighted(e) || e.kind === 'event')"
+              class="ad-sys-edge-flow"
+              :class="[e.kind, { strong: edgeHighlighted(e) }]"
+              :d="e.d"
+              fill="none"
+            />
+            <circle
+              v-if="animateFlow && edgeHighlighted(e)"
+              r="3"
+              class="ad-sys-pulse"
+              :class="e.kind"
+            >
+              <animateMotion dur="1.6s" repeatCount="indefinite" :path="e.d" />
+            </circle>
             <path
               class="ad-sys-edge-hit"
               :d="e.d"
               fill="none"
               data-graph-edge-hit
+              @mouseenter="hoveredEdge = e.id"
+              @mouseleave="hoveredEdge === e.id && (hoveredEdge = '')"
               @click.stop="selectEdge(e)"
             >
               <title>{{ kindLabel(e.kind) }}：{{ e.fromName }} → {{ e.toName }}（{{ e.labels.join('、') }}）</title>
             </path>
             <text
-              v-if="selectedEdge === e.id"
+              v-if="activeEdgeId === e.id"
               class="ad-sys-edge-label"
               :x="e.labelX"
               :y="e.labelY"
@@ -253,6 +342,8 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
           data-testid="ad-graph-endpoint"
           :data-endpoint="n.key"
           data-graph-node
+          @mouseenter="hoveredNode = { type: 'endpoint', key: n.key }"
+          @mouseleave="hoveredNode && hoveredNode.key === n.key && (hoveredNode = null)"
           @click.stop="selectNode(n)"
         >
           <b>{{ n.name }}</b>
@@ -270,12 +361,14 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
           :data-unit="n.record.unit || ''"
           :data-graph-node="'pbc:' + n.key"
           :title="(n.name || '') + (n.record.responsibility ? ' · ' + n.record.responsibility : '')"
+          @mouseenter="hoveredNode = { type: 'pbc', key: n.key }"
+          @mouseleave="hoveredNode && hoveredNode.key === n.key && (hoveredNode = null)"
           @click.stop="selectNode(n)"
           @dblclick.stop="enterPBC(n)"
         >
           <div class="pbc-head">
             <div class="pbc-title">
-              <span class="pbc-sub">PBC 0{{ n.index || 1 }} · {{ pbcSourceText(n.record) }}</span>
+              <span class="pbc-sub">PBC {{ String(n.index || 1).padStart(2, '0') }} · {{ pbcSourceText(n.record) }}</span>
               <b>{{ n.name }}</b>
             </div>
           </div>
@@ -327,7 +420,7 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
             <span class="small muted">聚合 {{ selectedNodeData.record.aggregateCount || 0 }} · 表 {{ selectedNodeData.record.tableCount || 0 }} · 接口 {{ selectedNodeData.record.apiCount || 0 }} · 事件 {{ selectedNodeData.record.eventCount || 0 }}</span>
           </div>
           <div class="small muted">{{ selectedNodeData.record.responsibility || '未登记职责' }}</div>
-          <div v-if="selectedNodeData.record.unit" class="small muted">单元 {{ selectedNodeData.record.unitName || selectedNodeData.record.unit }} · {{ selectedNodeData.record.version || '—' }}</div>
+          <div v-if="selectedNodeData.record.unit" class="small muted">单元 {{ selectedNodeData.record.unitName || selectedNodeData.record.unit }} · {{ selectedNodeData.record.version || '—' }}（双击卡片或点「进入 PBC AD」下钻）</div>
         </template>
         <template v-else-if="selectedNodeData && selectedNodeData.type === 'endpoint'">
           <div class="row wrap" style="gap: 6px">
@@ -340,7 +433,7 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
           </div>
         </template>
         <template v-else>
-          <span class="small muted">点击端或 PBC 节点定位高亮；点击连线查看关系明细；拖动空白处平移，Ctrl/⌘ + 滚轮或按钮缩放。</span>
+          <span class="small muted">悬停或点击任意端 / PBC / 连线即可聚焦流向与详情；点上方图例可筛选连线类型；拖动空白处平移，Ctrl/⌘ + 滚轮缩放。</span>
         </template>
       </div>
 
@@ -362,76 +455,108 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
 </template>
 
 <style scoped>
+@keyframes ad-dash-flow {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
 .ad-sysgraph { min-width: 0; border: 0; border-radius: 0; background: transparent; padding: 0; }
 .ad-graph-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
-.ad-graph-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--ad-dim, var(--tx-6)); }
-.ad-graph-legend .lg { display: inline-flex; align-items: center; gap: 5px; }
-.ad-graph-legend .lg i { display: inline-block; width: 20px; height: 0; border-top: 2px solid var(--ad-accent, #c45120); }
-.ad-graph-legend .lg.api i { border-top-color: var(--ad-blue, #236da8); }
-.ad-graph-legend .lg.event i { border-top: 2px dashed var(--ad-event, #5b8fc4); }
+.ad-graph-legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; }
+.lg-btn {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; height: 24px;
+  border: 1px solid var(--ad-line, #e1e6ee); border-radius: 999px;
+  background: var(--ad-paper, #fff); color: var(--ad-ink, var(--tx-3));
+  font: inherit; font-size: 11px; cursor: pointer; transition: opacity .15s ease, border-color .15s ease, background .15s ease;
+}
+.lg-btn:hover { border-color: var(--ad-accent, #c45120); }
+.lg-btn.off { opacity: 0.42; background: transparent; text-decoration: line-through; }
+.lg-btn b { font-weight: 600; color: var(--ad-dim, #647082); font-size: 10.5px; }
+.lg-btn i { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--ad-accent, #c45120); }
+.lg-btn.api i { border-top-color: var(--ad-blue, #236da8); }
+.lg-btn.event i { border-top: 2px dashed var(--ad-event, #5b8fc4); }
+.btn-flow-on { border-color: color-mix(in srgb, var(--ad-accent, #c45120) 45%, var(--ad-line, #e1e6ee)); color: var(--ad-accent, #c45120); }
 .ad-sys-viewport {
   position: relative; overflow: hidden; border: 1px solid var(--ad-line, #e1e6ee); border-radius: 10px;
   background: radial-gradient(var(--ad-canvas-dot, #e1e6ee) .8px, transparent 1px) 0 0 / 16px 16px, var(--ad-canvas, #fafafa);
   cursor: grab; touch-action: none;
 }
 .ad-sys-viewport.dragging { cursor: grabbing; }
-.ad-sys-canvas { position: relative; transform-origin: top left; }
+.ad-sys-canvas { position: relative; transform-origin: top left; transition: transform .08s ease-out; }
+.ad-sys-viewport.dragging .ad-sys-canvas { transition: none; }
 .ad-sys-edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-.ad-sys-edge-line { stroke-width: 1.5; opacity: .78; }
+.ad-sys-edge { transition: opacity .18s ease; }
+.ad-sys-edge-line { stroke-width: 1.5; opacity: .76; transition: stroke-width .16s ease, opacity .16s ease; }
 .ad-sys-edge.entry .ad-sys-edge-line { stroke: var(--ad-accent, #d96738); }
 .ad-sys-edge.api .ad-sys-edge-line { stroke: var(--ad-blue, #236da8); }
 .ad-sys-edge.event .ad-sys-edge-line { stroke: var(--ad-event, #5b8fc4); stroke-dasharray: 6 4; }
+.ad-sys-edge-flow {
+  stroke-width: 1.8; stroke-dasharray: 5 7; opacity: .55; pointer-events: none;
+  animation: ad-dash-flow 1.2s linear infinite;
+}
+.ad-sys-edge-flow.strong { stroke-width: 2.4; opacity: .92; animation-duration: .85s; }
+.ad-sys-edge-flow.entry { stroke: var(--ad-accent, #d96738); }
+.ad-sys-edge-flow.api { stroke: var(--ad-blue, #236da8); }
+.ad-sys-edge-flow.event { stroke: var(--ad-event, #5b8fc4); }
+.ad-sys-pulse { pointer-events: none; filter: drop-shadow(0 0 3px currentColor); }
+.ad-sys-pulse.entry { fill: var(--ad-accent, #d96738); color: var(--ad-accent, #d96738); }
+.ad-sys-pulse.api { fill: var(--ad-blue, #236da8); color: var(--ad-blue, #236da8); }
+.ad-sys-pulse.event { fill: var(--ad-event, #5b8fc4); color: var(--ad-event, #5b8fc4); }
 .arrow-fill.entry { fill: var(--ad-accent, #d96738); }
 .arrow-fill.api { fill: var(--ad-blue, #236da8); }
 .arrow-fill.event { fill: var(--ad-event, #5b8fc4); }
-.ad-sys-edge.dim { opacity: 0.14; }
-.ad-sys-edge.selected .ad-sys-edge-line { stroke-width: 2.6; opacity: 1; filter: drop-shadow(0 0 3px currentColor); }
-.ad-sys-edge:hover .ad-sys-edge-line { stroke-width: 2.2; opacity: 1; }
+.ad-sys-edge.dim { opacity: 0.12; }
+.ad-sys-edge.highlighted .ad-sys-edge-line,
+.ad-sys-edge.selected .ad-sys-edge-line { stroke-width: 2.4; opacity: 1; }
+.ad-sys-edge.selected .ad-sys-edge-line { filter: drop-shadow(0 0 3px currentColor); }
+.ad-sys-edge:hover .ad-sys-edge-line { stroke-width: 2.3; opacity: 1; }
 .ad-sys-edge-hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
-.ad-sys-edge-label { font-size: 11px; fill: var(--ad-blue, #236da8); pointer-events: none; paint-order: stroke; stroke: var(--ad-paper, #fff); stroke-width: 4px; }
-.ad-graph-node { position: absolute; box-sizing: border-box; font-family: inherit; color: var(--ad-ink, var(--tx-2)); }
+.ad-sys-edge-label { font-size: 11px; font-weight: 600; fill: var(--ad-blue, #236da8); pointer-events: none; paint-order: stroke; stroke: var(--ad-paper, #fff); stroke-width: 4px; }
+.ad-graph-node {
+  position: absolute; box-sizing: border-box; font-family: inherit; color: var(--ad-ink, var(--tx-2));
+  transition: transform .16s ease, opacity .18s ease, border-color .16s ease, box-shadow .16s ease;
+}
 .ad-graph-node.endpoint {
-  display: flex; align-items: center; justify-content: center; padding: 0 10px;
-  border: 1px solid var(--ad-line, #e1e6ee); border-radius: 9px; background: var(--ad-paper, #fff);
-  box-shadow: var(--ad-shadow-sm, 0 2px 5px rgba(25, 40, 62, .03));
+  display: flex; align-items: center; justify-content: center; padding: 0 9px;
+  border: 1px solid var(--ad-line, #e1e6ee); border-radius: 8px; background: var(--ad-paper, #fff);
+  box-shadow: 0 1px 3px rgba(25, 40, 62, .04);
   cursor: pointer; text-align: center;
 }
 .ad-graph-node.endpoint:last-of-type { border-style: dashed; }
-.ad-graph-node.endpoint b { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ad-graph-node.endpoint:hover { border-color: var(--ad-accent, #c45120); color: var(--ad-accent, #c45120); }
+.ad-graph-node.endpoint b { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-graph-node.endpoint:hover { border-color: var(--ad-accent, #c45120); color: var(--ad-accent, #c45120); transform: translateY(-2px); box-shadow: 0 4px 10px rgba(217, 103, 56, .14); }
 .ad-graph-node.pbc {
   border: 1px solid var(--ad-line, #e1e6ee); border-top: 3px solid var(--ad-accent, #d96738);
   border-radius: 9px; background: var(--ad-paper, #fff);
-  box-shadow: var(--ad-shadow, 0 2px 5px rgba(25, 40, 62, .03));
-  cursor: pointer; overflow: hidden; transition: border-color .15s ease, box-shadow .15s ease;
+  box-shadow: 0 2px 6px rgba(25, 40, 62, .04);
+  cursor: pointer; overflow: hidden;
 }
-.ad-graph-node.pbc:hover { border-color: var(--ad-accent, #c45120); border-top-color: var(--ad-accent, #c45120); }
-.ad-graph-node.selected { outline: 2px solid var(--ad-accent, #c45120); outline-offset: 1px; z-index: 3; }
-.ad-graph-node.dim { opacity: 0.32; }
-.pbc-head { position: absolute; left: 0; top: 0; right: 0; padding: 9px 12px 0; box-sizing: border-box; }
+.ad-graph-node.pbc:hover { border-color: var(--ad-accent, #c45120); transform: translateY(-2px); box-shadow: 0 6px 16px rgba(25, 40, 62, .09); z-index: 2; }
+.ad-graph-node.selected { outline: 2px solid var(--ad-accent, #c45120); outline-offset: 1px; z-index: 3; box-shadow: 0 6px 18px rgba(217, 103, 56, .16); }
+.ad-graph-node.dim { opacity: 0.24; }
+.pbc-head { position: absolute; left: 0; top: 0; right: 0; padding: 7px 10px 0; box-sizing: border-box; }
 .pbc-title { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.pbc-title b { font-size: 17px; font-weight: 650; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ad-ink, #232a35); }
-.pbc-sub { font-size: 12px; line-height: 1.35; color: var(--ad-dim, #647082); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pbc-title b { font-size: 14.5px; font-weight: 650; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ad-ink, #232a35); }
+.pbc-sub { font-size: 10.5px; line-height: 1.3; color: var(--ad-dim, #647082); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .svc-node {
-  position: absolute; box-sizing: border-box; display: flex; align-items: center; padding: 0 9px;
-  border: 1px solid transparent; border-radius: 6px; background: var(--ad-wash, #f7f8fa);
-  color: var(--ad-ink, #232a35); font-size: 12px; line-height: 1;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  position: absolute; box-sizing: border-box; display: flex; align-items: center; padding: 0 8px;
+  border: 1px solid transparent; border-radius: 5px; background: var(--ad-wash, #f7f8fa);
+  color: var(--ad-ink, #232a35); font-size: 11.5px; line-height: 1;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: border-color .14s ease, color .14s ease;
 }
 .svc-node:hover { border-color: var(--ad-accent, #c45120); color: var(--ad-accent, #c45120); }
 .res-node {
-  position: absolute; box-sizing: border-box; display: flex; align-items: center; padding: 0 9px;
+  position: absolute; box-sizing: border-box; display: flex; align-items: center; padding: 0 8px;
   border-radius: 0; background: var(--ad-ice, #edf5fc); color: var(--ad-blue, #236da8);
-  font-size: 12px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 11px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.res-node.res-top { border-radius: 6px 6px 0 0; }
-.res-node.res-bottom { border-radius: 0 0 6px 6px; }
-.res-node.res-top.res-bottom { border-radius: 6px; }
-.res-node.res-middleware { font-size: 11.5px; }
+.res-node.res-top { border-radius: 5px 5px 0 0; }
+.res-node.res-bottom { border-radius: 0 0 5px 5px; }
+.res-node.res-top.res-bottom { border-radius: 5px; }
+.res-node.res-middleware { font-size: 10.5px; }
 .pbc-enter {
-  position: absolute; left: 12px; bottom: 4px; height: 24px; padding: 0;
+  position: absolute; left: 10px; bottom: 4px; height: 22px; padding: 0;
   border: 0; background: transparent; color: var(--ad-accent, #c45120);
-  font-size: 12px; cursor: pointer; text-align: left;
+  font-size: 11px; font-weight: 500; cursor: pointer; text-align: left;
 }
 .pbc-enter:hover:not(:disabled) { text-decoration: underline; }
 .pbc-enter:disabled { color: var(--ad-dim, #647082); cursor: not-allowed; opacity: .65; }
@@ -448,9 +573,8 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
 .ov-arrow { color: var(--ad-blue, #236da8); font-size: 11.5px; }
 .ov-end { border: 1px dashed var(--ad-line, #e1e6ee); border-radius: 6px; padding: 1px 6px; background: var(--ad-paper, #fff); }
 .ov-end-unregistered { border-style: dotted; color: var(--warn-2); }
-@media (max-width: 820px) {
-  .ad-graph-bar { gap: 4px; }
-  .ad-graph-legend { gap: 6px; font-size: 10.5px; }
-  .ad-entry-list { min-width: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .ad-sys-edge-flow { animation: none; }
+  .ad-sys-pulse { display: none; }
 }
 </style>

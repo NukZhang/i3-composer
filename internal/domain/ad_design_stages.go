@@ -34,6 +34,8 @@ const (
 	CodeSubdomainDomainMissing = "SUBDOMAIN_DOMAIN_MISSING"
 	CodePBCContextMissing      = "PBC_CONTEXT_MISSING"
 	CodeConceptOrphan          = "CONCEPT_ORPHAN"
+	// CodePBCBoundaryViolation 表示 BRD 已锁定既定 PBC 边界，阶段 B 却新增了清单之外的 PBC（#IL5685）。
+	CodePBCBoundaryViolation = "PBC_BOUNDARY_VIOLATION"
 	// CodeDomainTechnicalComponent 是「把技术组件当领域」的最小确定性判据：
 	// 名称里出现明确的实现词就报，判不了的不报。
 	CodeDomainTechnicalComponent = "DOMAIN_TECHNICAL_COMPONENT"
@@ -245,6 +247,13 @@ func adValidateStageB(c ADContract) []DesignIssue {
 			})
 		}
 	}
+	hasLockedPBC := false
+	for _, p := range c.PBCs {
+		if adIsLockedBRDPBC(p) {
+			hasLockedPBC = true
+			break
+		}
+	}
 	for i, p := range c.PBCs {
 		if strings.TrimSpace(p.ContextID) == "" {
 			out = append(out, DesignIssue{
@@ -252,6 +261,15 @@ func adValidateStageB(c ADContract) []DesignIssue {
 				Severity: ADSeverityBlock,
 				Text:     fmt.Sprintf("PBC %q 没有归属的限界上下文", strings.TrimSpace(p.Name)),
 				Hint:     "PBC 是部署边界，但仍要说明它承载哪个上下文的业务能力", Refs: idRef(p.ID),
+			})
+		}
+		if hasLockedPBC && !adIsLockedBRDPBC(p) {
+			out = append(out, DesignIssue{
+				Code: CodePBCBoundaryViolation, Path: fmt.Sprintf("pbcs[%d]", i),
+				Severity: ADSeverityBlock,
+				Text:     fmt.Sprintf("BRD 已锁定 PBC 边界，阶段 B 不得新增既定清单之外的 PBC %q（%s）", strings.TrimSpace(p.Name), strings.TrimSpace(p.ID)),
+				Hint:     "删除该新增 PBC，将其能力与限界上下文归并到 BRD 已锁定的 PBC 中，保持既定 PBC 数量、ID 与名称完全不变",
+				Refs:     idRef(p.ID),
 			})
 		}
 	}
@@ -591,7 +609,8 @@ func MergeADDesignStage(base, patch ADContract, allowed []string) ADContract {
 		out.ContextMappings = adProtectConfirmed(base.ContextMappings, patch.ContextMappings, func(x ADContextMapping) string { return x.ID }, func(x *ADContextMapping) *ADMeta { return &x.ADMeta })
 	}
 	if allow["pbcs"] && patch.PBCs != nil {
-		out.PBCs = adProtectConfirmed(base.PBCs, patch.PBCs, func(x ADPBC) string { return x.ID }, func(x *ADPBC) *ADMeta { return &x.ADMeta })
+		mergedPBCs := adProtectConfirmed(base.PBCs, patch.PBCs, func(x ADPBC) string { return x.ID }, func(x *ADPBC) *ADMeta { return &x.ADMeta })
+		out.PBCs = adEnforceLockedPBCs(base.PBCs, mergedPBCs)
 	}
 	if allow["concepts"] && patch.Concepts != nil {
 		out.Concepts = adProtectConfirmed(base.Concepts, patch.Concepts, func(x ADConcept) string { return x.ID }, func(x *ADConcept) *ADMeta { return &x.ADMeta })
@@ -870,6 +889,76 @@ func adProtectConfirmed[T any](base, patch []T, key func(T) string, meta func(*T
 	sort.Strings(missing)
 	for _, k := range missing {
 		out = append(out, confirmed[k])
+	}
+	return out
+}
+
+// adIsLockedBRDPBC 判断一个 PBC 是否来自 BRD「PBC 边界」章节的既定锁定条目（#IL5685）。
+// 仅当来源标 source_fact 且带有真实 BRD 起始行号时才视为锁定，避免把普通 BRD 阶段 B 自由推导的 PBC 误当锁定。
+func adIsLockedBRDPBC(p ADPBC) bool {
+	return p.Provenance == ADProvenanceSourceFact && p.Source != nil && p.Source.LineStart > 0
+}
+
+// adEnforceLockedPBCs 在阶段 B 合并 pbcs 时保持 BRD 锁定的 PBC 身份与数量：
+//   - 若 base 中没有锁定 PBC，原样返回 merged；
+//   - 若 base 中有锁定 PBC：允许阶段 B 补全 contextId / boundary / dependsOnPbcIds / responsibility，
+//     但保留锁定 PBC 的 ID、名称、source_fact 标记与原文来源；
+//   - 若阶段 B 删掉了某个锁定 PBC，自动补回（缺 contextId 将在阶段 B 校验闸触发阻断）；
+//   - 若阶段 B 新增了既定清单之外的 PBC，剥离其 source_fact/source，使其在 adValidateStageB 触发 PBC_BOUNDARY_VIOLATION。
+func adEnforceLockedPBCs(base, merged []ADPBC) []ADPBC {
+	locked := make([]ADPBC, 0, len(base))
+	byID := map[string]ADPBC{}
+	byName := map[string]ADPBC{}
+	for _, b := range base {
+		if !adIsLockedBRDPBC(b) {
+			continue
+		}
+		locked = append(locked, b)
+		if id := strings.TrimSpace(b.ID); id != "" {
+			byID[id] = b
+		}
+		if name := strings.ToLower(strings.TrimSpace(b.Name)); name != "" {
+			byName[name] = b
+		}
+	}
+	if len(locked) == 0 {
+		return merged
+	}
+	matched := map[string]bool{}
+	out := make([]ADPBC, 0, len(merged)+len(locked))
+	for _, p := range merged {
+		lp, ok := byID[strings.TrimSpace(p.ID)]
+		if !ok {
+			if cand, found := byName[strings.ToLower(strings.TrimSpace(p.Name))]; found && !matched[cand.ID] {
+				lp, ok = cand, true
+			}
+		}
+		if ok && !matched[lp.ID] {
+			matched[lp.ID] = true
+			p.ID = lp.ID
+			p.Name = lp.Name
+			p.Provenance = ADProvenanceSourceFact
+			p.Source = lp.Source
+			if strings.TrimSpace(p.Responsibility) == "" {
+				p.Responsibility = lp.Responsibility
+			}
+			if strings.TrimSpace(p.Boundary) == "" {
+				p.Boundary = lp.Boundary
+			}
+			out = append(out, p)
+			continue
+		}
+		// 清单之外的新增 PBC：剥离伪造的来源定位，交由阶段 B 校验闸阻断。
+		p.Source = nil
+		if p.Provenance == ADProvenanceSourceFact {
+			p.Provenance = ADProvenanceDerived
+		}
+		out = append(out, p)
+	}
+	for _, lp := range locked {
+		if !matched[lp.ID] {
+			out = append(out, lp)
+		}
 	}
 	return out
 }

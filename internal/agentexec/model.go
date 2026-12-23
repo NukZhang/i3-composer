@@ -158,6 +158,15 @@ type ToolTurnResult struct {
 	Ms           int64
 }
 
+// CompletionOptions 控制单次文本补全的采样与长度参数（#IL5685）。
+// 仅在字段非空时写入请求 JSON，保持既有调用默认行为不变。
+type CompletionOptions struct {
+	MaxTokens   int
+	Temperature *float64
+	TopP        *float64
+	Seed        *int64
+}
+
 // Complete 仅返回完整的模型产出。上游失败或截断时由调用方展示错误。
 func (m *ChatModel) Complete(ctx context.Context, instruction, task string) (Completion, error) {
 	return m.CompleteWithMaxTokens(ctx, instruction, task, 4096)
@@ -165,17 +174,22 @@ func (m *ChatModel) Complete(ctx context.Context, instruction, task string) (Com
 
 // CompleteWithMaxTokens 允许代码生成等多文件输出场景显式扩大 max_tokens 预算，避免输出被截断。
 func (m *ChatModel) CompleteWithMaxTokens(ctx context.Context, instruction, task string, maxTokens int) (Completion, error) {
-	if maxTokens <= 0 {
-		maxTokens = 4096
+	return m.CompleteWithOptions(ctx, instruction, task, CompletionOptions{MaxTokens: maxTokens})
+}
+
+// CompleteWithOptions 允许调用方固定 temperature / top_p / seed 以提高结构化生成的可复现性。
+func (m *ChatModel) CompleteWithOptions(ctx context.Context, instruction, task string, opts CompletionOptions) (Completion, error) {
+	if opts.MaxTokens <= 0 {
+		opts.MaxTokens = 4096
 	}
-	return m.completeMessagesWithLimit(ctx, []chatMessage{
+	return m.completeMessagesWithOptions(ctx, []chatMessage{
 		{Role: "system", Content: instruction},
 		{Role: "user", Content: task},
-	}, maxTokens)
+	}, opts)
 }
 
 func (m *ChatModel) completeMessages(ctx context.Context, messages []chatMessage) (Completion, error) {
-	return m.completeMessagesWithLimit(ctx, messages, 4096)
+	return m.completeMessagesWithOptions(ctx, messages, CompletionOptions{MaxTokens: 4096})
 }
 
 // CompleteWithTools 发送支持 OpenAI 兼容 function calling（tools / tool_calls）的单步对话请求。
@@ -361,33 +375,62 @@ func (m *ChatModel) doCompleteWithTools(ctx context.Context, messages []ToolMess
 	}, resp.StatusCode, nil
 }
 
-func (m *ChatModel) completeMessagesWithLimit(ctx context.Context, messages []chatMessage, maxTokens int) (Completion, error) {
+func (m *ChatModel) completeMessagesWithOptions(ctx context.Context, messages []chatMessage, opts CompletionOptions) (Completion, error) {
 	if m.isCLI() {
 		return m.completeWithCLI(ctx, messages)
 	}
-	data, err := json.Marshal(map[string]any{
-		"model":      m.name,
-		"messages":   messages,
-		"max_tokens": maxTokens,
-		"thinking":   map[string]string{"type": "disabled"},
-	})
+	maxTokens := opts.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = 4096
+	}
+	buildPayload := func(includeSeed bool) map[string]any {
+		p := map[string]any{
+			"model":      m.name,
+			"messages":   messages,
+			"max_tokens": maxTokens,
+			"thinking":   map[string]string{"type": "disabled"},
+		}
+		if opts.Temperature != nil {
+			p["temperature"] = *opts.Temperature
+		}
+		if opts.TopP != nil {
+			p["top_p"] = *opts.TopP
+		}
+		if includeSeed && opts.Seed != nil {
+			p["seed"] = *opts.Seed
+		}
+		return p
+	}
+	comp, statusCode, err := m.doCompleteMessages(ctx, buildPayload(true), maxTokens)
+	if err != nil && statusCode == http.StatusBadRequest && opts.Seed != nil {
+		// 部分 OpenAI 兼容网关不认 seed 字段会返回 HTTP 400：自动剥离 seed 回退一次，保留 temperature 与 top_p。
+		fb, _, fbErr := m.doCompleteMessages(ctx, buildPayload(false), maxTokens)
+		if fbErr == nil {
+			return fb, nil
+		}
+	}
+	return comp, err
+}
+
+func (m *ChatModel) doCompleteMessages(ctx context.Context, payload map[string]any, maxTokens int) (Completion, int, error) {
+	data, err := json.Marshal(payload)
 	if err != nil {
-		return Completion{}, err
+		return Completion{}, 0, err
 	}
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.endpoint, bytes.NewReader(data))
 	if err != nil {
-		return Completion{}, errors.New("无法创建模型请求")
+		return Completion{}, 0, errors.New("无法创建模型请求")
 	}
 	req.Header.Set("Authorization", "Bearer "+m.key)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := m.client.Do(req)
 	if err != nil {
-		return Completion{}, errors.New("模型接口连接失败或超时")
+		return Completion{}, 0, errors.New("模型接口连接失败或超时")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return Completion{}, fmt.Errorf("模型接口返回 HTTP %d", resp.StatusCode)
+		return Completion{}, resp.StatusCode, fmt.Errorf("模型接口返回 HTTP %d", resp.StatusCode)
 	}
 	var result struct {
 		ID      string `json:"id"`
@@ -401,23 +444,23 @@ func (m *ChatModel) completeMessagesWithLimit(ctx context.Context, messages []ch
 		} `json:"usage"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
-		return Completion{}, errors.New("无法读取模型回复")
+		return Completion{}, resp.StatusCode, errors.New("无法读取模型回复")
 	}
 	if len(result.Choices) == 0 || result.ID == "" || result.Model == "" {
-		return Completion{}, errors.New("模型回复缺少产出或调用信息")
+		return Completion{}, resp.StatusCode, errors.New("模型回复缺少产出或调用信息")
 	}
 	choice := result.Choices[0]
 	redact := func(s string) string { return strings.ReplaceAll(s, m.key, "[已隐藏]") }
 	if choice.FinishReason == "length" {
-		return Completion{}, &OutputTruncatedError{
+		return Completion{}, resp.StatusCode, &OutputTruncatedError{
 			Model: redact(result.Model), MaxTokens: maxTokens, Tokens: result.Usage.TotalTokens,
 		}
 	}
 	if choice.FinishReason != "stop" || strings.TrimSpace(choice.Message.Content) == "" {
-		return Completion{}, errors.New("模型未返回完整产出，请缩小任务范围后重试")
+		return Completion{}, resp.StatusCode, errors.New("模型未返回完整产出，请缩小任务范围后重试")
 	}
 	return Completion{
 		Text: redact(strings.TrimSpace(choice.Message.Content)), Model: redact(result.Model),
 		RequestID: redact(result.ID), Tokens: result.Usage.TotalTokens, Ms: time.Since(start).Milliseconds(),
-	}, nil
+	}, resp.StatusCode, nil
 }

@@ -109,3 +109,18 @@ test('sourceNote 把候选预览标成设计草案只读', () => {
   assert.equal(note.confirmed, false);
   assert.match(note.detail, /绑定/);
 });
+
+test('确定性复用信息与 forceRegenerate 请求体构造', () => {
+  const rows = designRunDetailRows({
+    status: 'done', statusText: '完成',
+    inputFingerprint: 'sha256:abcdef0123456789abcdef',
+    reusedFromRunId: 'adrun-prev123',
+    deterministicReuse: true,
+  });
+  const map = Object.fromEntries(rows.map((r) => [r.label, r.value]));
+  assert.match(map['输入指纹'], /sha256:abcdef012345…/);
+  assert.match(map['复用来源'], /确定性复用自 adrun-prev123/);
+
+  const body = designRunStartBody({ currentBrdVersion: 'v0.2' }, { startBrdVersion: 'v0.2' }, { forceRegenerate: true });
+  assert.deepEqual(body, { brdVersion: 'v0.2', scope: 'system', forceRegenerate: true });
+});

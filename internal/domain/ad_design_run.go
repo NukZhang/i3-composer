@@ -59,9 +59,9 @@ const ADDesignSpecVersion = "ad-spec-2026-12-1"
 // 两者都落账，审计时才能分清是「规则换了」还是「说法换了」。
 const (
 	ADStagePromptVersionA = "a-2026-12-1"
-	ADStagePromptVersionB = "b-2026-12-20-2"
+	ADStagePromptVersionB = "b-2026-12-23-1"
 	ADStagePromptVersionC = "c-2026-12-22-1"
-	ADStagePromptVersionD = "d-2026-12-22-1"
+	ADStagePromptVersionD = "d-2026-12-23-1"
 	ADStagePromptVersionE = "e-2026-12-20-4"
 	ADStagePromptVersionF = "f-2026-12-20-5"
 )
@@ -114,6 +114,11 @@ type ADDesignRun struct {
 	// 两者可能一个变一个不变；只记规范，升级技能后就回答不了「当时用的是哪版说明」。
 	SkillVersion string `json:"skillVersion,omitempty"`
 	SkillDigest  string `json:"skillDigest,omitempty"`
+	// InputFingerprint 固定本次运行的完整输入指纹（BRD 摘要 + 范围 + 规范版本 + 技能摘要 + 模型），
+	// 用于跨项目确定性复用已验证的设计快照（#IL5685）。omitempty 保持旧账本重放字节不变。
+	InputFingerprint string `json:"inputFingerprint,omitempty"`
+	// ReusedFromRunID 非空表示本次运行命中输入指纹并确定性复用了该已完成运行的快照。
+	ReusedFromRunID string `json:"reusedFromRunId,omitempty"`
 	// Stage 是当前阶段；State 是当前状态。started 里固定为 A / running。
 	Stage string `json:"stage"`
 	State string `json:"state"`
@@ -341,6 +346,24 @@ func ADDesignScopeValid(scope string) bool {
 // 反过来，正文改了一个字就必须换摘要，否则「换版保护」拦不住悄悄改稿。
 func ADBRDDigest(text string) string {
 	sum := sha256.Sum256([]byte(text))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// ADDesignInputFingerprint 计算一次分阶段设计运行的完整输入指纹（#IL5685）。
+//
+// 指纹绑定 BRD 正文摘要、设计范围、规范版本、技能摘要与模型名：
+// 同一份输入无论在哪个项目发起，指纹逐字节一致；任意一项改变（改 BRD、升技能或换模型）
+// 指纹立即变化，不会误复用旧快照。
+func ADDesignInputFingerprint(brdDigest, scope, specVersion, skillDigest, model string) string {
+	key := strings.Join([]string{
+		"v1",
+		strings.TrimSpace(brdDigest),
+		strings.TrimSpace(scope),
+		strings.TrimSpace(specVersion),
+		strings.TrimSpace(skillDigest),
+		strings.TrimSpace(model),
+	}, "|")
+	sum := sha256.Sum256([]byte(key))
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
