@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/gitcred"
@@ -30,8 +31,9 @@ import (
 //     吊销状态。摘要的保存与比对参照 internal/bff/agent_invoke.go 的口径。
 //  2. 令牌生命周期：生成 / 轮换 / 吊销是平台配置（签名会话 + ActConfig + SA），
 //     落在 integrations 账本上，可重放。明文只在生成（或轮换）那一次的响应里出现一次。
-//  3. 工具语义：三个工具复用既有 BRD 路径——写入沿用 saveBRD 同一条校验
+//  3. 工具语义：五个工具复用既有 BRD 路径——写入沿用 saveBRD 同一条校验
 //     （validateBRDText）与同一个版本线递增 / 落账形状，读取走 loadBRD 的投影，
+//     模板与体检直接复用 domain.BRDStandardTemplateMarkdown / AnalyzeBRDTemplate，
 //     不复制校验逻辑，也不造第二套版本线。
 
 const (
@@ -233,7 +235,7 @@ func (s *Server) ConfigureMCP(rawPath string) error {
 
 // ---------- 工具实现 ----------
 
-// mcpBRDService 是三个工具的实现，复用既有 BRD 读写路径。
+// mcpBRDService 是五个工具的实现，复用既有 BRD 读写、标准模板与解析校验路径。
 type mcpBRDService struct {
 	s       *Server
 	tokenID string
@@ -394,6 +396,41 @@ func (m *mcpBRDService) SubmitBRDDraft(ctx context.Context, project string, in m
 	return mcp.DraftResult{}, store.ErrAppendBusy
 }
 
+// GetBRDTemplate 只读返回锦程标准 BRD 模板与章节规范（复用 domain 单一来源，不写账本）。
+func (m *mcpBRDService) GetBRDTemplate(_ context.Context, projectName string) (mcp.TemplateDoc, error) {
+	specs := domain.BRDStandardTemplateSections()
+	sections := make([]mcp.TemplateSection, 0, len(specs))
+	for _, sp := range specs {
+		sections = append(sections, mcp.TemplateSection{
+			Key:      sp.Key,
+			Heading:  sp.Heading,
+			Title:    sp.Title,
+			Required: sp.Required,
+			Level:    sp.Level,
+			Purpose:  sp.Purpose,
+			Example:  sp.Example,
+		})
+	}
+	return mcp.TemplateDoc{
+		Version:  domain.BRDStandardTemplateVersion,
+		Filename: domain.BRDStandardTemplateFilename,
+		Markdown: domain.BRDStandardTemplateMarkdown(projectName),
+		Sections: sections,
+	}, nil
+}
+
+// CheckBRDTemplate 按标准模板执行纯只读确定性解析检查（不写账本）。
+// 复用与 BRD 保存/上传一致的 UTF-8、NUL 字节、非空与 1 MiB 硬限制。
+func (m *mcpBRDService) CheckBRDTemplate(_ context.Context, text, file string) (any, error) {
+	if !utf8.ValidString(text) || strings.IndexByte(text, 0) >= 0 {
+		return nil, fmt.Errorf("%w：BRD 必须是合法 UTF-8 Markdown 文本且不能包含 NUL 字节", errBadRequest)
+	}
+	if err := validateBRDText(text); err != nil {
+		return nil, err
+	}
+	return domain.AnalyzeBRDTemplate(text, domain.BRDParseOptions{File: strings.TrimSpace(file)}), nil
+}
+
 // mcpExternalSource 是 MCP 提交落进 BRDExternal.ConnectorID 的来源标记。
 // 它只回答「这份外部出处是哪条通道写的」，与连接器 id 共用同一个字段，
 // 但不会与任何连接器 id 冲突（连接器 id 以 cx 开头）。
@@ -509,9 +546,11 @@ func (s *Server) mcpConfigExample(authHeader string) string {
 	cfg := map[string]any{
 		"mcpServers": map[string]any{
 			"jincheng": map[string]any{
-				"type":    "http",
-				"url":     endpoint,
-				"headers": []map[string]string{{"name": "Authorization", "value": authHeader}},
+				"type": "http",
+				"url":  endpoint,
+				// WorkBuddy 5.12.3 运行时（hasStaticAuthorization / StreamableHTTPClientTransport）
+				// 要求 .mcp.json 的 headers 为普通键值对象；数组格式 [{name,value}] 会导致静态鉴权失效或报错。
+				"headers": map[string]string{"Authorization": authHeader},
 			},
 		},
 	}

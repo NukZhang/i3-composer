@@ -89,18 +89,20 @@ test('明文只给一次：生成与轮换的文案分别说清，且都带掩�
   assert.equal(tokenPlainOnce({}), null, '没有明文时不给出提示');
 });
 
-test('配置片段：有明文时拼完整 headers，没有时用占位符', () => {
+test('配置片段：headers 必须是键值对象（非数组），有明文时拼完整头，没有时用占位符', () => {
   const withToken = JSON.parse(configSnippet({ endpoint: 'https://i3.example.com/mcp', token: 'i3mcp_abc' }));
   assert.equal(withToken.mcpServers.jincheng.type, 'http');
   assert.equal(withToken.mcpServers.jincheng.url, 'https://i3.example.com/mcp');
-  assert.deepEqual(withToken.mcpServers.jincheng.headers, [
-    { name: 'Authorization', value: 'Bearer i3mcp_abc' },
-  ]);
+  assert.equal(Array.isArray(withToken.mcpServers.jincheng.headers), false, 'WorkBuddy 运行时要求 headers 为键值对象而非数组');
+  assert.deepEqual(withToken.mcpServers.jincheng.headers, {
+    Authorization: 'Bearer i3mcp_abc',
+  });
 
   const placeholder = JSON.parse(configSnippet({ endpoint: '', mcpPath: '/mcp' }));
   assert.match(placeholder.mcpServers.jincheng.url, /I3_PUBLIC_URL/);
   assert.ok(!/^https?:/i.test(placeholder.mcpServers.jincheng.url), '未配地址时片段里不得出现带 scheme 的地址');
-  assert.equal(placeholder.mcpServers.jincheng.headers[0].value, 'Bearer <MCP 访问令牌>');
+  assert.equal(Array.isArray(placeholder.mcpServers.jincheng.headers), false);
+  assert.equal(placeholder.mcpServers.jincheng.headers.Authorization, 'Bearer <MCP 访问令牌>');
 });
 
 test('方向文案：WorkBuddy 主动连到锦程，且写明网络可达', () => {

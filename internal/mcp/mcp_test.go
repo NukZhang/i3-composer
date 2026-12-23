@@ -14,12 +14,19 @@ import (
 // 工具语义（落草稿、幂等、鉴权）在 internal/bff/mcp_test.go 里对真实 HTTP 验证。
 
 type fakeService struct {
-	versions []VersionSummary
-	text     VersionText
-	listErr  error
-	getErr   error
-	submit   func(in DraftInput) (DraftResult, error)
-	got      DraftInput
+	versions    []VersionSummary
+	text        VersionText
+	listErr     error
+	getErr      error
+	submit      func(in DraftInput) (DraftResult, error)
+	got         DraftInput
+	templateDoc TemplateDoc
+	templateErr error
+	gotProjName string
+	checkReport any
+	checkErr    error
+	gotCheckTxt string
+	gotCheckFil string
 }
 
 func (f *fakeService) ListBRDVersions(context.Context, string) ([]VersionSummary, error) {
@@ -37,6 +44,34 @@ func (f *fakeService) SubmitBRDDraft(_ context.Context, project string, in Draft
 		return f.submit(in)
 	}
 	return DraftResult{Project: project, V: "v0.1", Source: "WorkBuddy", Message: "已新增草稿 v0.1"}, nil
+}
+
+func (f *fakeService) GetBRDTemplate(_ context.Context, projectName string) (TemplateDoc, error) {
+	f.gotProjName = projectName
+	if f.templateErr != nil {
+		return TemplateDoc{}, f.templateErr
+	}
+	if f.templateDoc.Version == "" {
+		return TemplateDoc{
+			Version:  "brd-template-v1",
+			Filename: "i3-brd-template.md",
+			Markdown: "# 示例 · BRD",
+			Sections: []TemplateSection{{Key: "actors", Heading: "## 2. 业务角色", Title: "业务角色", Required: true, Level: "required"}},
+		}, nil
+	}
+	return f.templateDoc, nil
+}
+
+func (f *fakeService) CheckBRDTemplate(_ context.Context, text, file string) (any, error) {
+	f.gotCheckTxt = text
+	f.gotCheckFil = file
+	if f.checkErr != nil {
+		return nil, f.checkErr
+	}
+	if f.checkReport != nil {
+		return f.checkReport, nil
+	}
+	return map[string]any{"ready": true, "complete": true, "pbcLocked": true}, nil
 }
 
 func newServer(svc Service) *Server { return &Server{Service: svc, Version: "9.9.9"} }
@@ -153,13 +188,13 @@ func TestToolsListShape(t *testing.T) {
 			t.Fatalf("%s 的 inputSchema 缺 required", name)
 		}
 	}
-	for _, want := range []string{ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft} {
+	for _, want := range []string{ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft, ToolGetBRDTemplate, ToolCheckBRDTemplate} {
 		if !names[want] {
 			t.Fatalf("tools/list 缺 %s：%v", want, names)
 		}
 	}
-	if len(tools) != 3 {
-		t.Fatalf("只应有 3 个工具，实际 %d", len(tools))
+	if len(tools) != 5 {
+		t.Fatalf("应有 5 个工具，实际 %d", len(tools))
 	}
 }
 
@@ -200,6 +235,7 @@ func TestInvalidParams(t *testing.T) {
 	}{
 		{"get 缺 version", map[string]any{"name": ToolGetBRDVersion, "arguments": map[string]any{"project": "p1"}}},
 		{"submit 缺 text", map[string]any{"name": ToolSubmitBRDDraft, "arguments": map[string]any{"project": "p1"}}},
+		{"check 缺 text", map[string]any{"name": ToolCheckBRDTemplate, "arguments": map[string]any{"file": "a.md"}}},
 		{"list 缺 project 且令牌不绑项目", map[string]any{"name": ToolListBRDVersions, "arguments": map[string]any{}}},
 		{"只给了 externalId", map[string]any{"name": ToolSubmitBRDDraft, "arguments": map[string]any{"project": "p1", "text": "# x", "externalId": "a"}}},
 		{"arguments 不是对象", map[string]any{"name": ToolListBRDVersions, "arguments": "p1"}},
@@ -351,5 +387,55 @@ func TestUninitializedServerIs503(t *testing.T) {
 	(&Server{}).Handle(rec, httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader("{}")), Scope{})
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("未装配服务应 503，实际 %d", rec.Code)
+	}
+}
+
+func TestGetBRDTemplateAndCheckBRDTemplate(t *testing.T) {
+	svc := &fakeService{}
+	s := newServer(svc)
+
+	// get_brd_template 可不传 projectName，也可传自定义 projectName。
+	rec, out := call(t, s, 1, MethodToolsCall, map[string]any{
+		"name":      ToolGetBRDTemplate,
+		"arguments": map[string]any{"projectName": "  锦域园区  "},
+	}, Scope{TokenID: "mt01", Project: "p1"})
+	if rec.Code != http.StatusOK || out["error"] != nil {
+		t.Fatalf("get_brd_template 应成功，实际 %d %v", rec.Code, out)
+	}
+	if svc.gotProjName != "锦域园区" {
+		t.Fatalf("应去掉首尾空白后传入 projectName，实际 %q", svc.gotProjName)
+	}
+	tplText := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(tplText, "brd-template-v1") || !strings.Contains(tplText, "i3-brd-template.md") {
+		t.Fatalf("模板回执缺少版本或文件名：%s", tplText)
+	}
+
+	// check_brd_template 透传 text 与 file 并序列化报告。
+	rec, out = call(t, s, 2, MethodToolsCall, map[string]any{
+		"name":      ToolCheckBRDTemplate,
+		"arguments": map[string]any{"text": "# 测试 BRD\n", "file": " demo.md "},
+	}, Scope{TokenID: "mt01", Project: "p1"})
+	if rec.Code != http.StatusOK || out["error"] != nil {
+		t.Fatalf("check_brd_template 应成功，实际 %d %v", rec.Code, out)
+	}
+	if svc.gotCheckTxt != "# 测试 BRD\n" || svc.gotCheckFil != "demo.md" {
+		t.Fatalf("check 入参透传不对：text=%q file=%q", svc.gotCheckTxt, svc.gotCheckFil)
+	}
+	chkText := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(chkText, `"ready": true`) {
+		t.Fatalf("check 回执应包含 ready：%s", chkText)
+	}
+
+	// 服务层校验失败（如空正文或超限）应作为工具结果 isError=true 返回。
+	svc.checkErr = errors.New("请求不合法：BRD 不能为空")
+	rec, out = call(t, s, 3, MethodToolsCall, map[string]any{
+		"name":      ToolCheckBRDTemplate,
+		"arguments": map[string]any{"text": ""},
+	}, Scope{TokenID: "mt01", Project: "p1"})
+	if rec.Code != http.StatusOK || out["error"] != nil {
+		t.Fatalf("工具错误不应变成 JSON-RPC 错误：%d %v", rec.Code, out)
+	}
+	if out["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("应标记 isError=true：%v", out["result"])
 	}
 }

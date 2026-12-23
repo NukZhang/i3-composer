@@ -160,8 +160,8 @@ func TestMCPHandshakeAndToolsListOverHTTP(t *testing.T) {
 
 	_, out = c.rpc("tools/list", nil)
 	tools := out["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 3 {
-		t.Fatalf("应有 3 个工具，实际 %d", len(tools))
+	if len(tools) != 5 {
+		t.Fatalf("应有 5 个工具，实际 %d", len(tools))
 	}
 
 	resp, out = c.rpc("ping", nil)
@@ -643,7 +643,7 @@ func TestMCPEndToEndClientFlow(t *testing.T) {
 	for _, tool := range out["result"].(map[string]any)["tools"].([]any) {
 		names = append(names, tool.(map[string]any)["name"].(string))
 	}
-	if strings.Join(names, ",") != "list_brd_versions,get_brd_version,submit_brd_draft" {
+	if strings.Join(names, ",") != "list_brd_versions,get_brd_version,submit_brd_draft,get_brd_template,check_brd_template" {
 		t.Fatalf("工具清单不对：%v", names)
 	}
 	// 4) tools/call submit_brd_draft
@@ -714,16 +714,40 @@ func TestMCPEndpointReflectsPublicURL(t *testing.T) {
 	if out["publicUrlEnv"] != "I3_PUBLIC_URL" || out["mcpPath"] != "/mcp" {
 		t.Fatalf("应点名环境变量与路径：%v", out)
 	}
-	if !strings.Contains(out["configExample"].(string), "mcpServers") ||
-		!strings.Contains(out["configExample"].(string), "Authorization") {
-		t.Fatalf(".mcp.json 片段形状不对：%v", out["configExample"])
+	cfgRaw, _ := out["configExample"].(string)
+	var cfg map[string]any
+	if err := json.Unmarshal([]byte(cfgRaw), &cfg); err != nil {
+		t.Fatalf(".mcp.json 片段不是合法 JSON：%v\n%s", err, cfgRaw)
+	}
+	jincheng := cfg["mcpServers"].(map[string]any)["jincheng"].(map[string]any)
+	headers, ok := jincheng["headers"].(map[string]any)
+	if !ok {
+		t.Fatalf("headers 必须是普通键值对象（WorkBuddy 5.12.3 运行时要求，不能是数组），实际 %T %v", jincheng["headers"], jincheng["headers"])
+	}
+	if headers["Authorization"] != "Bearer <MCP 访问令牌>" {
+		t.Fatalf("headers.Authorization 占位符不对：%v", headers["Authorization"])
 	}
 
-	// 配了对外地址：端点按它拼。
+	// 配了对外地址：端点按它拼，签发令牌时 configExample 的 headers 同样是对象且含明文。
 	h.bff.PublicURL = "https://i3.example.com/"
 	_, out = h.do(t, http.MethodGet, "/api/integrations/mcp?proj=p-mcp-a", nil, RoleSA)
 	if out["endpoint"] != "https://i3.example.com/mcp" {
 		t.Fatalf("端点应按 PublicURL 拼，实际 %v", out["endpoint"])
+	}
+	resp, issued := h.do(t, http.MethodPost, "/api/integrations/mcp/tokens", map[string]string{"project": "p-mcp-a"}, RoleSA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("签发令牌应 201，实际 %d %v", resp.StatusCode, issued)
+	}
+	var issuedCfg map[string]any
+	if err := json.Unmarshal([]byte(issued["configExample"].(string)), &issuedCfg); err != nil {
+		t.Fatalf("签发回执 configExample 不是合法 JSON：%v", err)
+	}
+	issuedHeaders, ok := issuedCfg["mcpServers"].(map[string]any)["jincheng"].(map[string]any)["headers"].(map[string]any)
+	if !ok {
+		t.Fatalf("签发回执 headers 必须是对象，不能是数组：%v", issuedCfg)
+	}
+	if issuedHeaders["Authorization"] != "Bearer "+issued["token"].(string) {
+		t.Fatalf("签发回执 headers.Authorization 应包含明文令牌")
 	}
 }
 
@@ -773,6 +797,116 @@ func TestMCPProjectTokensScopedListing(t *testing.T) {
 	// 列表里不出现摘要字段。
 	if strings.Contains(testJSON(t, out), "digest") {
 		t.Fatal("列表不应出现摘要字段")
+	}
+}
+
+func TestMCPGetAndCheckBRDTemplate(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-tpl")
+	_, token, _ := issueMCPToken(t, h, "p-mcp-tpl")
+	unitsBefore := len(ledgerFacts(t, h, unitsLog))
+	integrationsBefore := len(ledgerFacts(t, h, integrationsLog))
+
+	// 1) 未鉴权调用 get_brd_template / check_brd_template 均应 401（-32001）。
+	anon := mcpClient{t: t, h: h}
+	for _, tool := range []string{mcp.ToolGetBRDTemplate, mcp.ToolCheckBRDTemplate} {
+		resp, out := anon.call(tool, map[string]any{"text": "# x"})
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("无令牌调 %s 应 401，实际 %d %v", tool, resp.StatusCode, out)
+		}
+		if out["error"].(map[string]any)["code"].(float64) != mcp.CodeUnauthorized {
+			t.Fatalf("无令牌调 %s 应返回 %d，实际 %v", tool, mcp.CodeUnauthorized, out)
+		}
+	}
+
+	c := mcpClient{t: t, h: h, token: token}
+
+	// 2) get_brd_template：默认项目名与指定项目名。
+	txt, isErr := toolText(t, resultOf(t, c, mcp.ToolGetBRDTemplate, map[string]any{}))
+	if isErr {
+		t.Fatalf("get_brd_template 默认调用不应失败：%s", txt)
+	}
+	var doc mcp.TemplateDoc
+	if err := json.Unmarshal([]byte(txt), &doc); err != nil {
+		t.Fatalf("get_brd_template 回执不是 JSON：%v\n%s", err, txt)
+	}
+	if doc.Version != domain.BRDStandardTemplateVersion || doc.Filename != domain.BRDStandardTemplateFilename {
+		t.Fatalf("模板版本或文件名不对：%+v", doc)
+	}
+	if len(doc.Sections) != 7 || !strings.Contains(doc.Markdown, "示例业务平台") {
+		t.Fatalf("默认模板章节或正文不对：sections=%d", len(doc.Sections))
+	}
+
+	txtNamed, isErr := toolText(t, resultOf(t, c, mcp.ToolGetBRDTemplate, map[string]any{"projectName": "锦域园区平台"}))
+	if isErr {
+		t.Fatalf("get_brd_template 带项目名不应失败：%s", txtNamed)
+	}
+	var namedDoc mcp.TemplateDoc
+	if err := json.Unmarshal([]byte(txtNamed), &namedDoc); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(namedDoc.Markdown, "# 锦域园区平台 · 业务需求说明书（BRD 标准模板）") {
+		t.Fatalf("带 projectName 时标题应包含项目名：%s", namedDoc.Markdown[:120])
+	}
+
+	// 3) check_brd_template：标准模板应零告警、ready=true、complete=true、pbcLocked=true。
+	chkOK, isErr := toolText(t, resultOf(t, c, mcp.ToolCheckBRDTemplate, map[string]any{
+		"text": namedDoc.Markdown, "file": "ginspace.md",
+	}))
+	if isErr {
+		t.Fatalf("标准模板检查不应报错：%s", chkOK)
+	}
+	var repOK domain.BRDTemplateReport
+	if err := json.Unmarshal([]byte(chkOK), &repOK); err != nil {
+		t.Fatalf("check_brd_template 回执不是 JSON：%v\n%s", err, chkOK)
+	}
+	if !repOK.Ready || !repOK.Complete || !repOK.PBCLocked || len(repOK.Issues) != 0 {
+		t.Fatalf("标准模板应零告警通过：%+v", repOK)
+	}
+
+	// 4) check_brd_template：缺节 BRD 应返回明确 missingRequired 与 issues。
+	chkBad, isErr := toolText(t, resultOf(t, c, mcp.ToolCheckBRDTemplate, map[string]any{
+		"text": "# 缺节示例\n\n## 1. 背景\n仅有背景描述。\n",
+	}))
+	if isErr {
+		t.Fatalf("缺节 BRD 应正常返回体检报告而不是工具异常：%s", chkBad)
+	}
+	var repBad domain.BRDTemplateReport
+	if err := json.Unmarshal([]byte(chkBad), &repBad); err != nil {
+		t.Fatal(err)
+	}
+	if repBad.Ready || len(repBad.MissingRequired) == 0 || len(repBad.Issues) == 0 {
+		t.Fatalf("缺节 BRD 应标记未就绪并给出缺失项：%+v", repBad)
+	}
+
+	// 5) check_brd_template 缺 text → JSON-RPC -32602。
+	_, outMissing := c.call(mcp.ToolCheckBRDTemplate, map[string]any{"file": "x.md"})
+	if outMissing["error"].(map[string]any)["code"].(float64) != mcp.CodeInvalidParams {
+		t.Fatalf("缺 text 应 -32602，实际 %v", outMissing)
+	}
+
+	// 6) check_brd_template 空正文 / 超 1 MiB / NUL 字节 → 工具错误 isError=true。
+	for _, tc := range []struct {
+		name string
+		text string
+		want string
+	}{
+		{"空正文", "   \n  ", "不能为空"},
+		{"超 1 MiB", strings.Repeat("a", brdTextLimit+1), "1 MiB"},
+		{"包含 NUL 字节", "# 标题\n正文\x00非法", "NUL"},
+	} {
+		errTxt, isToolErr := toolText(t, resultOf(t, c, mcp.ToolCheckBRDTemplate, map[string]any{"text": tc.text}))
+		if !isToolErr || !strings.Contains(errTxt, tc.want) {
+			t.Fatalf("%s 应返回 isError=true 且包含 %q，实际 isErr=%v %q", tc.name, tc.want, isToolErr, errTxt)
+		}
+	}
+
+	// 7) 两个工具全程只读：不得写入任何账本事实。
+	if got := len(ledgerFacts(t, h, unitsLog)); got != unitsBefore {
+		t.Fatalf("只读模板/校验工具不得写 units 账本：%d → %d", unitsBefore, got)
+	}
+	if got := len(ledgerFacts(t, h, integrationsLog)); got != integrationsBefore {
+		t.Fatalf("只读模板/校验工具不得写 integrations 账本：%d → %d", integrationsBefore, got)
 	}
 }
 

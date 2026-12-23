@@ -95,7 +95,8 @@ export function configSnippet({ endpoint, token, mcpPath } = {}) {
         jincheng: {
           type: 'http',
           url,
-          headers: [{ name: 'Authorization', value: auth }],
+          // WorkBuddy 运行时（hasStaticAuthorization / StreamableHTTPClientTransport）要求键值对象格式。
+          headers: { Authorization: auth },
         },
       },
     },

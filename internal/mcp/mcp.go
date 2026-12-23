@@ -3,7 +3,7 @@
 // 形态由 Gitee #IL367H 定：锦程部署在服务器，WorkBuddy 跑在客户机。服务器读不到
 // 客户机文件系统，也不能要求客户为每台机器开入向端口，所以方向倒过来——
 // **WorkBuddy 作为 MCP 客户端，经自定义连接器出站连到锦程**（`~/.workbuddy/.mcp.json`
-// 里 `type:"http"` 的服务器，字段 url / headers）。
+// 里 `type:"http"` 的服务器，字段 url 与键值对象 headers: {"Authorization": "Bearer ..."}）。
 //
 // 传输只做 streamable HTTP 的最小子集：JSON-RPC 2.0 走 HTTP POST，
 // Content-Type 与响应都是 application/json。不做 SSE、不做 Mcp-Session-Id：
@@ -80,11 +80,13 @@ const (
 	CodeToolFailed = -32003
 )
 
-// 三个工具名。工具是「WorkBuddy 里的 AI 读写锦程 BRD」的唯一入口。
+// 五个工具名。工具是「WorkBuddy 里的 AI 读写、获取模板与校验锦程 BRD」的唯一入口。
 const (
-	ToolListBRDVersions = "list_brd_versions"
-	ToolGetBRDVersion   = "get_brd_version"
-	ToolSubmitBRDDraft  = "submit_brd_draft"
+	ToolListBRDVersions  = "list_brd_versions"
+	ToolGetBRDVersion    = "get_brd_version"
+	ToolSubmitBRDDraft   = "submit_brd_draft"
+	ToolGetBRDTemplate   = "get_brd_template"
+	ToolCheckBRDTemplate = "check_brd_template"
 )
 
 // VersionSummary 是版本线上一个版本的字数与状态，绝不带正文：
@@ -139,7 +141,26 @@ type DraftResult struct {
 	Message   string       `json:"message"`
 }
 
-// Service 是工具语义的落点。锦程里由 BFF 实现，复用既有 BRD 写入路径与校验。
+// TemplateSection 是标准 BRD 模板中单个章节的规范摘要。
+type TemplateSection struct {
+	Key      string `json:"key"`
+	Heading  string `json:"heading"`
+	Title    string `json:"title"`
+	Required bool   `json:"required"`
+	Level    string `json:"level"`
+	Purpose  string `json:"purpose"`
+	Example  string `json:"example"`
+}
+
+// TemplateDoc 是 get_brd_template 的返回载荷：模板版本、默认文件名、正文与章节规范。
+type TemplateDoc struct {
+	Version  string            `json:"version"`
+	Filename string            `json:"filename"`
+	Markdown string            `json:"markdown"`
+	Sections []TemplateSection `json:"sections"`
+}
+
+// Service 是工具语义的落点。锦程里由 BFF 实现，复用既有 BRD 写入、模板与校验路径。
 //
 // 约定：实现返回的 error 文本会原样进 tools/call 的 content（isError=true），
 // 所以错误信息必须说清「是什么失败」，不能是「失败」两个字。
@@ -147,6 +168,8 @@ type Service interface {
 	ListBRDVersions(ctx context.Context, project string) ([]VersionSummary, error)
 	GetBRDVersion(ctx context.Context, project, version string) (VersionText, error)
 	SubmitBRDDraft(ctx context.Context, project string, in DraftInput) (DraftResult, error)
+	GetBRDTemplate(ctx context.Context, projectName string) (TemplateDoc, error)
+	CheckBRDTemplate(ctx context.Context, text, file string) (any, error)
 }
 
 // Scope 是本次请求的令牌范围。Project 非空时，工具参数里的 project
@@ -364,8 +387,9 @@ func (s *Server) initialize(params json.RawMessage) (any, *failure) {
 		"protocolVersion": s.negotiate(p.ProtocolVersion),
 		"capabilities":    map[string]any{"tools": map[string]any{}},
 		"serverInfo":      map[string]any{"name": DefaultServerName, "version": s.serverVersion()},
-		"instructions": "锦程 · 项目 BRD 读写。" +
+		"instructions": "锦程 · 项目 BRD 读写与模板校验。" +
 			"list_brd_versions / get_brd_version 读取项目 BRD 版本线；" +
+			"get_brd_template 获取标准 BRD 模板与章节规范；check_brd_template 按模板做只读完整性体检（不落账）；" +
 			"submit_brd_draft 只落一版草稿，确认由人在锦程页面完成，工具不会替你确认。",
 	}, nil
 }
@@ -500,10 +524,48 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 		}
 		return textResult(string(body), false), nil
 
+	case ToolGetBRDTemplate:
+		var args struct {
+			ProjectName string `json:"projectName"`
+		}
+		if fail := decodeArgs(p.Arguments, &args); fail != nil {
+			return nil, fail
+		}
+		doc, err := s.Service.GetBRDTemplate(ctx, strings.TrimSpace(args.ProjectName))
+		if err != nil {
+			return toolError(err), nil
+		}
+		body, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return nil, rpcFail(CodeInternalError, "序列化 BRD 标准模板失败：%v", err)
+		}
+		return textResult(string(body), false), nil
+
+	case ToolCheckBRDTemplate:
+		var args struct {
+			Text *string `json:"text"`
+			File string  `json:"file"`
+		}
+		if fail := decodeArgs(p.Arguments, &args); fail != nil {
+			return nil, fail
+		}
+		if args.Text == nil {
+			return nil, rpcFail(CodeInvalidParams, "check_brd_template 缺少 text（待校验的 BRD 正文 Markdown）")
+		}
+		report, err := s.Service.CheckBRDTemplate(ctx, *args.Text, strings.TrimSpace(args.File))
+		if err != nil {
+			return toolError(err), nil
+		}
+		body, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			return nil, rpcFail(CodeInternalError, "序列化 BRD 模板检查报告失败：%v", err)
+		}
+		return textResult(string(body), false), nil
+
 	default:
 		// MCP 规定未知工具名按「参数不合法」处理（-32602），不是「方法不存在」。
-		return nil, rpcFail(CodeInvalidParams, "未知工具 %q；可用工具：%s、%s、%s",
-			p.Name, ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft)
+		return nil, rpcFail(CodeInvalidParams, "未知工具 %q；可用工具：%s、%s、%s、%s、%s",
+			p.Name, ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft, ToolGetBRDTemplate, ToolCheckBRDTemplate)
 	}
 }
 
@@ -538,17 +600,21 @@ func storeListPayload(project string, versions []VersionSummary) (string, error)
 	return string(b), nil
 }
 
-// ToolDefinitions 是三张工具名片的唯一来源：协议层 tools/list、文档与测试都读它。
+// ToolDefinitions 是五张工具名片的唯一来源：协议层 tools/list、文档与测试都读它。
 func ToolDefinitions() []map[string]any {
 	project := map[string]any{
 		"type":        "string",
 		"description": "项目 id。令牌绑定项目时必须与令牌的项目一致；留空按令牌的项目。",
 	}
 	object := func(props map[string]any, required ...string) map[string]any {
+		req := required
+		if req == nil {
+			req = []string{}
+		}
 		return map[string]any{
 			"type":                 "object",
 			"properties":           props,
-			"required":             required,
+			"required":             req,
 			"additionalProperties": false,
 		}
 	}
@@ -582,9 +648,33 @@ func ToolDefinitions() []map[string]any {
 					"type": "string", "description": "外部文档版本号（可选，需与 externalId 同时给）",
 				},
 				"source": map[string]any{
-					"type": "string", "description": "外部来源标签，可缺省；缺省记为 mcp。它只描述出处，不改变「草稿」这一属性。",
+					"type": "string", "description": "外部来源标签，可缺省；缺省记为 WorkBuddy。它只描述出处，不改变「草稿」这一属性。",
 				},
 			}, "project", "text"),
+		},
+		{
+			"name": ToolGetBRDTemplate,
+			"description": "只读获取锦程标准 BRD Markdown 模板、模板版本号及 7 个标准结构化章节规范（不落账）。",
+			"inputSchema": object(map[string]any{
+				"projectName": map[string]any{
+					"type":        "string",
+					"description": "可选：用于填充模板标题与背景示例的项目名称；留空使用默认示例名。",
+				},
+			}),
+		},
+		{
+			"name": ToolCheckBRDTemplate,
+			"description": "按锦程标准 BRD 模板对草稿正文执行纯只读确定性解析检查（不落账），返回 ready / complete / pbcLocked、各章节统计、缺失项与诊断问题，便于在 submit_brd_draft 前完成零告警自检。",
+			"inputSchema": object(map[string]any{
+				"text": map[string]any{
+					"type":        "string",
+					"description": "待校验的 BRD 正文 Markdown，合法 UTF-8（无 NUL 字节），非空且不超过 1 MiB。",
+				},
+				"file": map[string]any{
+					"type":        "string",
+					"description": "可选：来源文件名，仅用于填充检查报告里的来源定位。",
+				},
+			}, "text"),
 		},
 	}
 }

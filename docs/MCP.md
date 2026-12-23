@@ -1,6 +1,6 @@
 # 锦程侧 MCP 服务器（Gitee #IL367H）
 
-本文是 MCP 接入的唯一口径：协议与传输选择、三个工具的语义、鉴权与幂等、
+本文是 MCP 接入的唯一口径：协议与传输选择、五个工具的语义、鉴权与幂等、
 WorkBuddy 侧的配置步骤、安全边界，以及**没做**的部分。
 
 配套代码：
@@ -21,9 +21,11 @@ WorkBuddy 侧的配置步骤、安全边界，以及**没做**的部分。
 ```
 
 WorkBuddy 支持自定义连接器：`~/.workbuddy/.mcp.json` 的 `mcpServers` 里可以加
-`type: "http"` 的服务器，字段是 `url` 与 `headers: [{name, value}]`
-（已从 WorkBuddy 应用包内核实：`zMcpServerHttp = { headers: array(zHttpHeader), name: string(), url: string() }`，
-`zHttpHeader = { name, value }`）。因此**不需要分发任何客户端程序**。
+`type: "http"` 的服务器，字段是 `url` 与普通键值对象 `headers: { "Authorization": "Bearer <令牌>" }`
+（已从 WorkBuddy 5.12.3 运行时核实：`hasStaticAuthorization` 通过 `headers.Authorization` 识别静态 Bearer 头，
+`StreamableHTTPClientTransport` 的 `normalizeHeaders` 仅接受键值对象或 `[k, v]` 二元组；
+数组格式 `[{name, value}]` 仅为其内部 ACP 协议类型，直接写入 `.mcp.json` 会导致静态鉴权失效或头解析异常）。
+因此**不需要分发任何客户端程序**。
 
 ## 二、协议与传输
 
@@ -37,7 +39,7 @@ WorkBuddy 支持自定义连接器：`~/.workbuddy/.mcp.json` 的 `mcpServers` �
 
 **为什么无状态、为什么不 SSE：**
 
-1. 三个工具都是「读一次 / 写一次」的短请求，没有需要服务端主动推送的进度或长任务；
+1. 五个工具都是「读一次 / 校验一次 / 写一次」的短请求，没有需要服务端主动推送的进度或长任务；
    开 SSE 只是多一条长连接与断线重连的状态机，没有对应收益。
 2. 无状态意味着任一请求可以落到任一 BFF 副本，不需要为握手在 Redis 里再存一份会话状态。
    握手之后的「会话」只剩令牌本身，令牌绑定项目，鉴权在 HTTP 层完成。
@@ -51,7 +53,7 @@ WorkBuddy 支持自定义连接器：`~/.workbuddy/.mcp.json` 的 `mcpServers` �
 | `initialize` | 返回 `protocolVersion`、`capabilities: { tools: {} }`、`serverInfo: { name: "jincheng", version }`、一段 `instructions` |
 | `notifications/initialized` | 通知：HTTP `204`，无响应体 |
 | `ping` | 回空 `result`，握手期客户端常调 |
-| `tools/list` | 三个工具的 `name` / `description` / `inputSchema` |
+| `tools/list` | 五个工具的 `name` / `description` / `inputSchema` |
 | `tools/call` | 按 `name` 分发，返回 `{ content: [{type:"text", text}], isError? }` |
 
 其他通知（任意以 `notifications/` 开头的无 id 请求）一律 `204`，不回错误对象——
@@ -79,7 +81,7 @@ WorkBuddy 支持自定义连接器：`~/.workbuddy/.mcp.json` 的 `mcpServers` �
 `result: { content: [{type:"text", text:"…原因原文…"}], isError: true }`。
 这样客户端才能把这句话原样展示给用户——「版本 v9.9 不存在」和「请求不合协议」是两件事。
 
-## 三、三个工具
+## 三、五个工具
 
 ### `list_brd_versions`
 
@@ -152,6 +154,56 @@ WorkBuddy 支持自定义连接器：`~/.workbuddy/.mcp.json` 的 `mcpServers` �
   `POST /api/projects/{id}/brd/versions/{v}/confirm`。
 - 幂等见下一节。
 
+### `get_brd_template`
+
+入参：`{ "projectName": "可选：项目名称" }`
+
+只读返回锦程标准 BRD 模板 JSON 文本块（**不落任何账本事实**）：
+
+```json
+{
+  "version": "brd-template-v1",
+  "filename": "i3-brd-template.md",
+  "markdown": "# 示例业务平台 · 业务需求说明书（BRD 标准模板）\n...",
+  "sections": [
+    { "key": "actors", "heading": "## 2. 业务角色", "title": "业务角色", "required": true, "level": "required", "purpose": "...", "example": "..." }
+  ]
+}
+```
+
+### `check_brd_template`
+
+入参：
+
+```json
+{
+  "text": "# 项目名 · 业务需求说明书（BRD）\n...",
+  "file": "可选：来源文件名"
+}
+```
+
+按锦程 `brd-template-v1` 标准模板执行纯只读确定性解析检查（复用 `domain.AnalyzeBRDTemplate`，**不落任何账本事实**），
+返回完整体检 JSON 文本块（与 `POST /api/brd/check` 同口径）：
+
+```json
+{
+  "templateVersion": "brd-template-v1",
+  "ready": true,
+  "complete": true,
+  "summary": "模板解析完整：...",
+  "counts": { "requirements": 5, "actors": 4, "externalSystems": 4, "pbcBoundaries": 2, "scenarios": 3, "businessRules": 4, "openQuestions": 1 },
+  "sections": [ ... ],
+  "pbcLocked": true,
+  "issues": []
+}
+```
+
+校验边界：
+
+- 缺 `text` 参数返回 JSON-RPC `-32602`；
+- 空正文、非合法 UTF-8、含 NUL（`\x00`）字节或超过 1 MiB 上限返回工具错误（`isError: true`），与保存/上传硬限制一致；
+- 推荐 WorkBuddy 在调用 `submit_brd_draft` 前先通过本工具自检至 `ready=true && complete=true && issues=[]`。
+
 ## 四、幂等
 
 - 键 = `mcp（通道）+ externalId + externalVersion`。
@@ -212,9 +264,9 @@ WorkBuddy 支持自定义连接器：`~/.workbuddy/.mcp.json` 的 `mcpServers` �
     "jincheng": {
       "type": "http",
       "url": "https://i3.example.com/mcp",
-      "headers": [
-        { "name": "Authorization", "value": "Bearer i3mcp_xxxxxxxxxxxxxxxxxxxxxxxx" }
-      ]
+      "headers": {
+        "Authorization": "Bearer i3mcp_xxxxxxxxxxxxxxxxxxxxxxxx"
+      }
     }
   }
 }

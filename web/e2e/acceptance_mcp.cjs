@@ -95,8 +95,29 @@ async function main() {
 
   r = await mcp(token, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
   const names = r.body.result.tools.map(t => t.name);
-  assert.deepEqual(names, ['list_brd_versions', 'get_brd_version', 'submit_brd_draft']);
-  console.log('PASS initialize → notifications/initialized（204）→ tools/list 三个工具');
+  assert.deepEqual(names, ['list_brd_versions', 'get_brd_version', 'submit_brd_draft', 'get_brd_template', 'check_brd_template']);
+  console.log('PASS initialize → notifications/initialized（204）→ tools/list 五个工具');
+
+  // 只读模板获取与体检：不落账，标准模板零告警。
+  const tplRes = await mcp(token, {
+    jsonrpc: '2.0', id: 21, method: 'tools/call',
+    params: { name: 'get_brd_template', arguments: { projectName: 'MCP 验收项目' } },
+  });
+  assert.equal(tplRes.body.result.isError, undefined, JSON.stringify(tplRes.body));
+  const tplDoc = JSON.parse(tplRes.body.result.content[0].text);
+  assert.equal(tplDoc.version, 'brd-template-v1');
+  assert.match(tplDoc.markdown, /MCP 验收项目/);
+  const chkRes = await mcp(token, {
+    jsonrpc: '2.0', id: 22, method: 'tools/call',
+    params: { name: 'check_brd_template', arguments: { text: tplDoc.markdown, file: tplDoc.filename } },
+  });
+  assert.equal(chkRes.body.result.isError, undefined, JSON.stringify(chkRes.body));
+  const chkReport = JSON.parse(chkRes.body.result.content[0].text);
+  assert.equal(chkReport.ready, true);
+  assert.equal(chkReport.complete, true);
+  assert.equal(chkReport.pbcLocked, true);
+  assert.equal((chkReport.issues || []).length, 0);
+  console.log('PASS get_brd_template 与 check_brd_template 只读零告警通过');
 
   const submit = await mcp(token, {
     jsonrpc: '2.0', id: 3, method: 'tools/call',
@@ -250,9 +271,11 @@ async function main() {
       const freshToken = (await plain.locator('.plain-token').textContent()).trim();
       assert.ok(freshToken.startsWith('i3mcp_'), '页面应给出明文一次：' + plainText);
       const snippet = await card.locator('[data-mcp-snippet]').textContent();
-      assert.match(snippet, /"type": "http"/);
-      assert.match(snippet, /"name": "Authorization"/);
-      assert.ok(snippet.includes(freshToken), '片段应带上当时给出的明文');
+      const parsedSnippet = JSON.parse(snippet);
+      const jc = parsedSnippet.mcpServers.jincheng;
+      assert.equal(jc.type, 'http');
+      assert.equal(Array.isArray(jc.headers), false, 'WorkBuddy 运行时要求 headers 为键值对象而非数组');
+      assert.equal(jc.headers.Authorization, 'Bearer ' + freshToken, '片段应带上当时给出的明文');
       // 生成那一刻的 toast 还在页面上：等它走完再截，浮层不进证据。
       await page.waitForTimeout(2800);
       await shot('02-token-once');

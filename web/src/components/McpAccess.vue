@@ -189,6 +189,7 @@ watch([canRead, () => (proj.value ? proj.value.id : '')], load, { immediate: tru
         一个令牌只对签发它的项目有效；跨项目调用返回 403。令牌吊销后立即失效，客户端会收到 401，
         需要在这里重新生成并更新客户机的 <span class="mono">.mcp.json</span>。
         工具：<span class="mono">list_brd_versions</span> / <span class="mono">get_brd_version</span> /
+        <span class="mono">get_brd_template</span> / <span class="mono">check_brd_template</span> /
         <span class="mono">submit_brd_draft</span>（只落草稿，不自动确认）。
       </div>
     </template>
