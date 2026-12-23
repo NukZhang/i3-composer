@@ -40,6 +40,7 @@ import OpsView from './views/OpsView.vue';
 import AddProjectModal from './components/AddProjectModal.vue';
 import BacklogRunVerification from './views/BacklogRunVerification.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
+import ErrorBoundary from './components/ErrorBoundary.vue';
 
 const VIEWS = {
   home: HomeView,
@@ -86,6 +87,17 @@ const backlogTarget = backlogParams.some((key) => initialParams.has(key))
   : null;
 if (backlogTarget) S.view = 'backlog-verification';
 const focusedBacklog = computed(() => S.view === 'backlog-verification' && !!backlogTarget);
+const viewResetKey = computed(() => [
+  S.view || '',
+  S.wsId || '',
+  S.projId || '',
+  S.pbcId || '',
+  S.itemId || '',
+  S.editArt || '',
+  S.planTab || '',
+  S.workersFocus || '',
+  focusedBacklog.value ? (backlogTarget || []).join(':') : '',
+].join('|'));
 const hydrated = ref(false);
 
 watch(focusedBacklog, (focused, wasFocused) => {
@@ -375,8 +387,10 @@ onUnmounted(() => {
   <div class="body" :class="{ 'drawer-open': S.agentDrawerOpen }">
     <SideBar />
     <main class="stage" :class="{ 'ad-stage': adStage }">
-      <BacklogRunVerification v-if="focusedBacklog" :target="backlogTarget" />
-      <component v-else :is="current" />
+      <ErrorBoundary :reset-key="viewResetKey" scope="工作台主视图">
+        <BacklogRunVerification v-if="focusedBacklog" :target="backlogTarget" />
+        <component v-else :is="current" />
+      </ErrorBoundary>
     </main>
     <RightPane v-if="!focusedBacklog" v-show="S.rpOpen" />
     <SuperAgentDrawer />

@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import DocmostEditor from '../components/DocmostEditor.vue';
 import PBCADPanel from '../components/PBCADPanel.vue';
+import ErrorBoundary from '../components/ErrorBoundary.vue';
 import { S, refresh, currentUnit, unitKind, currentAgent, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -27,6 +28,13 @@ const unit = computed(() => currentUnit() || {});
 const kind = computed(() => unitKind());
 const agent = computed(() => currentAgent());
 const editing = computed(() => S.planTab !== 'history');
+const errorResetKey = computed(() => [
+  S.projId || '',
+  S.pbcId || '',
+  S.planTab || '',
+  S.editArt || '',
+  S.adPbcTab || '',
+].join('|'));
 // AD 下钻只保留 PBC AD 一个主视图；旧「治理 / 文档与版本」子页入口已移除，
 // 底层账本记录与授权/编辑/回退能力保留在 PBC AD 与后端接口中。
 const ws = computed(() => drafts(versions.value));
@@ -542,6 +550,7 @@ onUnmounted(stopAIPoll);
     </template>
   </div>
 
+  <ErrorBoundary :reset-key="errorResetKey" scope="方案与架构内容区">
   <template v-if="S.planTab === 'history'">
     <div style="display: grid; grid-template-columns: 286px 1fr; gap: 12px; align-items: start">
       <div class="card" style="margin: 0">
@@ -890,6 +899,7 @@ onUnmounted(stopAIPoll);
     </div>
     </template>
   </template>
+  </ErrorBoundary>
 </template>
 
 <style scoped>

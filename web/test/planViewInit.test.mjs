@@ -51,7 +51,7 @@ function runCompiledPlanViewSetup(source, { S, api, refresh = async () => {}, to
     `
     const {
       computed, onUnmounted, ref, watch,
-      PageHeader, DocmostEditor, PBCADPanel,
+      PageHeader, DocmostEditor, PBCADPanel, ErrorBoundary,
       S, refresh, currentUnit, unitKind, currentAgent, toast,
       api, icon,
       latest, findVer, drafts, staleList, kindCls, kindText, PLAN_ARTS, ART, nextCommitNo, nextTag,
@@ -70,6 +70,7 @@ function runCompiledPlanViewSetup(source, { S, api, refresh = async () => {}, to
     PageHeader: {},
     DocmostEditor: {},
     PBCADPanel: {},
+    ErrorBoundary: {},
     S,
     refresh,
     currentUnit: () => ({ id: S.pbcId, name: S.pbcId || 'fee', kind: 'pbc', tags: [] }),

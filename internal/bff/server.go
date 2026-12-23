@@ -671,11 +671,30 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 // 例外是 /api/ 前缀：那是接口，不是前端路由。拼错的路由、用错方法的接口
 // 必须如实回 404 / 405，而不是回 200 + 首页——否则客户端 if (resp.ok) 会进成功
 // 分支再解析 HTML 失败，错误信息离真正的「接口不存在」很远（宪法 II：拒绝要说得清）。
+//
+// 缓存策略：入口 index.html 不带内容哈希，服务升级重启后若被浏览器沿用缓存，会继续加载
+// 旧版前端 bundle（引起新后端/旧前端错配甚至渲染报错白屏）；因此 /、/index.html 及
+// SPA 前端路由回落显式下发禁缓存头，/assets/* 等带内容哈希的静态资源维持默认缓存。
 func spa(root http.FileSystem) http.Handler {
 	files := http.FileServer(root)
+	serveIndex := func(w http.ResponseWriter, r *http.Request) {
+		idx, err := root.Open("index.html")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer idx.Close()
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		http.ServeContent(w, r, "index.html", time.Time{}, idx)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if p == "/" || p == "/index.html" || strings.Contains(path.Ext(p), ".") {
+		if p == "/" || p == "/index.html" {
+			serveIndex(w, r)
+			return
+		}
+		if strings.Contains(path.Ext(p), ".") {
 			files.ServeHTTP(w, r)
 			return
 		}
@@ -684,13 +703,7 @@ func spa(root http.FileSystem) http.Handler {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "不存在：接口 " + p + " 没有对应路由"})
 			return
 		}
-		idx, err := root.Open("index.html")
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer idx.Close()
-		http.ServeContent(w, r, "index.html", time.Time{}, idx)
+		serveIndex(w, r)
 	})
 }
 
