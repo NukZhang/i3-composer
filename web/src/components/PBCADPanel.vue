@@ -945,6 +945,27 @@ function computeErEdges() {
   erOverlay.h = board.scrollHeight;
   const paths = [];
   const pairSeen = new Map();
+  const allBoxes = [];
+  for (const [tk, el] of erTableEls.entries()) {
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    allBoxes.push({
+      key: tk,
+      el,
+      x: r.left - br.left + board.scrollLeft,
+      y: r.top - br.top + board.scrollTop,
+      w: r.width,
+      h: r.height,
+    });
+  }
+  const hasMidBlocker = (x1, x2, yMid, ignoreA, ignoreB) => {
+    const lo = Math.min(x1, x2) + 4;
+    const hi = Math.max(x1, x2) - 4;
+    return allBoxes.some((box) => box.el !== ignoreA && box.el !== ignoreB
+      && box.x + box.w > lo && box.x < hi
+      && yMid >= box.y - 8 && yMid <= box.y + box.h + 8);
+  };
+  let archCount = 0;
   for (const r of listOf(physical.value.relations)) {
     if (!r || !r.verified) continue;
     const fromKey = r.fromTableId || r.fromTable;
@@ -986,26 +1007,30 @@ function computeErEdges() {
 
       if (horizontal) {
         const right = bcx >= acx;
+        const candSx = right ? ax + a.width : ax;
+        const candTx = right ? bx : bx + b.width;
         const gap = right ? (bx - (ax + a.width)) : (ax - (bx + b.width));
-        if (gap >= 16) {
-          sx = right ? ax + a.width : ax;
+        const blocked = hasMidBlocker(candSx, candTx, (acy + bcy) / 2, fromEl, toEl);
+        if (gap >= 16 && !blocked) {
+          sx = candSx;
           sy = acy + offset;
-          tx = right ? bx : bx + b.width;
+          tx = candTx;
           ty = bcy + offset;
           const mx = (sx + tx) / 2;
           d = `M ${sx} ${sy} C ${mx} ${sy} ${mx} ${ty} ${tx} ${ty}`;
           labelX = Math.round(mx);
           labelY = Math.round((sy + ty) / 2);
         } else {
-          // 同行跨卡片（中间隔着另一张表）：从卡片底边下方拱形绕行，避免穿过中间表文字。
+          // 同行跨卡片（中间隔着另一张表）：从卡片上缘走顶部走廊拱形绕行，绝不穿过中间表文字。
           sx = acx + offset;
-          sy = ay + a.height;
+          sy = ay;
           tx = bcx + offset;
-          ty = by + b.height;
-          const archY = Math.max(sy, ty) + 26 + idx * 14;
+          ty = by;
+          const archY = Math.min(sy, ty) - 34 - archCount * 16;
+          archCount++;
           d = `M ${sx} ${sy} C ${sx} ${archY} ${tx} ${archY} ${tx} ${ty}`;
           labelX = Math.round((sx + tx) / 2);
-          labelY = Math.round(archY - 4);
+          labelY = Math.round(archY + 10);
         }
       } else {
         const down = bcy >= acy;
@@ -1915,7 +1940,7 @@ function onErResize() { nextTick(computeErEdges); }
   border-radius: 10px;
   background: radial-gradient(var(--ad-canvas-dot, #e1e6ee) .75px, transparent 1px) 0 0 / 16px 16px,
     var(--ad-wash, var(--bg-inset));
-  padding: 14px 42px 34px 14px;
+  padding: 34px 42px 34px 14px;
   overflow-x: auto;
 }
 .er-overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 3; color: var(--ad-blue, #236da8); }
