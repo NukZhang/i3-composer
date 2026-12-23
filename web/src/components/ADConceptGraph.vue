@@ -2,7 +2,7 @@
 // 整体概念模型关系图（原型还原）：
 // 按 PBC 限界上下文分区全部展开，四色语义、关系语义与基数、跨域事件弧与列表；
 // 点击域名下钻 PBC AD 的领域模型，点击概念/关系/跨域事件查看详情。
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   CONCEPT_COLORS,
   conceptColorLabel,
@@ -28,13 +28,35 @@ function groupSubtitle(g) {
   return '限界上下文';
 }
 const board = computed(() => layoutConceptBoard(props.concepts, props.relations, { flows: props.flows, pbcs: props.pbcs }));
+const canvasEl = ref(null);
 const zoom = ref(1);
 const selectedKey = ref('');
 const selectedRelationKey = ref('');
 const selectedFlowKey = ref('');
 const activeColorFilter = ref(''); // '' | 'moment_interval' | 'role' | 'party_place_thing' | 'description' | 'unknown'
 const hoveredKey = ref('');
+const hoveredEdgeId = ref('');
 const animateFlow = ref(true);
+
+function fitCanvas() {
+  const el = canvasEl.value;
+  if (!el || !board.value.width) return;
+  const avail = Math.max(320, el.clientWidth - 20);
+  const next = Math.min(1, Math.max(0.62, avail / board.value.width));
+  zoom.value = Math.round(next * 100) / 100;
+}
+let ro = null;
+onMounted(() => {
+  fitCanvas();
+  if (typeof ResizeObserver !== 'undefined' && canvasEl.value) {
+    ro = new ResizeObserver(() => { fitCanvas(); });
+    ro.observe(canvasEl.value);
+  }
+});
+onBeforeUnmount(() => {
+  if (ro) ro.disconnect();
+});
+watch(() => [board.value.width, board.value.height], () => { fitCanvas(); });
 
 const colorCounts = computed(() => {
   const counts = { moment_interval: 0, role: 0, party_place_thing: 0, description: 0, unknown: 0 };
@@ -62,12 +84,31 @@ const hoveredNeighbors = computed(() => {
   }
   return set;
 });
+const hoveredEdgeObj = computed(() => {
+  if (!hoveredEdgeId.value) return null;
+  return board.value.crossEdges.find((e) => e.id === hoveredEdgeId.value)
+    || board.value.edges.find((e) => e.id === hoveredEdgeId.value)
+    || null;
+});
 function isNodeDimmed(n) {
   if (activeColorFilter.value && !conceptMatchesFilter(n.concept)) return true;
+  if (hoveredEdgeObj.value) {
+    const r = hoveredEdgeObj.value.relation;
+    return n.key !== r.fromKey && n.key !== r.toKey;
+  }
   if (hoveredNeighbors.value && !hoveredNeighbors.value.has(n.key)) return true;
   return false;
 }
+function isNodeHot(n) {
+  if (hoveredKey.value === n.key) return true;
+  if (hoveredEdgeObj.value) {
+    const r = hoveredEdgeObj.value.relation;
+    return n.key === r.fromKey || n.key === r.toKey;
+  }
+  return false;
+}
 function isEdgeDimmed(e) {
+  if (hoveredEdgeId.value) return e.id !== hoveredEdgeId.value;
   if (hoveredKey.value) {
     return e.relation.fromKey !== hoveredKey.value && e.relation.toKey !== hoveredKey.value;
   }
@@ -79,6 +120,7 @@ function isEdgeDimmed(e) {
   return false;
 }
 function isEdgeHot(e) {
+  if (hoveredEdgeId.value) return e.id === hoveredEdgeId.value;
   return !!hoveredKey.value && (e.relation.fromKey === hoveredKey.value || e.relation.toKey === hoveredKey.value);
 }
 function pickConceptColor(color) {
@@ -232,24 +274,26 @@ watch(() => [props.concepts.length, props.relations.length], () => {
     </div>
 
     <div class="ad-concept-tools">
-      <span class="line-legend"><i class="solid" /> 实线 概念关系</span>
-      <span class="line-legend"><i class="dash" /> 虚线 跨域事件</span>
-      <span class="small muted">点击四色图例筛选 · 悬停概念高亮关联 · 点击概念查看或补标四色</span>
+      <span class="line-legend"><i class="solid" /> 组内关系</span>
+      <span class="line-legend"><i class="cross-solid" /> 跨上下文关系（{{ board.crossEdges.length }}）</span>
+      <span class="line-legend"><i class="dash" /> 跨域事件</span>
+      <span class="small muted">点击四色筛选 · 悬停概念或关系高亮跨上下文链路</span>
       <span class="spacer" style="flex: 1" />
       <button
         type="button"
         class="btn tiny"
         :class="{ primary: animateFlow }"
         data-testid="ad-concept-animate-toggle"
-        title="切换跨域事件流向动效"
+        title="切换跨上下文流向动效"
         @click="animateFlow = !animateFlow"
       >{{ animateFlow ? '✦ 动效开' : '动效关' }}</button>
       <button type="button" class="btn tiny" data-testid="ad-concept-zoom-out" title="缩小" @click="zoomBy(0.85)">－</button>
-      <button type="button" class="btn tiny" data-testid="ad-concept-zoom-reset" title="重置缩放" @click="resetZoom">{{ Math.round(zoom * 100) }}%</button>
+      <button type="button" class="btn tiny" data-testid="ad-concept-zoom-reset" title="重置为 100%" @click="resetZoom">{{ Math.round(zoom * 100) }}%</button>
       <button type="button" class="btn tiny" data-testid="ad-concept-zoom-in" title="放大" @click="zoomBy(1.18)">＋</button>
+      <button type="button" class="btn tiny" data-testid="ad-concept-zoom-fit" title="适配画布宽度" @click="fitCanvas">适配</button>
     </div>
 
-    <div class="ad-concept-canvas-scroll" data-testid="ad-concept-canvas">
+    <div ref="canvasEl" class="ad-concept-canvas-scroll" data-testid="ad-concept-canvas">
       <div
         class="ad-concept-board"
         :style="{ width: board.width + 'px', height: board.height + 'px', zoom: zoom }"
@@ -292,44 +336,13 @@ watch(() => [props.concepts.length, props.relations.length], () => {
             <marker id="ad-concept-tip" markerWidth="6" markerHeight="6" refX="5.6" refY="3" orient="auto">
               <path fill="currentColor" d="M0 0L6 3L0 6Z" />
             </marker>
+            <marker id="ad-concept-cross-tip" markerWidth="7" markerHeight="7" refX="6.2" refY="3.5" orient="auto">
+              <path class="concept-cross-arrow" d="M0 0L7 3.5L0 7Z" />
+            </marker>
             <marker id="ad-concept-flow-tip" markerWidth="6" markerHeight="6" refX="5.6" refY="3" orient="auto">
               <path class="concept-flow-arrow" d="M0 0L6 3L0 6Z" />
             </marker>
           </defs>
-
-          <g
-            v-for="e in board.edges"
-            :key="'ce-' + e.id"
-            class="ad-concept-edge selectable"
-            :class="{ selected: selectedRelationKey === e.id, dim: isEdgeDimmed(e), hot: isEdgeHot(e) }"
-            data-testid="ad-concept-edge"
-            :data-from="e.relation.fromKey"
-            :data-to="e.relation.toKey"
-            :data-cardinality="e.cardinality"
-            :data-kind="e.name"
-            @click.stop="selectRelation(e)"
-          >
-            <title>{{ relationText(e.relation) }}</title>
-            <path class="edge-line" :d="e.d" fill="none" marker-end="url(#ad-concept-tip)" />
-            <path class="edge-hit" :d="e.d" fill="none" />
-          </g>
-
-          <g
-            v-for="e in board.crossEdges"
-            :key="'cxe-' + e.id"
-            class="ad-concept-edge cross selectable"
-            :class="{ selected: selectedRelationKey === e.id, dim: isEdgeDimmed(e), hot: isEdgeHot(e), flowing: animateFlow }"
-            data-testid="ad-concept-edge"
-            :data-from="e.relation.fromKey"
-            :data-to="e.relation.toKey"
-            :data-cardinality="e.cardinality"
-            :data-kind="e.name"
-            @click.stop="selectRelation(e)"
-          >
-            <title>{{ relationText(e.relation) }}</title>
-            <path class="edge-line" :d="e.d" fill="none" stroke-dasharray="5 4" marker-end="url(#ad-concept-tip)" />
-            <path class="edge-hit" :d="e.d" fill="none" />
-          </g>
 
           <g
             v-for="a in board.flowArcs"
@@ -344,7 +357,51 @@ watch(() => [props.concepts.length, props.relations.length], () => {
             <path :d="a.d" fill="none" stroke-dasharray="5 4" marker-end="url(#ad-concept-flow-tip)" />
           </g>
 
-          <!-- 关系标签单独一层画在所有连线之上，避免交叉的 edge-hit 抢走标签点击。 -->
+          <g
+            v-for="e in board.edges"
+            :key="'ce-' + e.id"
+            class="ad-concept-edge selectable"
+            :class="{ selected: selectedRelationKey === e.id, dim: isEdgeDimmed(e), hot: isEdgeHot(e) }"
+            data-testid="ad-concept-edge"
+            :data-from="e.relation.fromKey"
+            :data-to="e.relation.toKey"
+            :data-cardinality="e.cardinality"
+            :data-kind="e.name"
+            @mouseenter="hoveredEdgeId = e.id"
+            @mouseleave="hoveredEdgeId === e.id && (hoveredEdgeId = '')"
+            @click.stop="selectRelation(e)"
+          >
+            <title>{{ relationText(e.relation) }}</title>
+            <path class="edge-line" :d="e.d" fill="none" marker-end="url(#ad-concept-tip)" />
+            <path class="edge-hit" :d="e.d" fill="none" />
+          </g>
+
+          <g
+            v-for="e in board.crossEdges"
+            :key="'cxe-' + e.id"
+            class="ad-concept-edge cross selectable"
+            :class="{ selected: selectedRelationKey === e.id, dim: isEdgeDimmed(e), hot: isEdgeHot(e), flowing: animateFlow }"
+            data-testid="ad-concept-edge"
+            data-cross="true"
+            :data-from="e.relation.fromKey"
+            :data-to="e.relation.toKey"
+            :data-cardinality="e.cardinality"
+            :data-kind="e.name"
+            @mouseenter="hoveredEdgeId = e.id"
+            @mouseleave="hoveredEdgeId === e.id && (hoveredEdgeId = '')"
+            @click.stop="selectRelation(e)"
+          >
+            <title>{{ relationText(e.relation) }}</title>
+            <path class="edge-halo" :d="e.d" fill="none" />
+            <path class="edge-line" :d="e.d" fill="none" marker-end="url(#ad-concept-cross-tip)" />
+            <path v-if="animateFlow && !isEdgeDimmed(e)" class="edge-flow-overlay" :d="e.d" fill="none" />
+            <circle v-if="animateFlow && isEdgeHot(e)" r="3.2" class="edge-pulse">
+              <animateMotion dur="1.2s" repeatCount="indefinite" :path="e.d" />
+            </circle>
+            <path class="edge-hit" :d="e.d" fill="none" />
+          </g>
+
+          <!-- 组内关系标签层 -->
           <g
             v-for="e in board.edges"
             :key="'cl-' + e.id"
@@ -355,6 +412,8 @@ watch(() => [props.concepts.length, props.relations.length], () => {
             :data-to="e.relation.toKey"
             :data-cardinality="e.cardinality"
             :data-kind="e.name"
+            @mouseenter="hoveredEdgeId = e.id"
+            @mouseleave="hoveredEdgeId === e.id && (hoveredEdgeId = '')"
             @click.stop="selectRelation(e)"
           >
             <title>{{ relationText(e.relation) }}</title>
@@ -366,21 +425,6 @@ watch(() => [props.concepts.length, props.relations.length], () => {
               <template v-else>{{ e.labelLines ? e.labelLines[0] : (e.labelText || edgeLabel(e)) }}</template>
             </text>
           </g>
-          <g
-            v-for="e in board.crossEdges"
-            :key="'cxl-' + e.id"
-            class="ad-concept-edge-label cross selectable"
-            :class="{ selected: selectedRelationKey === e.id, dim: isEdgeDimmed(e), hot: isEdgeHot(e) }"
-            data-testid="ad-concept-edge-label"
-            :data-from="e.relation.fromKey"
-            :data-to="e.relation.toKey"
-            :data-cardinality="e.cardinality"
-            :data-kind="e.name"
-            @click.stop="selectRelation(e)"
-          >
-            <title>{{ relationText(e.relation) }}</title>
-            <text :x="e.labelX" :y="e.labelY" text-anchor="middle">{{ edgeLabel(e) }}</text>
-          </g>
         </svg>
 
         <!-- 概念节点 -->
@@ -389,7 +433,7 @@ watch(() => [props.concepts.length, props.relations.length], () => {
           :key="'cn-' + n.key"
           type="button"
           class="object ad-concept-node colored"
-          :class="[conceptTone(n.concept.color), { picked: selectedKey === n.key, dim: isNodeDimmed(n), hot: hoveredKey === n.key, 'long-title': ((n.concept.name || n.concept.id || '').length > 6) }]"
+          :class="[conceptTone(n.concept.color), { picked: selectedKey === n.key, dim: isNodeDimmed(n), hot: isNodeHot(n), 'long-title': ((n.concept.name || n.concept.id || '').length > 6) }]"
           :style="{ left: n.x + 'px', top: n.y + 'px', width: n.w + 'px', height: n.h + 'px' }"
           data-testid="ad-overview-concept-item"
           :data-concept-key="n.key"
@@ -404,28 +448,51 @@ watch(() => [props.concepts.length, props.relations.length], () => {
           <span>{{ conceptColorLabel(n.concept.color) }}</span>
         </button>
 
-        <!-- 跨域事件面板（原型 map-note） -->
+        <!-- 跨上下文概念关系胶囊徽章（独立最高层，清晰不被卡片遮挡，悬停高亮两端概念与整条链路） -->
+        <button
+          v-for="e in board.crossEdges"
+          :key="'cxl-' + e.id"
+          type="button"
+          class="ad-cross-rel-pill"
+          :class="{ selected: selectedRelationKey === e.id, dim: isEdgeDimmed(e), hot: isEdgeHot(e) }"
+          :style="{ left: e.labelX + 'px', top: e.labelY + 'px' }"
+          data-testid="ad-concept-edge-label"
+          data-cross="true"
+          :data-from="e.relation.fromKey"
+          :data-to="e.relation.toKey"
+          :data-cardinality="e.cardinality"
+          :data-kind="e.name"
+          :title="relationText(e.relation) + '（点击查看关系语义）'"
+          @mouseenter="hoveredEdgeId = e.id"
+          @mouseleave="hoveredEdgeId === e.id && (hoveredEdgeId = '')"
+          @click.stop="selectRelation(e)"
+        >{{ e.labelText || edgeLabel(e) }}</button>
+
+        <!-- 跨域事件面板（原型 map-note；>5 上下文时横铺多列更省空间） -->
         <section
           v-if="board.flowPanel"
           class="map-note ad-concept-flow-note"
+          :class="{ wide: board.flowPanel.wide }"
           data-testid="ad-overview-concept-flows"
           :style="{ left: board.flowPanel.x + 'px', top: board.flowPanel.y + 'px', width: board.flowPanel.w + 'px', height: board.flowPanel.h + 'px' }"
         >
-          <b>跨域事件</b>
-          <button
-            v-for="f in board.flows"
-            :key="'fl-' + flowKey(f)"
-            type="button"
-            class="flow-note-item"
-            :class="{ on: selectedFlowKey === flowKey(f) }"
-            :data-topic="f.topic || ''"
-            :data-from="f.producerKey || ''"
-            :data-to="f.consumerKey || ''"
-            @click.stop="selectFlow(f)"
-          >
-            <span class="flow-pair">{{ f.producerName || f.producerKey }} → {{ f.consumerName || f.consumerKey }}</span>
-            <span class="flow-topic mono">{{ f.topic }}</span>
-          </button>
+          <b>跨域事件（{{ board.flows.length }}）</b>
+          <div class="flow-note-grid">
+            <button
+              v-for="f in board.flows"
+              :key="'fl-' + flowKey(f)"
+              type="button"
+              class="flow-note-item"
+              :class="{ on: selectedFlowKey === flowKey(f) }"
+              :data-topic="f.topic || ''"
+              :data-from="f.producerKey || ''"
+              :data-to="f.consumerKey || ''"
+              @click.stop="selectFlow(f)"
+            >
+              <span class="flow-pair">{{ f.producerName || f.producerKey }} → {{ f.consumerName || f.consumerKey }}</span>
+              <span class="flow-topic mono">{{ f.topic }}</span>
+            </button>
+          </div>
           <div v-if="!board.flows.length" class="small muted">未登记跨域事件（判不了）</div>
         </section>
       </div>
@@ -610,6 +677,7 @@ watch(() => [props.concepts.length, props.relations.length], () => {
 .ad-concept-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 8px; font-size: 11.5px; color: var(--ad-dim, var(--tx-7)); }
 .line-legend { display: inline-flex; align-items: center; gap: 5px; color: var(--ad-dim, var(--tx-7)); }
 .line-legend i { display: inline-block; width: 20px; height: 0; border-top: 2px solid var(--ad-dim, var(--tx-6)); }
+.line-legend i.cross-solid { border-top: 2.5px solid #d95f24; }
 .line-legend i.dash { border-top-style: dashed; border-top-color: var(--ad-blue, #236da8); }
 .ad-concept-canvas-scroll {
   position: relative; overflow: auto; max-width: 100%;
@@ -626,12 +694,12 @@ watch(() => [props.concepts.length, props.relations.length], () => {
   box-shadow: var(--ad-shadow-sm, none);
 }
 .group-title {
-  width: 100%; height: 42px; border: 0; border-bottom: 1px solid var(--ad-line, var(--line-e));
+  width: 100%; height: 38px; border: 0; border-bottom: 1px solid var(--ad-line, var(--line-e));
   border-radius: 0; background: var(--ad-ice, var(--bg-inset)); color: var(--ad-blue, var(--info));
-  display: flex; align-items: center; gap: 6px; padding: 0 12px; cursor: pointer; text-align: left;
-  font-size: 12px; pointer-events: auto;
+  display: flex; align-items: center; gap: 5px; padding: 0 10px; cursor: pointer; text-align: left;
+  font-size: 11.5px; pointer-events: auto;
 }
-.group-title strong { font-size: 14px; color: var(--ad-blue, var(--info)); }
+.group-title strong { font-size: 13px; color: var(--ad-blue, var(--info)); white-space: nowrap; }
 .group-title .group-sub { font-size: 11px; color: var(--ad-dim, var(--tx-7)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group-title .group-count { font-size: 10.5px; color: var(--ad-dim, var(--tx-7)); margin-left: auto; white-space: nowrap; }
 .group-title .drill { font-size: 12px; color: var(--ad-blue, var(--info)); }
@@ -644,15 +712,18 @@ watch(() => [props.concepts.length, props.relations.length], () => {
 .ad-concept-edge-label text { pointer-events: all; }
 .ad-concept-flow-arc { pointer-events: none; }
 .ad-concept-edge .edge-line { stroke: var(--ad-dim, var(--tx-6)); stroke-width: 1.3; transition: opacity .18s ease, stroke .18s ease, stroke-width .18s ease; }
-.ad-concept-edge.cross .edge-line { stroke: var(--ad-blue, #236da8); }
-.ad-concept-edge.dim, .ad-concept-edge-label.dim { opacity: .18; }
-.ad-concept-edge.hot .edge-line { stroke: var(--ad-accent, #c45120); stroke-width: 2; }
-.ad-concept-edge-label.hot text { fill: var(--ad-accent, #c45120); font-weight: 600; }
-.ad-concept-edge.cross.flowing .edge-line,
-.ad-concept-flow-arc.flowing path { animation: ad-concept-dash-flow 1.4s linear infinite; }
-@keyframes ad-concept-dash-flow { from { stroke-dashoffset: 18; } to { stroke-dashoffset: 0; } }
-.ad-concept-edge .edge-hit { stroke: transparent; stroke-width: 12; }
-.ad-concept-edge:hover .edge-line, .ad-concept-edge.selected .edge-line { stroke: var(--ad-accent, #c45120); stroke-width: 2; }
+.ad-concept-edge.cross .edge-halo { stroke: var(--ad-canvas, #f8fafc); stroke-width: 5.5; stroke-linecap: round; stroke-linejoin: round; opacity: .82; pointer-events: none; }
+.ad-concept-edge.cross .edge-line { stroke: #d95f24; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+.ad-concept-edge.cross .edge-flow-overlay { stroke: #fff4ec; stroke-width: 1.6; stroke-dasharray: 5 11; opacity: .78; pointer-events: none; animation: ad-concept-dash-flow 1.4s linear infinite; }
+.ad-concept-edge.cross .edge-pulse { fill: #d95f24; filter: drop-shadow(0 0 3px #d95f24); pointer-events: none; }
+.concept-cross-arrow { fill: #d95f24; }
+.ad-concept-edge.dim, .ad-concept-edge-label.dim { opacity: .16; }
+.ad-concept-edge.hot .edge-line { stroke: #c4440e; stroke-width: 2.8; }
+.ad-concept-edge-label.hot text { fill: #c4440e; font-weight: 600; }
+.ad-concept-flow-arc.flowing path { animation: ad-concept-dash-flow 1.8s linear infinite; }
+@keyframes ad-concept-dash-flow { from { stroke-dashoffset: 32; } to { stroke-dashoffset: 0; } }
+.ad-concept-edge .edge-hit { stroke: transparent; stroke-width: 14; }
+.ad-concept-edge:hover .edge-line, .ad-concept-edge.selected .edge-line { stroke: #c4440e; stroke-width: 2.8; }
 .ad-concept-edge-label text {
   font-size: 10px; fill: var(--ad-dim, var(--tx-7)); text-anchor: middle;
   paint-order: stroke; stroke: var(--ad-canvas, var(--bg-card)); stroke-width: 4px; stroke-linejoin: round;
@@ -660,8 +731,22 @@ watch(() => [props.concepts.length, props.relations.length], () => {
 }
 .ad-concept-edge-label:hover text, .ad-concept-edge-label.selected text { fill: var(--ad-accent, #c45120); font-weight: 600; }
 .ad-concept-flow-arc { pointer-events: none; }
-.ad-concept-flow-arc path { stroke: var(--ad-blue, #236da8); stroke-width: 1.5; opacity: .72; stroke-linejoin: round; stroke-linecap: round; }
-.concept-flow-arrow { fill: var(--ad-blue, #236da8); }
+.ad-concept-flow-arc path { stroke: var(--ad-blue, #236da8); stroke-width: 1.4; opacity: .48; stroke-linejoin: round; stroke-linecap: round; }
+.concept-flow-arrow { fill: var(--ad-blue, #236da8); opacity: .6; }
+.ad-cross-rel-pill {
+  position: absolute; z-index: 5; transform: translate(-50%, -50%);
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 20px; padding: 0 8px; border-radius: 999px;
+  border: 1.2px solid #e07b47; background: #fff7f2; color: #b54512;
+  font-size: 10.5px; font-weight: 600; line-height: 18px; white-space: nowrap;
+  cursor: pointer; box-shadow: 0 2px 6px rgba(196, 81, 32, .14);
+  transition: transform .15s ease, background .15s ease, border-color .15s ease, opacity .18s ease, box-shadow .15s ease;
+}
+.ad-cross-rel-pill:hover, .ad-cross-rel-pill.hot, .ad-cross-rel-pill.selected {
+  background: #d95f24; border-color: #b54512; color: #fff; z-index: 6;
+  transform: translate(-50%, -50%) scale(1.06); box-shadow: 0 4px 12px rgba(196, 81, 32, .28);
+}
+.ad-cross-rel-pill.dim { opacity: .18; }
 .object.ad-concept-node {
   position: absolute; z-index: 3; box-sizing: border-box;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
@@ -698,9 +783,11 @@ watch(() => [props.concepts.length, props.relations.length], () => {
   position: absolute; z-index: 4; box-sizing: border-box;
   border: 1px solid var(--ad-line, var(--line-e)); border-radius: 9px;
   background: color-mix(in srgb, var(--ad-paper, #fff) 92%, transparent);
-  padding: 10px 12px; overflow: auto; color: var(--ad-dim, var(--tx-7));
+  padding: 8px 12px; overflow: auto; color: var(--ad-dim, var(--tx-7));
 }
-.map-note > b { display: block; margin-bottom: 4px; font-size: 12.5px; color: var(--ad-ink, var(--tx-2)); }
+.map-note > b { display: block; margin-bottom: 4px; font-size: 12px; color: var(--ad-ink, var(--tx-2)); }
+.flow-note-grid { display: flex; flex-direction: column; gap: 1px; }
+.map-note.wide .flow-note-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 14px; }
 .flow-note-item {
   display: flex; align-items: baseline; gap: 5px; width: 100%; height: 22px;
   border: 0; background: transparent; text-align: left; padding: 2px 4px; border-radius: 5px;
