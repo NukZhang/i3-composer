@@ -13,6 +13,7 @@ import { icon } from '../icons.js';
 import ADSequenceDiagram from './ADSequenceDiagram.vue';
 import PBCArchGraph from './PBCArchGraph.vue';
 import { pbcSequenceModel } from '../adSequence.js';
+import { routeErEdges } from '../adErRouter.js';
 import {
   authorizationSummary,
   coverageRows,
@@ -563,6 +564,7 @@ function closeEdit() {
 function onKey(e) {
   if (e.key !== 'Escape') return;
   if (editDrawer.value) closeEdit();
+  else if (tableDetail.value) closeTableDetail();
   else if (domainDetail.value) closeDetail();
 }
 if (typeof window !== 'undefined') window.addEventListener('keydown', onKey);
@@ -860,6 +862,9 @@ const erEdgePaths = ref([]);
 const erOverlay = reactive({ w: 0, h: 0 });
 const hoveredErEdgeId = ref('');
 const hoveredErTableId = ref('');
+// 默认精简为实体与关系视图，隐藏冗余字段和索引列表；点击实体卡看明细，也可手动展开字段（#IL58PJ）。
+const erCompact = ref(true);
+const tableDetail = ref(null);
 let erResizeObs = null;
 watch(erBoard, (el) => {
   if (erResizeObs) {
@@ -871,9 +876,32 @@ watch(erBoard, (el) => {
     erResizeObs.observe(el);
   }
 });
+watch(erCompact, () => { nextTick(computeErEdges); });
 onBeforeUnmount(() => {
   if (erResizeObs) erResizeObs.disconnect();
 });
+
+function keyColumnsOf(table) {
+  return listOf(table && table.columns).filter((c) => c && (c.primaryKey || fkBadgeFor(table, c.name)));
+}
+function openTableCard(t) {
+  if (!t) return;
+  if (!props.readonly) {
+    openEdit('table', t);
+    return;
+  }
+  tableDetail.value = t;
+}
+function closeTableDetail() {
+  tableDetail.value = null;
+}
+function relationsOfTable(t) {
+  if (!t) return [];
+  const id = t.id || '';
+  const name = t.name || '';
+  return listOf(physical.value.relations).filter((r) => (id && (r.fromTableId === id || r.toTableId === id))
+    || (name && (r.fromTable === name || r.toTable === name)));
+}
 
 const fkBadgeByTableCol = computed(() => {
   const m = new Map();
@@ -943,117 +971,20 @@ function computeErEdges() {
   const br = board.getBoundingClientRect();
   erOverlay.w = board.scrollWidth;
   erOverlay.h = board.scrollHeight;
-  const paths = [];
-  const pairSeen = new Map();
   const allBoxes = [];
   for (const [tk, el] of erTableEls.entries()) {
     if (!el) continue;
     const r = el.getBoundingClientRect();
     allBoxes.push({
       key: tk,
-      el,
+      name: el.getAttribute('data-table-name') || '',
       x: r.left - br.left + board.scrollLeft,
       y: r.top - br.top + board.scrollTop,
       w: r.width,
       h: r.height,
     });
   }
-  const hasMidBlocker = (x1, x2, yMid, ignoreA, ignoreB) => {
-    const lo = Math.min(x1, x2) + 4;
-    const hi = Math.max(x1, x2) - 4;
-    return allBoxes.some((box) => box.el !== ignoreA && box.el !== ignoreB
-      && box.x + box.w > lo && box.x < hi
-      && yMid >= box.y - 8 && yMid <= box.y + box.h + 8);
-  };
-  let archCount = 0;
-  for (const r of listOf(physical.value.relations)) {
-    if (!r || !r.verified) continue;
-    const fromKey = r.fromTableId || r.fromTable;
-    const toKey = r.toTableId || r.toTable;
-    const fromEl = erTableEls.get(fromKey) || erTableEls.get(r.fromTable);
-    const toEl = erTableEls.get(toKey) || erTableEls.get(r.toTable);
-    if (!fromEl || !toEl) continue;
-    const a = fromEl.getBoundingClientRect();
-    const b = toEl.getBoundingClientRect();
-    const ax = a.left - br.left + board.scrollLeft;
-    const ay = a.top - br.top + board.scrollTop;
-    const bx = b.left - br.left + board.scrollLeft;
-    const by = b.top - br.top + board.scrollTop;
-    const ends = erCardEnds(r.cardinality);
-    let sx, sy, tx, ty, d, labelX, labelY;
-
-    if (fromEl === toEl) {
-      // 自引用外键（如 space.parent_id -> space.id）：在表卡右上侧画紧凑回环。
-      sx = ax + a.width;
-      sy = ay + Math.min(34, a.height * 0.3);
-      tx = ax + a.width;
-      ty = ay + Math.min(82, a.height * 0.72);
-      const loopX = sx + 34;
-      d = `M ${sx} ${sy} C ${loopX} ${sy - 14} ${loopX} ${ty + 14} ${tx} ${ty}`;
-      labelX = Math.round(loopX - 4);
-      labelY = Math.round((sy + ty) / 2);
-    } else {
-      const pairKey = [fromKey, toKey].sort().join('|');
-      const idx = pairSeen.get(pairKey) || 0;
-      pairSeen.set(pairKey, idx + 1);
-      const offset = (idx % 2 === 0 ? 1 : -1) * Math.ceil(idx / 2) * 20;
-
-      const acx = ax + a.width / 2;
-      const acy = ay + a.height / 2;
-      const bcx = bx + b.width / 2;
-      const bcy = by + b.height / 2;
-      const sameRow = Math.abs(bcy - acy) < Math.max(a.height, b.height) * 0.55;
-      const horizontal = sameRow || Math.abs(bcx - acx) >= Math.abs(bcy - acy) * 1.15;
-
-      if (horizontal) {
-        const right = bcx >= acx;
-        const candSx = right ? ax + a.width : ax;
-        const candTx = right ? bx : bx + b.width;
-        const gap = right ? (bx - (ax + a.width)) : (ax - (bx + b.width));
-        const blocked = hasMidBlocker(candSx, candTx, (acy + bcy) / 2, fromEl, toEl);
-        if (gap >= 16 && !blocked) {
-          sx = candSx;
-          sy = acy + offset;
-          tx = candTx;
-          ty = bcy + offset;
-          const mx = (sx + tx) / 2;
-          d = `M ${sx} ${sy} C ${mx} ${sy} ${mx} ${ty} ${tx} ${ty}`;
-          labelX = Math.round(mx);
-          labelY = Math.round((sy + ty) / 2);
-        } else {
-          // 同行跨卡片（中间隔着另一张表）：从卡片上缘走顶部走廊拱形绕行，绝不穿过中间表文字。
-          sx = acx + offset;
-          sy = ay;
-          tx = bcx + offset;
-          ty = by;
-          const archY = Math.min(sy, ty) - 34 - archCount * 16;
-          archCount++;
-          d = `M ${sx} ${sy} C ${sx} ${archY} ${tx} ${archY} ${tx} ${ty}`;
-          labelX = Math.round((sx + tx) / 2);
-          labelY = Math.round(archY + 10);
-        }
-      } else {
-        const down = bcy >= acy;
-        sx = acx + offset;
-        sy = down ? ay + a.height : ay;
-        tx = bcx + offset;
-        ty = down ? by : by + b.height;
-        const my = (sy + ty) / 2;
-        d = `M ${sx} ${sy} C ${sx} ${my} ${tx} ${my} ${tx} ${ty}`;
-        labelX = Math.round((sx + tx) / 2);
-        labelY = Math.round(my);
-      }
-    }
-    const pillW = Math.max(30, ends.label.length * 7.5 + 14);
-    paths.push({
-      id: r.id, d, sx, sy, tx, ty, kind: r.kind, cardinality: ends.label,
-      startMany: ends.startMany, endMany: ends.endMany,
-      fromTableKey: fromKey, toTableKey: toKey,
-      fromTable: r.fromTable, toTable: r.toTable, fromColumn: r.fromColumn, toColumn: r.toColumn,
-      labelX, labelY, pillW,
-    });
-  }
-  erEdgePaths.value = paths;
+  erEdgePaths.value = routeErEdges(allBoxes, physical.value.relations);
 }
 function onErResize() { nextTick(computeErEdges); }
 </script>
@@ -1200,52 +1131,24 @@ function onErResize() { nextTick(computeErEdges); }
 
       <!-- 3. 物理模型 -->
       <section v-else-if="tab === 'table'" class="ad-sec" data-testid="ad-sec-table">
-        <div class="row wrap" style="gap: 6px; margin-bottom: 6px">
+        <div class="row wrap" style="gap: 6px; margin-bottom: 6px; align-items: center">
           <b class="small">物理模型 ER 图 · {{ physical.tables.length }} 张表 · {{ physical.relations.length }} 条关系</b>
+          <span class="er-legend-note small muted">
+            <i class="er-leg-line solid" /> 外键
+            <i class="er-leg-line dash" /> 逻辑引用 · <b>1:1</b> / <b>N:1</b> / <b>1:N</b>
+          </span>
           <span class="spacer" style="flex: 1" />
-          <span class="small muted">点击聚合标题扩表 · 点击表查看字段与编辑</span>
+          <span class="small muted">点击实体卡片查看字段与索引明细</span>
+          <button
+            type="button"
+            class="btn tiny"
+            data-testid="ad-er-density-toggle"
+            @click="erCompact = !erCompact"
+          >{{ erCompact ? '展开字段明细' : '精简实体视图' }}</button>
           <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-add-table" @click="openEdit('table', null)">＋ 新增表</button>
         </div>
         <div v-if="!physical.tables.length" class="small muted" data-testid="ad-physical-empty">未登记物理表（判不了）</div>
-        <div class="er-relations" data-testid="ad-er-relations">
-          <div class="row wrap" style="gap: 8px; margin-bottom: 4px; align-items: center">
-            <span class="small muted">ER 关系（按源表/列、目标表/列与约束证据核对；证据不足标「待补」，跨域标逻辑引用）</span>
-            <span class="spacer" style="flex: 1" />
-            <span class="er-legend-note small muted">
-              <i class="er-leg-line solid" /> 外键
-              <i class="er-leg-line dash" /> 逻辑引用 · <b>1:1</b> 一对一 / <b>N:1</b> 多对一 / <b>1:N</b> 一对多
-            </span>
-          </div>
-          <div
-            v-for="r in physical.relations"
-            :key="'er-rel-' + (r.constraintId || r.id || r.constraintName)"
-            class="er-rel-row"
-            :class="{ hot: hoveredErEdgeId === r.id }"
-            data-testid="ad-er-edge"
-            :data-kind="r.kind"
-            :data-verified="r.verified ? '1' : '0'"
-            :data-cardinality="r.cardinality"
-            :data-from-table="r.fromTable"
-            :data-from-column="r.fromColumn"
-            :data-to-table="r.toTable"
-            :data-to-column="r.toColumn"
-            @mouseenter="hoveredErEdgeId = r.id"
-            @mouseleave="hoveredErEdgeId = ''"
-          >
-            <b class="small">{{ r.fromTable || '待补' }}</b>
-            <span class="mono small">{{ r.fromColumn || '待补' }}</span>
-            <span class="ov-arrow">→</span>
-            <b class="small">{{ r.toTable || '待补' }}</b>
-            <span class="mono small">{{ r.toColumn || '待补' }}</span>
-            <span class="tag" :class="r.kind === 'foreign' ? 't-ok' : r.kind === 'logical' ? 't-info' : 't-warn'" style="font-size: 9px">
-              {{ r.kind === 'foreign' ? '外键' : r.kind === 'logical' ? '逻辑引用' : '待补' }}
-            </span>
-            <span class="tag er-card-chip" style="font-size: 9.5px" data-testid="ad-er-cardinality">{{ r.cardinality }}</span>
-            <span v-if="r.missing && r.missing.length" class="small muted">待补：{{ r.missing.join('；') }}</span>
-          </div>
-          <div v-if="!physical.relations.length" class="small muted">未登记外键约束或关系证据不足（待补）</div>
-        </div>
-        <div ref="erBoard" class="er-board" data-testid="ad-physical-board">
+        <div ref="erBoard" class="er-board" :class="{ compact: erCompact }" data-testid="ad-physical-board">
           <svg v-if="erEdgePaths.length" class="er-overlay" :width="erOverlay.w" :height="erOverlay.h">
             <defs>
               <marker id="ad-er-one-start" markerWidth="10" markerHeight="10" refX="3" refY="5" orient="auto">
@@ -1277,6 +1180,7 @@ function onErResize() { nextTick(computeErEdges); }
               @mouseleave="hoveredErEdgeId = ''"
             >
               <title>{{ e.fromTable }}.{{ e.fromColumn }} → {{ e.toTable }}.{{ e.toColumn }}（{{ e.cardinality }} · {{ e.kind === 'logical' ? '逻辑引用' : '外键' }}）</title>
+              <path class="er-halo" :d="e.d" fill="none" />
               <path class="er-hit" :d="e.d" fill="none" />
               <path
                 class="er-line"
@@ -1315,60 +1219,118 @@ function onErResize() { nextTick(computeErEdges); }
                 @click="togglePhysical((grp.aggregate || {}).id || '')"
               >
                 <strong>{{ (grp.aggregate || {}).name || (grp.aggregate || {}).id || '未命名聚合' }} 聚合</strong>
-                <small>{{ openPhysical[(grp.aggregate || {}).id || ''] === false ? '展开表' : '收起' }} · {{ grp.tables.length }} 张表</small>
+                <small>{{ openPhysical[(grp.aggregate || {}).id || ''] === false ? '展开' : '收起' }} · {{ grp.tables.length }} 表</small>
               </button>
               <template v-if="openPhysical[(grp.aggregate || {}).id || ''] !== false">
                 <button
-                  v-for="t in grp.tables"
+                  v-for="(t, ti) in grp.tables"
                   :key="'tbl-' + (t.id || t.name)"
                   :ref="(el) => setErTableRef(t, el)"
                   type="button"
                   class="er-table"
-                  :class="{ hot: isErTableActive(t) }"
+                  :class="{ hot: isErTableActive(t), compact: erCompact, first: ti === 0 }"
                   data-testid="ad-physical-table"
                   :data-table="t.id || ''"
+                  :data-table-name="t.name || ''"
+                  :title="(t.name || t.id) + ' · 点击查看全部字段、索引与约束明细'"
                   @mouseenter="hoveredErTableId = erKey(t)"
                   @mouseleave="hoveredErTableId = ''"
-                  @click="openEdit('table', t)"
+                  @click="openTableCard(t)"
                 >
                   <div class="er-table-h"><b>{{ t.name || t.id }}</b><small class="mono">{{ t.id }}</small></div>
-                  <div v-for="c in listOf(t.columns)" :key="'c-' + (c.id || c.name)" class="er-col mono">
-                    <span class="er-col-name">
-                      {{ c.name }}
-                      <em v-if="c.primaryKey" class="er-col-tag pk">PK</em>
-                      <em
-                        v-if="fkBadgeFor(t, c.name)"
-                        class="er-col-tag fk"
-                        :title="'外键 → ' + fkBadgeFor(t, c.name).toTable + '.' + fkBadgeFor(t, c.name).toColumn + ' (' + fkBadgeFor(t, c.name).cardinality + ')'"
-                      >FK {{ fkBadgeFor(t, c.name).cardinality }}</em>
-                    </span>
-                    <span class="er-col-type">{{ c.type || '—' }}{{ c.nullable ? ' NULL' : '' }}</span>
-                  </div>
-                  <div v-if="!listOf(t.columns).length" class="small muted">未登记字段</div>
-                  <div v-if="listOf(t.indexes).length" class="small muted er-meta-line">索引：{{ listOf(t.indexes).map((x) => (x.name || '') + '(' + listOf(x.columns).join(',') + ')' + (x.unique ? ' UNIQUE' : '')).join('、') }}</div>
-                  <div v-if="listOf(t.constraints).length" class="small muted er-meta-line">约束：{{ listOf(t.constraints).map((x) => (x.kind || '') + ' ' + (x.name || '') + (x.cardinality ? ' [' + x.cardinality + ']' : '')).join('、') }}</div>
+                  <template v-if="erCompact">
+                    <div v-if="keyColumnsOf(t).length" class="er-key-strip mono">
+                      <span v-for="c in keyColumnsOf(t)" :key="'kc-' + (c.id || c.name)" class="er-key-chip">
+                        <em v-if="c.primaryKey" class="er-col-tag pk">PK</em>
+                        <em v-if="fkBadgeFor(t, c.name)" class="er-col-tag fk">FK</em>
+                        <span>{{ c.name }}</span>
+                      </span>
+                    </div>
+                    <div class="er-table-foot">
+                      <span>{{ listOf(t.columns).length }} 字段 · {{ listOf(t.indexes).length }} 索引 · {{ listOf(t.constraints).length }} 约束</span>
+                      <span class="er-detail-cue">明细 ›</span>
+                    </div>
+                  </template>
+                  <template v-else>
+                    <div v-for="c in listOf(t.columns)" :key="'c-' + (c.id || c.name)" class="er-col mono">
+                      <span class="er-col-name">
+                        {{ c.name }}
+                        <em v-if="c.primaryKey" class="er-col-tag pk">PK</em>
+                        <em
+                          v-if="fkBadgeFor(t, c.name)"
+                          class="er-col-tag fk"
+                          :title="'外键 → ' + fkBadgeFor(t, c.name).toTable + '.' + fkBadgeFor(t, c.name).toColumn + ' (' + fkBadgeFor(t, c.name).cardinality + ')'"
+                        >FK {{ fkBadgeFor(t, c.name).cardinality }}</em>
+                      </span>
+                      <span class="er-col-type">{{ c.type || '—' }}{{ c.nullable ? ' NULL' : '' }}</span>
+                    </div>
+                    <div v-if="!listOf(t.columns).length" class="small muted">未登记字段</div>
+                    <div v-if="listOf(t.indexes).length" class="small muted er-meta-line">索引：{{ listOf(t.indexes).map((x) => (x.name || '') + '(' + listOf(x.columns).join(',') + ')' + (x.unique ? ' UNIQUE' : '')).join('、') }}</div>
+                    <div v-if="listOf(t.constraints).length" class="small muted er-meta-line">约束：{{ listOf(t.constraints).map((x) => (x.kind || '') + ' ' + (x.name || '') + (x.cardinality ? ' [' + x.cardinality + ']' : '')).join('、') }}</div>
+                  </template>
                 </button>
                 <div v-if="!grp.tables.length" class="small muted" style="padding: 4px">该聚合尚未映射表（点击新增表）</div>
-                <button v-if="!readonly" type="button" class="btn tiny" style="margin: 4px" @click="addTableForAggregate(grp.aggregate)">＋ 为此聚合新增表</button>
+                <button v-if="!readonly" type="button" class="btn tiny" style="margin: 10px 4px 2px" @click="addTableForAggregate(grp.aggregate)">＋ 为此聚合新增表</button>
               </template>
             </div>
             <div v-if="physical.orphan.length" class="er-group" data-testid="ad-physical-orphan">
               <div class="er-group-title"><strong>未关联聚合的表</strong><small>{{ physical.orphan.length }} 张</small></div>
               <button
-                v-for="t in physical.orphan"
+                v-for="(t, ti) in physical.orphan"
                 :key="'ot-' + (t.id || t.name)"
                 :ref="(el) => setErTableRef(t, el)"
                 type="button"
                 class="er-table"
+                :class="{ hot: isErTableActive(t), compact: erCompact, first: ti === 0 }"
                 data-testid="ad-physical-table"
                 :data-table="t.id || ''"
-                @click="openEdit('table', t)"
+                :data-table-name="t.name || ''"
+                @mouseenter="hoveredErTableId = erKey(t)"
+                @mouseleave="hoveredErTableId = ''"
+                @click="openTableCard(t)"
               >
                 <div class="er-table-h"><b>{{ t.name || t.id }}</b><small class="mono">{{ t.id }}</small></div>
+                <div class="er-table-foot">
+                  <span>{{ listOf(t.columns).length }} 字段 · {{ listOf(t.indexes).length }} 索引</span>
+                  <span class="er-detail-cue">明细 ›</span>
+                </div>
               </button>
             </div>
           </div>
         </div>
+        <details class="er-relations" data-testid="ad-er-relations">
+          <summary class="small muted">ER 关系清单（{{ physical.relations.length }} 条）· 点击展开核对源/目标列与基数</summary>
+          <div style="margin-top: 6px">
+            <div
+              v-for="r in physical.relations"
+              :key="'er-rel-' + (r.constraintId || r.id || r.constraintName)"
+              class="er-rel-row"
+              :class="{ hot: hoveredErEdgeId === r.id }"
+              data-testid="ad-er-edge"
+              :data-kind="r.kind"
+              :data-verified="r.verified ? '1' : '0'"
+              :data-cardinality="r.cardinality"
+              :data-from-table="r.fromTable"
+              :data-from-column="r.fromColumn"
+              :data-to-table="r.toTable"
+              :data-to-column="r.toColumn"
+              @mouseenter="hoveredErEdgeId = r.id"
+              @mouseleave="hoveredErEdgeId = ''"
+            >
+              <b class="small">{{ r.fromTable || '待补' }}</b>
+              <span class="mono small">{{ r.fromColumn || '待补' }}</span>
+              <span class="ov-arrow">→</span>
+              <b class="small">{{ r.toTable || '待补' }}</b>
+              <span class="mono small">{{ r.toColumn || '待补' }}</span>
+              <span class="tag" :class="r.kind === 'foreign' ? 't-ok' : r.kind === 'logical' ? 't-info' : 't-warn'" style="font-size: 9px">
+                {{ r.kind === 'foreign' ? '外键' : r.kind === 'logical' ? '逻辑引用' : '待补' }}
+              </span>
+              <span class="tag er-card-chip" style="font-size: 9.5px" data-testid="ad-er-cardinality">{{ r.cardinality }}</span>
+              <span v-if="r.missing && r.missing.length" class="small muted">待补：{{ r.missing.join('；') }}</span>
+            </div>
+            <div v-if="!physical.relations.length" class="small muted">未登记外键约束或关系证据不足（待补）</div>
+          </div>
+        </details>
       </section>
 
       <!-- 4/5. 南北向 / 东西向接口 -->
@@ -1818,6 +1780,54 @@ function onErResize() { nextTick(computeErEdges); }
         </div>
       </form>
     </div>
+
+    <!-- 只读物理表详情抽屉（只读模式下点击实体卡片展示字段、索引、约束与关系明细） -->
+    <div v-if="tableDetail" class="ad-drawer-mask" data-testid="ad-table-detail-drawer" @click.self="closeTableDetail">
+      <aside class="ad-drawer" role="dialog" aria-modal="true">
+        <div class="row" style="gap: 8px; margin-bottom: 10px">
+          <div>
+            <small class="muted">物理表 · {{ tableDetail.id || '未登记 ID' }}</small>
+            <h4 style="margin: 2px 0; font-size: 16px">{{ tableDetail.name || tableDetail.id }}</h4>
+          </div>
+          <span class="spacer" style="flex: 1" />
+          <button type="button" class="btn tiny" @click="closeTableDetail">关闭 ×</button>
+        </div>
+        <div class="ad-field-block">
+          <div class="small muted" style="margin-bottom: 4px">字段（{{ listOf(tableDetail.columns).length }}）</div>
+          <div v-for="c in listOf(tableDetail.columns)" :key="'tdc-' + (c.id || c.name)" class="er-col mono">
+            <span class="er-col-name">
+              {{ c.name }}
+              <em v-if="c.primaryKey" class="er-col-tag pk">PK</em>
+              <em v-if="fkBadgeFor(tableDetail, c.name)" class="er-col-tag fk">FK {{ fkBadgeFor(tableDetail, c.name).cardinality }}</em>
+            </span>
+            <span class="er-col-type">{{ c.type || '—' }}{{ c.nullable ? ' NULL' : '' }}</span>
+          </div>
+          <div v-if="!listOf(tableDetail.columns).length" class="small muted">未登记字段</div>
+        </div>
+        <div class="ad-field-block">
+          <div class="small muted" style="margin-bottom: 4px">索引（{{ listOf(tableDetail.indexes).length }}）</div>
+          <div v-for="(x, i) in listOf(tableDetail.indexes)" :key="'tdi-' + i" class="small mono">
+            {{ x.name || '未命名索引' }} ({{ listOf(x.columns).join(', ') }}){{ x.unique ? ' UNIQUE' : '' }}
+          </div>
+          <div v-if="!listOf(tableDetail.indexes).length" class="small muted">未登记索引</div>
+        </div>
+        <div class="ad-field-block">
+          <div class="small muted" style="margin-bottom: 4px">约束（{{ listOf(tableDetail.constraints).length }}）</div>
+          <div v-for="(x, i) in listOf(tableDetail.constraints)" :key="'tdk-' + i" class="small mono">
+            {{ x.kind || 'constraint' }} {{ x.name || '' }}
+            <template v-if="x.refTable"> → {{ x.refTable }}({{ listOf(x.refColumns).join(',') || 'id' }})</template>
+            <template v-if="x.cardinality"> [{{ x.cardinality }}]</template>
+          </div>
+          <div v-if="!listOf(tableDetail.constraints).length" class="small muted">未登记约束</div>
+        </div>
+        <div v-if="relationsOfTable(tableDetail).length" class="ad-field-block">
+          <div class="small muted" style="margin-bottom: 4px">关联关系（{{ relationsOfTable(tableDetail).length }}）</div>
+          <div v-for="(r, i) in relationsOfTable(tableDetail)" :key="'tdr-' + i" class="small mono">
+            {{ r.fromTable }}.{{ r.fromColumn }} → {{ r.toTable }}.{{ r.toColumn }} [{{ r.cardinality }}]
+          </div>
+        </div>
+      </aside>
+    </div>
   </div>
 </template>
 
@@ -1921,7 +1931,8 @@ function onErResize() { nextTick(computeErEdges); }
 .ad-node.kind-value { border-style: dashed; }
 .ad-node:hover { outline: 2px solid var(--ad-accent, #c45120); outline-offset: 1px; }
 .ad-edge-legend { margin-top: 4px; color: var(--ad-dim, var(--tx-7)); }
-.er-relations { border: 1px solid var(--ad-line, var(--line-e)); border-radius: 10px; padding: 9px 12px; background: var(--ad-wash, var(--bg-inset)); margin-bottom: 10px; }
+.er-relations { border: 1px solid var(--ad-line, var(--line-e)); border-radius: 10px; padding: 8px 12px; background: var(--ad-wash, var(--bg-inset)); margin-top: 10px; }
+.er-relations summary { cursor: pointer; }
 .er-legend-note { display: inline-flex; align-items: center; gap: 6px; }
 .er-leg-line { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--ad-blue, #236da8); vertical-align: middle; }
 .er-leg-line.dash { border-top-style: dashed; border-top-color: var(--purple, #7c3aed); margin-left: 4px; }
@@ -1930,7 +1941,7 @@ function onErResize() { nextTick(computeErEdges); }
 .er-rel-row:hover, .er-rel-row.hot { background: color-mix(in srgb, var(--ad-blue, #236da8) 10%, var(--ad-paper, #fff)); }
 .er-card-chip {
   background: color-mix(in srgb, var(--ad-blue, #236da8) 14%, var(--ad-paper, #fff));
-  color: var(--ad-blue, #236da8);
+  color: var(--ad-blue, var(--info));
   border: 1px solid color-mix(in srgb, var(--ad-blue, #236da8) 38%, transparent);
   font-weight: 700;
 }
@@ -1940,17 +1951,18 @@ function onErResize() { nextTick(computeErEdges); }
   border-radius: 10px;
   background: radial-gradient(var(--ad-canvas-dot, #e1e6ee) .75px, transparent 1px) 0 0 / 16px 16px,
     var(--ad-wash, var(--bg-inset));
-  padding: 34px 42px 34px 14px;
+  padding: 44px 56px 46px 56px;
   overflow-x: auto;
 }
 .er-overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 3; color: var(--ad-blue, #236da8); }
 .er-overlay-edge { pointer-events: visiblePainted; cursor: pointer; transition: opacity .16s ease; }
 .er-overlay-edge.dim { opacity: 0.22; }
+.er-overlay-edge .er-halo { stroke: var(--ad-wash, #f8fafc); stroke-width: 5.5; stroke-linecap: round; stroke-linejoin: round; opacity: .82; pointer-events: none; }
 .er-overlay-edge .er-hit { pointer-events: stroke; stroke: transparent; stroke-width: 14; }
-.er-overlay-edge .er-line { stroke: var(--ad-blue, #236da8); stroke-width: 1.75; transition: stroke .15s ease, stroke-width .15s ease; }
+.er-overlay-edge .er-line { stroke: var(--ad-blue, #236da8); stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; transition: stroke .15s ease, stroke-width .15s ease; }
 .er-overlay-edge.logical { color: var(--purple, #7c3aed); }
 .er-overlay-edge.logical .er-line { stroke: var(--purple, #7c3aed); }
-.er-overlay-edge.hot .er-line, .er-overlay-edge:hover .er-line { stroke: var(--ad-accent, #c45120); stroke-width: 2.4; }
+.er-overlay-edge.hot .er-line, .er-overlay-edge:hover .er-line { stroke: var(--ad-accent, #c45120); stroke-width: 2.5; }
 .er-overlay-edge.hot, .er-overlay-edge:hover { color: var(--ad-accent, #c45120); }
 .er-pulse { pointer-events: none; fill: var(--ad-accent, #c45120); filter: drop-shadow(0 0 3px currentColor); }
 .er-badge-bg {
@@ -1964,15 +1976,15 @@ function onErResize() { nextTick(computeErEdges); }
 }
 .er-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
-  gap: 40px 52px;
+  grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+  gap: 48px 68px;
   align-items: start;
   position: relative;
   z-index: 1;
 }
 .er-group {
   border: 1px solid var(--ad-line, var(--line-e)); border-radius: 10px; background: var(--ad-paper, var(--bg-card));
-  padding: 9px; min-width: 0; box-sizing: border-box;
+  padding: 10px 10px 12px; min-width: 0; box-sizing: border-box;
   box-shadow: var(--ad-shadow-sm, 0 1px 3px rgba(15, 23, 42, .05));
 }
 .er-group-title {
@@ -1983,19 +1995,32 @@ function onErResize() { nextTick(computeErEdges); }
 .er-group-title strong { font-size: 12.5px; }
 .er-group-title small { color: var(--ad-dim, var(--tx-7)); white-space: nowrap; }
 .er-table {
-  display: block; width: 100%; box-sizing: border-box; text-align: left; margin-top: 7px;
+  display: block; width: 100%; box-sizing: border-box; text-align: left; margin-top: 34px;
   border: 1px solid var(--ad-blue, var(--line-c)); border-radius: 7px;
   background: var(--ad-paper, var(--bg-card)); color: var(--ad-ink, var(--tx-2)); padding: 0; cursor: pointer;
   overflow: hidden; box-shadow: var(--ad-shadow-sm, none);
   transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
 }
+.er-table.first { margin-top: 10px; }
 .er-table:hover, .er-table.hot {
   border-color: var(--ad-accent, #c45120);
   box-shadow: 0 4px 12px color-mix(in srgb, var(--ad-accent, #c45120) 18%, transparent);
 }
-.er-table-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 5px 9px; background: var(--ad-ice, var(--bg-inset)); color: var(--ad-blue, var(--info)); }
+.er-table-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 6px 9px; background: var(--ad-ice, var(--bg-inset)); color: var(--ad-blue, var(--info)); }
 .er-table-h b { font-size: 12.5px; overflow-wrap: anywhere; }
 .er-table-h small { font-size: 10.5px; color: inherit; opacity: .82; flex: 0 0 auto; }
+.er-key-strip {
+  display: flex; flex-wrap: wrap; gap: 5px 8px; padding: 5px 9px 4px;
+  border-top: 1px solid var(--ad-line, var(--line-e)); font-size: 10.5px; color: var(--ad-ink, var(--tx-3));
+}
+.er-key-chip { display: inline-flex; align-items: center; gap: 4px; }
+.er-table-foot {
+  display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  padding: 4px 9px 6px; border-top: 1px dashed var(--ad-line, var(--line-e));
+  font-size: 10.5px; color: var(--ad-dim, var(--tx-7));
+}
+.er-detail-cue { color: var(--ad-blue, #236da8); font-weight: 500; white-space: nowrap; }
+.er-table:hover .er-detail-cue { color: var(--ad-accent, #c45120); }
 .er-col {
   display: flex; justify-content: space-between; align-items: center; gap: 8px;
   padding: 2px 9px; font-size: 11px; line-height: 19px; color: var(--ad-ink, var(--tx-4));

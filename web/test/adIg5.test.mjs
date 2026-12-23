@@ -23,6 +23,7 @@ import {
   branchIsFailure,
 } from '../src/adSequence.js';
 import { buildPbcArchModel, layoutPbcArch } from '../src/adPbcArch.js';
+import { erPathHitsAnyBox, routeErEdges } from '../src/adErRouter.js';
 
 function sampleOverview() {
   return {
@@ -441,5 +442,42 @@ test('概念图：自适应紧凑尺寸不拉空单概念卡、>5 上下文无�
     assert.ok(onRect(a, e.x1, e.y1), `${e.id} 起点必须落在起点概念节点边界上`);
     assert.ok(onRect(b, e.x2, e.y2), `${e.id} 终点必须落在终点概念节点边界上`);
     assert.ok(Math.hypot(e.x2 - e.x1, e.y2 - e.y1) > 40, `${e.id} 跨上下文连线应具备清晰跨度而非压缩短钩`);
+  }
+});
+
+test('物理模型 ER 零遮挡路由：同列跨表绕外走廊不穿中间表、跨多列不穿中间列卡片且胶囊互不重叠（#IL58PJ）', () => {
+  // 还原设备与物联域 3 列 5 表布局：左列 3 张表（space_asset / lease_contract / device），中列 telemetry_data，右列 alarm。
+  const boxes = [
+    { key: 'TBL-001', name: 'space_asset', x: 60, y: 60, w: 220, h: 76 },
+    { key: 'TBL-002', name: 'lease_contract', x: 60, y: 170, w: 220, h: 76 },
+    { key: 'TBL-003', name: 'device', x: 60, y: 280, w: 220, h: 76 },
+    { key: 'TBL-004', name: 'telemetry_data', x: 360, y: 60, w: 220, h: 76 },
+    { key: 'TBL-005', name: 'alarm', x: 660, y: 60, w: 220, h: 76 },
+  ];
+  const relations = [
+    { id: 'r-self', verified: true, kind: 'foreign', cardinality: 'N:1', fromTableId: 'TBL-001', fromTable: 'space_asset', fromColumn: 'parent_id', toTableId: 'TBL-001', toTable: 'space_asset', toColumn: 'id' },
+    { id: 'r-lease', verified: true, kind: 'foreign', cardinality: 'N:1', fromTableId: 'TBL-002', fromTable: 'lease_contract', fromColumn: 'space_asset_id', toTableId: 'TBL-001', toTable: 'space_asset', toColumn: 'id' },
+    { id: 'r-dev', verified: true, kind: 'foreign', cardinality: 'N:1', fromTableId: 'TBL-003', fromTable: 'device', fromColumn: 'space_asset_id', toTableId: 'TBL-001', toTable: 'space_asset', toColumn: 'id' },
+    { id: 'r-tel', verified: true, kind: 'foreign', cardinality: 'N:1', fromTableId: 'TBL-004', fromTable: 'telemetry_data', fromColumn: 'device_id', toTableId: 'TBL-003', toTable: 'device', toColumn: 'id' },
+    { id: 'r-alarm', verified: true, kind: 'foreign', cardinality: 'N:1', fromTableId: 'TBL-005', fromTable: 'alarm', fromColumn: 'device_id', toTableId: 'TBL-003', toTable: 'device', toColumn: 'id' },
+  ];
+  const edges = routeErEdges(boxes, relations);
+  assert.equal(edges.length, 5);
+  for (const e of edges) {
+    if (e.self) continue;
+    const hit = erPathHitsAnyBox(e.points, boxes, new Set([e.fromTableKey, e.toTableKey]), 2);
+    assert.equal(hit, false, `ER 边 ${e.id}（${e.fromTable}→${e.toTable}）不得穿过任何其他表卡片：${JSON.stringify(e.points)}`);
+  }
+  // 核对 device -> space_asset 绕到了左列外侧，而非穿过 lease_contract。
+  const devEdge = edges.find((e) => e.id === 'r-dev');
+  assert.ok(devEdge.points.some((p) => p.x < 55 || p.x > 285), '同列跨表必须沿列外侧走廊绕行');
+  // 核对基数胶囊彼此不重叠，也不压住任何表卡片。
+  const pills = edges.map((e) => ({ id: e.id, x: e.labelX - e.pillW / 2, y: e.labelY - 9, w: e.pillW, h: 18 }));
+  for (let i = 0; i < pills.length; i++) {
+    for (let j = i + 1; j < pills.length; j++) {
+      const a = pills[i], b = pills[j];
+      const ov = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+      assert.equal(ov, false, `基数胶囊 ${a.id} 与 ${b.id} 不应重叠`);
+    }
   }
 });
