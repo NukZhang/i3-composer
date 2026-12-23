@@ -827,6 +827,14 @@ function actorName(id) {
   }
   return key;
 }
+function resolveEntityName(id) {
+  const key = String(id || '').trim();
+  if (!key) return '';
+  const an = actorName(key);
+  if (an && an !== key) return an;
+  const names = objectNames();
+  return names[key] || key;
+}
 function consumerText(api) {
   const ids = listOf(api && api.consumers).map((x) => String(x || '').trim()).filter(Boolean);
   if (!ids.length) return '未登记';
@@ -1218,7 +1226,7 @@ function onErResize() { nextTick(computeErEdges); }
                 :data-testid="'ad-physical-toggle-' + ((grp.aggregate || {}).id || '')"
                 @click="togglePhysical((grp.aggregate || {}).id || '')"
               >
-                <strong>{{ (grp.aggregate || {}).name || (grp.aggregate || {}).id || '未命名聚合' }} 聚合</strong>
+                <strong>{{ (grp.aggregate || {}).name || (grp.aggregate || {}).id || '未命名聚合' }}</strong>
                 <small>{{ openPhysical[(grp.aggregate || {}).id || ''] === false ? '展开' : '收起' }} · {{ grp.tables.length }} 表</small>
               </button>
               <template v-if="openPhysical[(grp.aggregate || {}).id || ''] !== false">
@@ -1336,7 +1344,7 @@ function onErResize() { nextTick(computeErEdges); }
       <!-- 4/5. 南北向 / 东西向接口 -->
       <section v-else-if="tab === 'api-ns' || tab === 'api-ew'" class="ad-sec" data-testid="ad-sec-api">
         <div class="row wrap" style="gap: 6px; margin-bottom: 6px">
-          <b class="small">{{ tab === 'api-ns' ? '南北向 · 端或外部渠道 → PBC' : '东西向 · 服务 → 服务' }}</b>
+          <b class="small">{{ tab === 'api-ns' ? '南北向 · 端 / 角色 → PBC 服务' : '东西向 · PBC 服务间及外部系统集成' }}</b>
           <span class="small muted">目录按本 PBC 实现方 / 协作方分组</span>
           <span class="spacer" style="flex: 1" />
           <button
@@ -1384,7 +1392,7 @@ function onErResize() { nextTick(computeErEdges); }
               <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-api-edit" @click="openEdit('api', selectedApi)">编辑</button>
               <button type="button" class="btn tiny danger" :disabled="readonly" data-testid="ad-api-delete" @click="deleteById('api', selectedApi)">删除</button>
             </div>
-            <div v-for="row in apiDetailRows(selectedApi)" :key="'af-' + row.label" class="ad-field-row">
+            <div v-for="row in apiDetailRows(selectedApi, resolveEntityName)" :key="'af-' + row.label" class="ad-field-row">
               <small class="muted">{{ row.label }}</small><span>{{ row.value }}</span>
             </div>
             <div class="contract-governance" data-testid="ad-contract-governance">

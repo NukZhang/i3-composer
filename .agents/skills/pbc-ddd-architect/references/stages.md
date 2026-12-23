@@ -77,16 +77,16 @@
   6. 每条接口必须写 `request` 与 `response` 摘要（不能都留空），有业务拒绝写 `errors`；
      `providerPbcId`/`providerComponentId` 归属一致，消费者列全；`apiSpecs` 同键、同方向、
      归属一致。每张表写主键与必要约束及至少一个高频查询索引，迁移覆盖全部表。
-  7. 输出必须是完整且体积受控的单个 JSON 对象（目标 ≤28,000 字符）：必须输出本阶段全部允许块（可空写 []），
-     并逐一覆盖全部 PBC（有多少个 PBC 就写多少条 components/datastores/deployments/tables，apiSpecs 与 apis 一一对应）。
-     预算：不写可选元数据；每 PBC 1 张表、列 4–5、表内 1 约束+1 索引、每表 1 迁移；apis 每 PBC 1 条关键接口且总计 ≤24；
+  7. 输出必须是完整且体积受控的单个 JSON 对象（目标 ≤38,000 字符）：必须输出本阶段全部允许块（可空写 []），
+     并逐一覆盖全部 PBC（有多少个 PBC 就写多少条 components/datastores/deployments，按聚合覆盖全部表与南北向接口，apiSpecs 与 apis 一一对应）。
+     预算：不写可选元数据；每聚合至少 2 条核心 north_south（写命令 + 查询 GET），多聚合 PBC 通常产出 5–10 条 north_south，全系统接口总计 ≤42；
      events/eventSpecs 8–12 条；systemSequences 4 条覆盖主要业务主线、pbcSequences 1–2 条（含四权分离）、每条 4–5 消息，
      避免超过单次输出上限被截断。
 - **输出**：`ad-stage-d-output/v1`；允许块 `components`、`datastores`、`middleware`、
   `deployments`、`apis`、`events`、`apiSpecs`、`eventSpecs`、`tables`、`indexes`、
   `constraints`、`migrations`、`systemSequences`、`pbcSequences`。
 - **必产块**：`tables`、`apis`；承接块 `requirements`、`pbcs`、`aggregates`。
-- **诊断**：`PBC_RESOURCE_NO_OWNER`、`API_DIRECTION_CONFLICT`、`API_DIRECTION_MISMATCH`、`EVENT_NO_PRODUCER`、
+- **诊断**：`PBC_RESOURCE_NO_OWNER`、`API_DIRECTION_CONFLICT`、`API_DIRECTION_MISMATCH`、`API_NORTH_SOUTH_COVERAGE_LOW`、`EVENT_NO_PRODUCER`、
   `TABLE_AGGREGATE_MISSING`、`TABLE_PBC_MISMATCH`、`TABLE_FK_MISSING`、`API_DIRECTION_MISSING`、
   `RELATION_ENDPOINT_MISSING`、`SEQUENCE_REF_UNKNOWN`、`INDEX_COLUMN_UNKNOWN`、
   `API_SPEC_MISSING`、`TABLE_PBC_MISSING`。

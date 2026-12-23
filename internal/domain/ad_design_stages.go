@@ -46,10 +46,11 @@ const (
 	CodePBCAggregateMissing      = "PBC_AGGREGATE_MISSING"
 	CodeStateTransitionRuleEmpty = "STATE_TRANSITION_RULE_MISSING"
 	CodeInvariantRuleEmpty       = "INVARIANT_RULE_MISSING"
-	// 以下两条是 D 阶段的确定性判据：接口没有方向、方向与消费方语义错配、表与聚合不同域。
-	CodeAPIDirectionMissing  = "API_DIRECTION_MISSING"
-	CodeAPIDirectionMismatch = "API_DIRECTION_MISMATCH"
-	CodeTablePBCMismatch     = "TABLE_PBC_MISMATCH"
+	// 以下三条是 D 阶段的接口确定性判据：接口没有方向、方向与消费方语义错配、多聚合 PBC 南北向接口明显不足。
+	CodeAPIDirectionMissing      = "API_DIRECTION_MISSING"
+	CodeAPIDirectionMismatch     = "API_DIRECTION_MISMATCH"
+	CodeAPINorthSouthCoverageLow = "API_NORTH_SOUTH_COVERAGE_LOW"
+	CodeTablePBCMismatch         = "TABLE_PBC_MISMATCH"
 	// CodeAPISpecMissing 表示接口没有对应的 apiSpecs 归属记录（同接口键）。
 	CodeAPISpecMissing = "API_SPEC_MISSING"
 	// CodeTablePBCMissing 表示拥有聚合的 PBC 没有任何物理表。
@@ -584,6 +585,53 @@ func adValidateStageD(c ADContract) []DesignIssue {
 			Text:     fmt.Sprintf("接口 %s 没有对应的 apiSpecs 归属记录", key),
 			Hint:     "apiSpecs 必须与 apis 一一对应（同一接口键、同方向、归属 PBC/组件一致、消费方列全）", Refs: idRef(a.ID),
 		})
+	}
+	// 多聚合 PBC 南北向接口覆盖下限（#IL5BHL）：避免阶段 D 把 4-5 个聚合的 PBC 压成 1 条笼统接口。
+	// 2 个聚合至少 2 条 north_south，3 个聚合至少 2 条，N≥4 个聚合至少 N-1 条（留给纯后端聚合 1 条弹性）。
+	compPBC := map[string]string{}
+	for _, cmp := range c.Components {
+		if id := strings.TrimSpace(cmp.ID); id != "" && strings.TrimSpace(cmp.OwnerPBCID) != "" {
+			compPBC[id] = strings.TrimSpace(cmp.OwnerPBCID)
+		}
+	}
+	pbcAggCount := map[string]int{}
+	for _, a := range c.Aggregates {
+		if p := strings.TrimSpace(a.PBCID); p != "" {
+			pbcAggCount[p]++
+		}
+	}
+	pbcNSCount := map[string]int{}
+	for _, a := range c.APIs {
+		if strings.TrimSpace(a.Direction) != ADAPIDirectionNorthSouth {
+			continue
+		}
+		p := strings.TrimSpace(a.ProviderPBCID)
+		if p == "" {
+			p = compPBC[strings.TrimSpace(a.ProviderComponentID)]
+		}
+		if p != "" {
+			pbcNSCount[p]++
+		}
+	}
+	for i, p := range c.PBCs {
+		id := strings.TrimSpace(p.ID)
+		aggN := pbcAggCount[id]
+		if id == "" || aggN < 2 {
+			continue
+		}
+		minNS := aggN - 1
+		if minNS < 2 {
+			minNS = 2
+		}
+		if gotNS := pbcNSCount[id]; gotNS < minNS {
+			out = append(out, DesignIssue{
+				Code: CodeAPINorthSouthCoverageLow, Path: fmt.Sprintf("pbcs[%d]", i),
+				Severity: ADSeverityBlock,
+				Text:     fmt.Sprintf("PBC %s《%s》拥有 %d 个业务聚合，但仅登记了 %d 条南北向接口（至少需 %d 条）", id, strings.TrimSpace(p.Name), aggN, gotNS, minNS),
+				Hint:     "按每个业务聚合拆出面向端/角色的核心写命令接口与关键查询 GET 接口（并同步补全对应的 apiSpecs），避免把多个聚合压成 1 条笼统接口",
+				Refs:     idRef(id),
+			})
+		}
 	}
 	// 物理表覆盖：拥有聚合的 PBC 至少要有一张表，否则数据所有权没有落点。
 	// 不对「仅建了 datastore 但阶段 C 没有任何聚合」的存量快照强行报缺表：

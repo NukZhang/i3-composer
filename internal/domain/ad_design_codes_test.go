@@ -117,6 +117,18 @@ func TestStageAndConceptCodesHaveNegativeCases(t *testing.T) {
 				return ValidateADDesignStage(ADDesignStageD, c)
 			}(),
 		},
+		{
+			name: "多聚合 PBC 南北向接口明显不足", code: CodeAPINorthSouthCoverageLow, path: "pbcs[0]",
+			issues: func() []DesignIssue {
+				c := cleanDesign()
+				c.Aggregates = append(c.Aggregates,
+					ADAggregate{ID: "AGG-002", Name: "设备台账", Root: "设备", PBCID: "PBC-001", Entities: []ADAggregateEntity{{ID: "ENT-002", Name: "设备"}}},
+					ADAggregate{ID: "AGG-003", Name: "运行告警", Root: "告警", PBCID: "PBC-001", Entities: []ADAggregateEntity{{ID: "ENT-003", Name: "告警"}}},
+				)
+				// cleanDesign() 只有 1 条 north_south 接口，面对 3 个聚合必须触发 API_NORTH_SOUTH_COVERAGE_LOW。
+				return ValidateADDesignStage(ADDesignStageD, c)
+			}(),
+		},
 	})
 }
 

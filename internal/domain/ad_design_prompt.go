@@ -129,7 +129,7 @@ func adDesignStageInstruction(stage string) string {
 	case ADDesignStageD:
 		return `本阶段任务：
 1. 为每个 PBC 给出独立服务组件（components，必须写 ownerPbcId）与数据存储/中间件（datastores / middleware，必须有主）；
-   每个 PBC 至少有一条对外接口或事件；外部后端系统集成（如主数据同步、网关上报）也要有对应的东西向接口或事件。
+   每个拥有业务聚合（aggregates）的 PBC 必须按聚合与命令系统性拆出完整的南北向（north_south）接口（覆盖核心写命令与关键查询 GET，严禁把多聚合压成 1 条笼统接口）；外部后端系统集成（如主数据同步、网关上报）也要有对应的东西向接口或事件。
 2. 接口（apis）必须严格区分方向：南北向（north_south）仅限用户端 / 门户 / 工作台 / 移动端 / 角色访问 PBC 服务端的契约；
    东西向（east_west）覆盖服务端之间的交互与系统集成，包括 PBC 间调用及外部后端系统集成（如 SAP/ERP/OA/财务系统主数据同步、边缘采集网关推送与回调等），严禁将主数据同步或外部后端系统集成接口标为 north_south；
    接口路径保持稳定一致：优先遵循 BRD 中已给出的路径或术语约定，未指定时统一按「/api/v1/{小写复数资源名}」命名，并按 PBC ID 顺序（PBC-001 → PBC-002 → …）稳定排列 components / datastores / deployments / apis / tables；
@@ -146,12 +146,11 @@ func adDesignStageInstruction(stage string) string {
    中某条的主题，禁止引用未定义接口或事件。存在多角色/岗位分离流程（如复核、核算、审核、差异处理）时，pbcSequences
    必须按 BRD 角色逐步写出不同参与者与校验顺序，不得只写同一对参与者自调用。
 6. 输出必须是完整且体积受控的单个 JSON 对象，必须完整输出本阶段全部允许块（可空的块写 []），不得只输出部分块；
-   上一次真实调用因输出过长在 CLI 侧被截断、且模型有时只写核心 PBC，必须逐一覆盖全部 PBC（有多少个 PBC 就写多少条
-   components / datastores / deployments / tables，不得只写部分 PBC；apis 至少每个 PBC 1 条且与 apiSpecs 一一对应），
-   目标整个紧凑 JSON ≤ 28,000 字符（超出时优先精简说明、列、次要事件/时序，但必须保留全部 PBC 的表、接口与 apiSpecs）：
+   必须逐一覆盖全部 PBC（有多少个 PBC 就写多少条 components / datastores / deployments，每个拥有聚合的 PBC 覆盖全部聚合的表与南北向接口，且 apis 与 apiSpecs 一一对应），
+   目标整个紧凑 JSON ≤ 38,000 字符（超出时优先精简说明、次要列或次要事件，但必须保留全部 PBC 的表、完整南北向接口与 apiSpecs）：
    - 不写 meta/provenance/confidence/source/confirmedBy/confirmedAt 等可选元数据与长说明；responsibility/branch 等可选说明只写短语；
    - components/datastores/deployments 每个 PBC 1 条（只写 id/name/type/ownerPbcId/pbcId 等必要字段）；middleware 只写跨 PBC 共享的（≤6 条）；
-   - apis 每 PBC 至少 1 条关键 north_south（端/角色 → 服务）接口，跨 PBC 调用及外部后端系统集成（如主数据同步、网关上报）统一写 east_west（总计 ≤24 条）；request/response 各写一句不超过 20 字的短摘要；
+   - apis 必须按每个 PBC 的业务聚合系统性展开：每个业务聚合原则上至少拆出 2 条 north_south（端/角色 → 服务）接口（1 条核心写命令如创建/提交/审批/变更 + 1 条查询/台账/详情 GET，多聚合 PBC 通常产出 5–10 条 north_south 接口，严禁整域只写 1–2 条敷衍），跨 PBC 调用及外部后端系统集成（如主数据同步、网关上报）统一写 east_west（全系统合计 ≤42 条）；request/response 各写一句不超过 20 字的短摘要；
      errors 只给关键拒绝接口写 1–2 个码；apiSpecs 必须与 apis 一一对应（每个接口一条、同接口键同方向，总计与 apis 同数量）；
    - events/eventSpecs 写 8–12 条关键跨 PBC 事件（每个领域至少 1 条，订阅主题必须有同主题 pub 记录），写清生产者、消费者、方向与短载荷摘要；
    - tables 为每个拥有聚合的 PBC 至少写 1 张（aggregateId 必须指向同 PBC 的聚合，不得把表挂到其他 PBC 的聚合上；若历史快照中某 PBC 无聚合则不为其建表），每张列数 4–6（主键 id、租户/归属键、同 PBC 父表外键列如 <父表>_id、业务键与关键状态字段）；表内 constraints 写主键 +

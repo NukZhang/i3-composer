@@ -490,3 +490,36 @@ func TestValidateADDesignStageDBackendSystemMustBeEastWest(t *testing.T) {
 		t.Fatal("管理工作台误标为 east_west 应报 API_DIRECTION_MISMATCH")
 	}
 }
+
+// TestValidateADDesignStageDNorthSouthCoverage 验证多聚合 PBC 必须产出足够的南北向接口（#IL5BHL）。
+func TestValidateADDesignStageDNorthSouthCoverage(t *testing.T) {
+	c := cleanDesign()
+	c.Aggregates = append(c.Aggregates,
+		ADAggregate{ID: "AGG-002", Name: "设备资产", Root: "设备", PBCID: "PBC-001", Entities: []ADAggregateEntity{{ID: "ENT-002", Name: "设备"}}},
+		ADAggregate{ID: "AGG-003", Name: "物模型", Root: "物模型", PBCID: "PBC-001", Entities: []ADAggregateEntity{{ID: "ENT-003", Name: "物模型"}}},
+		ADAggregate{ID: "AGG-004", Name: "运行告警", Root: "告警", PBCID: "PBC-001", Entities: []ADAggregateEntity{{ID: "ENT-004", Name: "告警"}}},
+	)
+	hasLow := func(issues []DesignIssue) bool {
+		for _, is := range issues {
+			if is.Code == CodeAPINorthSouthCoverageLow {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasLow(ValidateADDesignStage(ADDesignStageD, c)) {
+		t.Fatal("4 个聚合仅 1 条南北向接口应报 API_NORTH_SOUTH_COVERAGE_LOW")
+	}
+	// 补齐至 3 条 north_south（4 聚合下限为 3）后通过。
+	c.APIs = append(c.APIs,
+		ADAPI{ID: "API-002", Name: "建档设备", Method: "POST", Path: "/api/v1/devices", Direction: ADAPIDirectionNorthSouth, ProviderPBCID: "PBC-001", ProviderComponentID: "CMP-001", Request: "设备信息", Response: "设备ID", Consumers: []string{"ACT-001"}},
+		ADAPI{ID: "API-003", Name: "查询运行告警", Method: "GET", Path: "/api/v1/alarms", Direction: ADAPIDirectionNorthSouth, ProviderPBCID: "PBC-001", ProviderComponentID: "CMP-001", Request: "筛选条件", Response: "告警列表", Consumers: []string{"ACT-001"}},
+	)
+	c.APISpecs = append(c.APISpecs,
+		ADAPISpec{ID: "ASPC-002", APIID: "POST /api/v1/devices", Direction: ADAPIDirectionNorthSouth, OwnerPBCID: "PBC-001", OwnerComponentID: "CMP-001", ConsumerPBCIDs: []string{"ACT-001"}},
+		ADAPISpec{ID: "ASPC-003", APIID: "GET /api/v1/alarms", Direction: ADAPIDirectionNorthSouth, OwnerPBCID: "PBC-001", OwnerComponentID: "CMP-001", ConsumerPBCIDs: []string{"ACT-001"}},
+	)
+	if hasLow(ValidateADDesignStage(ADDesignStageD, c)) {
+		t.Fatal("4 个聚合具备 3 条南北向接口不应再报覆盖不足")
+	}
+}

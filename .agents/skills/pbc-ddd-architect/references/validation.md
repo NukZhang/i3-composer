@@ -45,6 +45,7 @@
 | `CONCEPT_ORPHAN` | warn | 概念既不属于领域也不属于上下文 |
 | `API_DIRECTION_MISSING` | block | 接口没标方向 |
 | `API_DIRECTION_MISMATCH` | block | 南北向/东西向与消费方语义错配（主数据同步等外部后端系统须归东西向，端/角色须归南北向） |
+| `API_NORTH_SOUTH_COVERAGE_LOW` | block | 多聚合 PBC 的南北向接口数低于聚合覆盖下限（避免把多个聚合压成 1 条笼统接口） |
 | `TABLE_PBC_MISMATCH` | block | 表的 PBC 与它关联聚合的 PBC 不一致 |
 | `REQUIREMENT_UNCOVERED` | block | 需求没有用例或验收场景覆盖 |
 | `AT_SCENARIO_REQUIREMENT_MISSING` | block | 验收场景没有回指需求 |
