@@ -30,6 +30,7 @@ export const ICONS = {
   chat: 'M20 14a3 3 0 01-3 3H8l-4 4V6a3 3 0 013-3h10a3 3 0 013 3z',
   clock: 'M12 3a9 9 0 109 9 M12 7v5l3 2',
   edit: 'M12 20h9 M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z',
+  shield: 'M12 3l8 4v5c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V7z',
 };
 
 export function icon(name, size) {

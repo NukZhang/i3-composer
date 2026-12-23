@@ -115,6 +115,7 @@ type Server struct {
 	workerHistoryMu       sync.Mutex // 保护平台员工历史回溯 5s 轻量缓存
 	workerHistoryCache    *workerHistoryCacheEntry
 	workerPersistWG       sync.WaitGroup // 追踪平台员工执行记录异步落账协程
+	opsMu                 sync.Mutex     // 串行化运营权限矩阵与成员管理写入（Gitee #IL2RJ6）
 
 	// canarySleep 是分批放量的批间等待。生产走真实计时；单测注入它来观测
 	// 「上一批过完健康门禁之后才等，等到才起下一批」，不靠真实睡眠断言顺序（#IL2RJ2）。
@@ -394,6 +395,14 @@ func (s *Server) Handler() http.Handler {
 	// 跨环境汇总与晋级（#IL2RJ0）：发布是「构建」链路的最后一环，入口仍在编排页。
 	m.HandleFunc("GET /api/projects/{id}/release-envs", s.wrap(s.releaseEnvs))
 	m.HandleFunc("POST /api/projects/{id}/orch/advance", s.wrap(s.advance))
+	// 运营入口（Gitee #IL2RJ6）：发布概况、PPC 单元视图、成员与角色、权限矩阵、高风险生产发布单独授权与配置变更审计。
+	m.HandleFunc("GET /api/projects/{id}/ops", s.wrap(s.projectOps))
+	m.HandleFunc("GET /api/ops/permissions", s.wrap(s.opsPermissions))
+	m.HandleFunc("PUT /api/ops/permissions/roles/{role}", s.wrap(s.updateOpsRolePolicy))
+	m.HandleFunc("POST /api/ops/permissions/prod-release", s.wrap(s.grantProdRelease))
+	m.HandleFunc("POST /api/ops/permissions/prod-release/revoke", s.wrap(s.revokeProdRelease))
+	m.HandleFunc("POST /api/ops/members", s.wrap(s.upsertOpsMember))
+	m.HandleFunc("DELETE /api/ops/members/{id}", s.wrap(s.removeOpsMember))
 	m.HandleFunc("GET /api/agents", s.wrap(s.agents))
 	m.HandleFunc("GET /api/agents/{id}", s.wrap(s.agent))
 	m.HandleFunc("POST /api/agents/{id}/work", s.wrap(s.workerRun))
@@ -489,10 +498,11 @@ func (s *Server) Handler() http.Handler {
 
 // 请求上下文。
 type reqCtx struct {
-	Role   Role
-	Signed bool
-	PBC    string
-	ItemID string
+	Role        Role
+	Signed      bool
+	PBC         string
+	ItemID      string
+	AllowedActs []Act // 来自 ops 账本权限矩阵投影（nil 表示未注入，回落默认 workbenchActs）
 
 	// units 是一次请求里已经读出来的单元登记。同一请求里「登记 + 单元事实」这类
 	// 组合读取有好几处（权限、作用域、状态），登记账本每页几百条事实，
@@ -549,80 +559,92 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 			return
 		}
 		ctx := reqCtx{Role: role, Signed: signed, PBC: pbc, ItemID: id}
+		if signed && s.Log != nil {
+			acts, err := s.effectiveActsForRole(r.Context(), role)
+			if err != nil {
+				s.writeWrapError(w, r, role, err)
+				return
+			}
+			ctx.AllowedActs = acts
+		}
 		err := s.checkRouteWorkspaceAccess(r, &ctx)
 		if err == nil {
 			err = h(w, r, ctx)
 		}
 		if err != nil {
-			// sidecar 失联不是「服务写错了」，是「现在读不到账本」（#55）：
-			// 回 503 + retryable，客户端据此保留上一份投影、稍后自动重试，
-			// 而不是把 500 当成账本坏了把页面清空。
-			if errors.Is(err, dapr.ErrDown) {
-				slog.Warn("bff", "path", r.URL.Path, "degraded", "dapr", "err", err)
-				w.Header().Set("Retry-After", "2")
-				writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-					"error":     dapr.FailHint(err),
-					"detail":    err.Error(),
-					"retryable": true,
-					"degraded":  "dapr",
-				})
-				return
-			}
-			code := http.StatusInternalServerError
-			if errors.Is(err, store.ErrAppendBusy) || errors.Is(err, store.ErrSnapshotChanged) ||
-				errors.Is(err, errSpecConflict) || errors.Is(err, wf.ErrOrdinaryStartConflict) || errors.Is(err, dapr.ErrConflict) {
-				// 写入没成是「这会儿并发太高」，不是「账本坏了」，更不是「不存在」（#41）。
-				code = http.StatusConflict
-			} else if errors.Is(err, ErrForbidden) {
-				code = http.StatusForbidden
-			} else if errors.Is(err, errItemIdempotencyConflict) {
-				code = http.StatusConflict
-			} else if errors.Is(err, errRepoBaselineSource) {
-				code = http.StatusBadGateway
-			} else if errors.Is(err, errBadRequest) {
-				code = http.StatusBadRequest
-			} else if errors.Is(err, errNotFound) {
-				code = http.StatusNotFound
-			} else if errors.Is(err, errTooLarge) {
-				code = http.StatusRequestEntityTooLarge
-			} else if errors.Is(err, errModelNotAllowed) {
-				// 白名单外的模型是可由页面纠正的选择错误（Gitee #IL2D3K）：回 422 与稳定错误码，
-				// 而不是混进「请求不合法」的 400。
-				code = http.StatusUnprocessableEntity
-			} else if errors.Is(err, errAppendBusy) {
-				code = http.StatusConflict
-			} else if errors.Is(err, errUnitRegistrationChanged) {
-				code = http.StatusConflict
-			} else if errors.Is(err, errAgentSessionUnavailable) {
-				// 「这个 Agent 现在不能直接对话」是可纠正的选择问题（模型未接入/已停用），
-				// 回 409 与稳定错误码，比混进 500 更能说清该换一位还是先去启用（Gitee #IL2RJ3）。
-				code = http.StatusConflict
-			} else if errors.Is(err, errPrototypeRendererUnavailable) {
-				code = http.StatusServiceUnavailable
-			} else if errors.Is(err, errPrototypeSnapshotFailed) {
-				code = http.StatusUnprocessableEntity
-			} else if errors.Is(err, ErrUnitsLoadTimeout) {
-				// 登记账本读太久：这是「这会儿读不到」，不是「请求写错了」（#161）。
-				// 客户端据此保留上一份投影、稍后重试。
-				code = http.StatusServiceUnavailable
-			}
-			slog.Warn("bff", "path", r.URL.Path, "role", role, "err", err)
-			body := map[string]any{"error": err.Error()}
-			// 会话入队把具体原因包在哨兵错误外面（哪一条附件、为什么），这里只回剥掉哨兵前缀的正文，
-			// 否则用户只看到「请求内容超限」四个字，不知道该删哪份附件。
-			if detail, ok := attachmentRejectionDetail(err); ok {
-				body["error"] = detail
-			}
-			if errors.Is(err, errModelNotAllowed) {
-				body["code"] = "MODEL_NOT_ALLOWED"
-			}
-			// 冲突与「登记读超时」都可以刷新后重试；503 里其它原因（渲染器不可用）不承诺重试。
-			if code == http.StatusConflict || errors.Is(err, ErrUnitsLoadTimeout) {
-				body["retryable"] = true
-			}
-			writeJSON(w, code, body)
+			s.writeWrapError(w, r, role, err)
 		}
 	}
+}
+
+func (s *Server) writeWrapError(w http.ResponseWriter, r *http.Request, role Role, err error) {
+	// sidecar 失联不是「服务写错了」，是「现在读不到账本」（#55）：
+	// 回 503 + retryable，客户端据此保留上一份投影、稍后自动重试，
+	// 而不是把 500 当成账本坏了把页面清空。
+	if errors.Is(err, dapr.ErrDown) {
+		slog.Warn("bff", "path", r.URL.Path, "degraded", "dapr", "err", err)
+		w.Header().Set("Retry-After", "2")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error":     dapr.FailHint(err),
+			"detail":    err.Error(),
+			"retryable": true,
+			"degraded":  "dapr",
+		})
+		return
+	}
+	code := http.StatusInternalServerError
+	if errors.Is(err, store.ErrAppendBusy) || errors.Is(err, store.ErrSnapshotChanged) ||
+		errors.Is(err, errSpecConflict) || errors.Is(err, wf.ErrOrdinaryStartConflict) || errors.Is(err, dapr.ErrConflict) {
+		// 写入没成是「这会儿并发太高」，不是「账本坏了」，更不是「不存在」（#41）。
+		code = http.StatusConflict
+	} else if errors.Is(err, ErrForbidden) {
+		code = http.StatusForbidden
+	} else if errors.Is(err, errItemIdempotencyConflict) {
+		code = http.StatusConflict
+	} else if errors.Is(err, errRepoBaselineSource) {
+		code = http.StatusBadGateway
+	} else if errors.Is(err, errBadRequest) {
+		code = http.StatusBadRequest
+	} else if errors.Is(err, errNotFound) {
+		code = http.StatusNotFound
+	} else if errors.Is(err, errTooLarge) {
+		code = http.StatusRequestEntityTooLarge
+	} else if errors.Is(err, errModelNotAllowed) {
+		// 白名单外的模型是可由页面纠正的选择错误（Gitee #IL2D3K）：回 422 与稳定错误码，
+		// 而不是混进「请求不合法」的 400。
+		code = http.StatusUnprocessableEntity
+	} else if errors.Is(err, errAppendBusy) {
+		code = http.StatusConflict
+	} else if errors.Is(err, errUnitRegistrationChanged) {
+		code = http.StatusConflict
+	} else if errors.Is(err, errAgentSessionUnavailable) {
+		// 「这个 Agent 现在不能直接对话」是可纠正的选择问题（模型未接入/已停用），
+		// 回 409 与稳定错误码，比混进 500 更能说清该换一位还是先去启用（Gitee #IL2RJ3）。
+		code = http.StatusConflict
+	} else if errors.Is(err, errPrototypeRendererUnavailable) {
+		code = http.StatusServiceUnavailable
+	} else if errors.Is(err, errPrototypeSnapshotFailed) {
+		code = http.StatusUnprocessableEntity
+	} else if errors.Is(err, ErrUnitsLoadTimeout) {
+		// 登记账本读太久：这是「这会儿读不到」，不是「请求写错了」（#161）。
+		// 客户端据此保留上一份投影、稍后重试。
+		code = http.StatusServiceUnavailable
+	}
+	slog.Warn("bff", "path", r.URL.Path, "role", role, "err", err)
+	body := map[string]any{"error": err.Error()}
+	// 会话入队把具体原因包在哨兵错误外面（哪一条附件、为什么），这里只回剥掉哨兵前缀的正文，
+	// 否则用户只看到「请求内容超限」四个字，不知道该删哪份附件。
+	if detail, ok := attachmentRejectionDetail(err); ok {
+		body["error"] = detail
+	}
+	if errors.Is(err, errModelNotAllowed) {
+		body["code"] = "MODEL_NOT_ALLOWED"
+	}
+	// 冲突与「登记读超时」都可以刷新后重试；503 里其它原因（渲染器不可用）不承诺重试。
+	if code == http.StatusConflict || errors.Is(err, ErrUnitsLoadTimeout) {
+		body["retryable"] = true
+	}
+	writeJSON(w, code, body)
 }
 
 var (
@@ -1272,8 +1294,16 @@ func (s *Server) setRole(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if !nr.Valid() {
 		return fmt.Errorf("%w：未知角色 %q", errBadRequest, in.Role)
 	}
+	acts := workbenchActs
+	if s.Log != nil {
+		var err error
+		acts, err = s.effectiveActsForRole(r.Context(), nr)
+		if err != nil {
+			return err
+		}
+	}
 	s.Sess.Issue(w, nr)
-	writeJSON(w, http.StatusOK, map[string]any{"role": nr, "name": roleNames[nr], "acts": workbenchActs, "signed": true})
+	writeJSON(w, http.StatusOK, map[string]any{"role": nr, "name": roleNames[nr], "acts": acts, "signed": true})
 	return nil
 }
 

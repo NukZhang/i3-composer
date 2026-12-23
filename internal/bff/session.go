@@ -65,7 +65,87 @@ const (
 	// 所以「Agent 无法写入生效规则」不是靠接口层的 if，而是权限表里根本没有这一项。
 	ActRuleActivate Act = "activateRule"
 	ActRuleRollback Act = "rollbackRule"
+	// ActProdRelease 是高风险「生产环境发布」动作（Gitee #IL2RJ6）。
+	// 它刻意不放进 workbenchActs 与 guestActs：必须由 SA 通过独立授权入口授予并落账，
+	// 未授权时接口直接 403 且不产生任何账本事实。
+	ActProdRelease Act = "prodRelease"
 )
+
+// allRoles 是工作台固定四个角色，顺序与前端顶栏保持一致。
+var allRoles = []Role{RoleBA, RolePA, RoleDA, RoleSA}
+
+// ActMeta 是权限矩阵与前端展示共用的动作目录条目（单一数据源，前端不另写硬编码表）。
+type ActMeta struct {
+	Act            Act    `json:"act"`
+	Label          string `json:"label"`
+	Group          string `json:"group"`
+	HighRisk       bool   `json:"highRisk"`
+	ProtectedForSA bool   `json:"protectedForSA"`
+}
+
+var actCatalog = []ActMeta{
+	{Act: ActView, Label: "查看投影与只读视图", Group: "基础访问", ProtectedForSA: true},
+	{Act: ActBrd, Label: "BRD 编辑与确认", Group: "需求与方案"},
+	{Act: ActPrd, Label: "PRD 方案编辑", Group: "需求与方案"},
+	{Act: ActPbc, Label: "项目、单元与蓝图管理", Group: "需求与方案"},
+	{Act: ActStore, Label: "架构设计与模型保存", Group: "需求与方案"},
+	{Act: ActBacklog, Label: "需求池建单与编辑", Group: "需求与方案"},
+	{Act: ActBacklogLock, Label: "锁定 Backlog 输入", Group: "需求与方案"},
+	{Act: ActBacklogGenerate, Label: "生成 Backlog 草稿", Group: "需求与方案"},
+	{Act: ActBacklogRun, Label: "发起 Backlog 批次执行", Group: "需求与方案"},
+	{Act: ActAnswerBacklogConflict, Label: "答复口径待确认项", Group: "需求与方案"},
+	{Act: ActAcceptProto, Label: "原型与 AD 验收确认", Group: "构建与验收"},
+	{Act: ActAcceptAT, Label: "真人验收与缺陷判定", Group: "构建与验收"},
+	{Act: ActBuild, Label: "发起构建与代码执行", Group: "构建与验收"},
+	{Act: ActTest, Label: "执行测试与预审", Group: "构建与验收"},
+	{Act: ActTag, Label: "打 tag 与非生产发布编排", Group: "交付与发布"},
+	{Act: ActDeploy, Label: "运行部署与 Agent 放量", Group: "交付与发布"},
+	{Act: ActConfig, Label: "平台配置与权限管理", Group: "平台与治理", ProtectedForSA: true},
+	{Act: ActSessionRead, Label: "读取协作会话", Group: "平台与治理"},
+	{Act: ActSessionSend, Label: "发送协作消息", Group: "平台与治理"},
+	{Act: ActDecide, Label: "L2 关键拍板决策", Group: "平台与治理"},
+	{Act: ActRulePropose, Label: "提出经验规则候选", Group: "平台与治理"},
+	{Act: ActRuleActivate, Label: "审核生效经验规则", Group: "平台与治理"},
+	{Act: ActRuleRollback, Label: "回滚经验规则", Group: "平台与治理"},
+	{Act: ActProdRelease, Label: "生产环境发布（需单独授权）", Group: "高风险动作", HighRisk: true},
+}
+
+func defaultRoleActsMap() map[string][]string {
+	base := make([]string, len(workbenchActs))
+	for i, a := range workbenchActs {
+		base[i] = string(a)
+	}
+	out := make(map[string][]string, len(allRoles))
+	for _, r := range allRoles {
+		out[string(r)] = slices.Clone(base)
+	}
+	return out
+}
+
+func isStandardAct(a Act) bool {
+	return slices.Contains(workbenchActs, a)
+}
+
+func isProtectedForSA(a Act) bool {
+	return a == ActConfig || a == ActView
+}
+
+func stringsToActs(list []string) []Act {
+	seen := make(map[Act]struct{}, len(list))
+	for _, raw := range list {
+		a := Act(strings.TrimSpace(raw))
+		if isStandardAct(a) {
+			seen[a] = struct{}{}
+		}
+	}
+	out := make([]Act, 0, len(seen))
+	for _, a := range workbenchActs {
+		if _, ok := seen[a]; ok {
+			out = append(out, a)
+		}
+	}
+	return out
+}
 
 // 签发会话后统一开放工作台操作，角色仍用于待办视角和账本归因。
 var workbenchActs = []Act{
@@ -145,10 +225,15 @@ func (s *Sessions) sign(v string) string {
 var ErrForbidden = errors.New("权限不足")
 
 func (c reqCtx) acts() []Act {
-	if c.Signed {
-		return workbenchActs
+	if !c.Signed {
+		return guestActs
 	}
-	return guestActs
+	// AllowedActs 由 Server.wrap 按账本权限矩阵投影注入；
+	// 直接构造 reqCtx 的轻量单测若未注入（nil），回落到默认工作台动作集。
+	if c.AllowedActs != nil {
+		return c.AllowedActs
+	}
+	return workbenchActs
 }
 
 func (c reqCtx) can(act Act) bool { return slices.Contains(c.acts(), act) }

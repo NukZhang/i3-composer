@@ -604,6 +604,26 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body || {}),
     }),
+  // 运营入口（Gitee #IL2RJ6）：项目发布概况、PPC 单元视图、成员角色与权限矩阵、生产发布单独授权、配置变更审计。
+  projectOps: (proj, signal) =>
+    request('/api/projects/' + encodeURIComponent(proj) + '/ops', { signal, cache: 'no-store' }),
+  opsPermissions: (proj, signal) =>
+    request('/api/ops/permissions' + (proj ? '?proj=' + encodeURIComponent(proj) : ''), { signal, cache: 'no-store' }),
+  updateOpsRolePolicy: (role, body) =>
+    request('/api/ops/permissions/roles/' + encodeURIComponent(role), {
+      method: 'PUT',
+      body: JSON.stringify(body || {}),
+    }),
+  grantProdRelease: (body) =>
+    request('/api/ops/permissions/prod-release', postJSON(body || {})),
+  revokeProdRelease: (body) =>
+    request('/api/ops/permissions/prod-release/revoke', postJSON(body || {})),
+  upsertOpsMember: (body) =>
+    request('/api/ops/members', postJSON(body || {})),
+  removeOpsMember: (id, reason) =>
+    request('/api/ops/members/' + encodeURIComponent(id) + (reason ? '?reason=' + encodeURIComponent(reason) : ''), {
+      method: 'DELETE',
+    }),
   saveBRD: (text, note, proj) => request('/api/brd' + (proj ? '?proj=' + encodeURIComponent(proj) : ''), { method: 'POST', body: JSON.stringify({ text, note }) }),
   agentEval: (id, body) =>
     request('/api/agents/' + encodeURIComponent(id) + '/eval', { method: 'POST', body: JSON.stringify(body) }),

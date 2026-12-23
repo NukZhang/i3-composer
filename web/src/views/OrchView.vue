@@ -16,6 +16,7 @@ import { icon } from '../icons.js';
 import { releaseHint } from '../blueprint.js';
 import { canaryBatchLabel, canaryBatchLines, canaryPlanFromPercents, canarySummary, canaryTargetBlocked } from '../canary.js';
 import { batchLiveDisplay, batchStatusDisplay, envHealthDisplay, envStatusDisplay } from '../releaseDisplay.js';
+import { advanceProdGateState, prodReleaseGateState } from '../opsPortal.js';
 
 const data = ref(null);
 const sel = ref({});
@@ -116,7 +117,7 @@ async function load() {
   await loadEnvs();
 }
 watch(
-  () => [S.projId, S.view, S.tick],
+  () => [S.projId, S.view, S.tick, S.role],
   () => {
     if (S.view === 'orch') load();
   },
@@ -172,6 +173,12 @@ watch([canaryTargetDisabled, env], () => {
 });
 
 const canRelease = computed(() => selected.value.length > 0 && blocked.value.length === 0 && !remoteMixed.value);
+// 生产发布高风险单独授权（Gitee #IL2RJ6）：结论由服务端 GET /api/projects/{id}/orch 下发，
+// 未授权时禁用发布与晋级到生产的按钮并写明原因，不让用户在本地猜测。
+const prodGate = computed(() => prodReleaseGateState(env.value, data.value?.prodReleaseAuth));
+function advanceProdGate(b) {
+  return advanceProdGateState(advanceTo(b), data.value?.prodReleaseAuth);
+}
 
 // 蓝图给的发布顺序与阻断结论（#IL2RJ5）。判定在服务端（domain 纯函数），
 // 这里只换一句话展示：有环或依赖的单元没上线就阻止这一批；缺证据只写「判不了」，不拦。
@@ -254,7 +261,7 @@ function selectKinds() {
 }
 
 async function doRelease() {
-  if (!canRelease.value || blueprintBlocked.value || canaryError.value) return;
+  if (!canRelease.value || blueprintBlocked.value || canaryError.value || prodGate.value.blocked) return;
   preview.value = false;
   busy.value = true;
   try {
@@ -567,9 +574,23 @@ async function rollback(b) {
           {{ u.name }}
           <span class="muted">{{ u.ready ? (u.tag) : (u.reason || '未就绪') }}</span>
         </div>
-        <button class="btn primary" style="width: 100%; margin-top: 10px" :disabled="!canRelease || blueprintBlocked || !!canaryError || !can('tag') || busy" @click="preview = true">
+        <button
+          class="btn primary"
+          style="width: 100%; margin-top: 10px"
+          data-testid="orch-release-btn"
+          :disabled="!canRelease || blueprintBlocked || !!canaryError || !can('tag') || prodGate.blocked || busy"
+          :title="prodGate.blocked ? prodGate.reason : ''"
+          @click="preview = true"
+        >
           <span v-html="icon('cloud', 12)" /> 发布本批次（{{ selected.length }} 个单元）
         </button>
+        <div v-if="prodGate.blocked" class="orch-prod-blocked small" data-testid="orch-prod-auth-blocked">
+          <div>{{ prodGate.reason }}</div>
+          <button type="button" class="btn tiny" style="margin-top: 5px" @click="S.view = 'ops'">前往运营页授权</button>
+        </div>
+        <div v-else-if="prodGate.grantSummary" class="small" style="margin-top: 6px; color: var(--ok)" data-testid="orch-prod-auth-ok">
+          {{ prodGate.grantSummary }}
+        </div>
         <div v-if="!selected.length" class="small muted" style="margin-top: 6px">一个单元都没勾。</div>
         <div v-else-if="blueprintBlocked" class="small" style="margin-top: 6px; color:var(--err-2)">
           蓝图不允许这样发：先按上面的提示拆环，或先把依赖的单元发上线。
@@ -645,11 +666,15 @@ async function rollback(b) {
         <button
           v-if="can('tag') && advanceTo(b)"
           class="btn small"
-          :disabled="busy || advancing === b.id"
+          :disabled="busy || advancing === b.id || advanceProdGate(b).blocked"
+          :title="advanceProdGate(b).blocked ? advanceProdGate(b).reason : ''"
           data-testid="advance-batch"
           @click="doAdvance(b, advanceTo(b))"
         >{{ advancing === b.id ? '晋级中…' : '晋级到 ' + advanceTo(b) }}</button>
-        <span v-else-if="can('tag')" class="small muted">{{ advanceBlocked(b) }}</span>
+        <span v-if="can('tag') && advanceTo(b) && advanceProdGate(b).blocked" class="small" style="color: var(--warn-2)" data-testid="advance-prod-blocked-reason">
+          {{ advanceProdGate(b).reason }}
+        </span>
+        <span v-else-if="can('tag') && !advanceTo(b)" class="small muted">{{ advanceBlocked(b) }}</span>
         <button class="btn small" v-if="canRollback(b) && can('tag')" :disabled="busy" @click="rollback(b)">整批回滚</button>
       </div>
     </div>
@@ -681,7 +706,7 @@ async function rollback(b) {
         </div>
         <div class="row" style="gap: 6px; margin-top: 12px; justify-content: flex-end">
           <button class="btn small" @click="preview = false">取消</button>
-          <button class="btn small primary" :disabled="busy" @click="doRelease">发布</button>
+          <button class="btn small primary" :disabled="busy || prodGate.blocked" @click="doRelease">发布</button>
         </div>
       </div>
     </div>
@@ -747,5 +772,14 @@ async function rollback(b) {
 /* 历史批次的逐批结果：一行一批，窄屏自动折行。 */
 .canary-lines { display: flex; flex-wrap: wrap; gap: 4px 10px; flex: 1 0 100%; padding-left: 2px; }
 .canary-plan { border: 1px solid var(--line-i); border-radius: 7px; padding: 6px 9px; margin-bottom: 8px; background: var(--bg-el); }
+.orch-prod-blocked {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line-warn2);
+  background: var(--bg-warn-soft);
+  color: var(--warn-2);
+  line-height: 1.55;
+}
 .mbox-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 50; }
 </style>

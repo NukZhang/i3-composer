@@ -343,6 +343,8 @@ func TestGiteeReviewCurrentReceiptAndActiveProjectGate(t *testing.T) {
 				t.Errorf("refresh: %d %v", resp.StatusCode, body)
 			}
 			if want == "unknown" {
+				// 生产发布需先获得单独授权（#IL2RJ6），本用例测试授权之后的评审状态门禁。
+				grantProdReleaseForTest(t, h.st, RoleSA, giteeReviewProject)
 				resp, body = h.do(t, http.MethodPost, "/api/projects/"+giteeReviewProject+"/orch/release", map[string]any{
 					"env": "生产", "units": []string{giteeReviewUnit},
 				}, RoleSA)

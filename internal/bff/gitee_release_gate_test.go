@@ -50,6 +50,10 @@ func TestGiteeReleaseGateAtOriginalEndpoint(t *testing.T) {
 			appendReleaseReviewFact(t, h.st, unit, store.FactTagCreated, map[string]string{
 				"tag": tag, "commit": commit, "treeSha": treeSHA, "digest": digest,
 			})
+			if tc.env == "生产" {
+				// 生产发布需先获得单独授权（#IL2RJ6），本用例测试授权之后的 Gitee 评审门禁。
+				grantProdReleaseForTest(t, h.st, RoleSA, project)
+			}
 
 			var platformCalls atomic.Int32
 			old := scmHTTPClient

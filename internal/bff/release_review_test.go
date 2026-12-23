@@ -31,6 +31,8 @@ func TestReleaseGitReviewRequiredBeforeBatch(t *testing.T) {
 	appendReleaseReviewFact(t, h.st, "svc", store.FactTagCreated, map[string]string{
 		"tag": "v1.0.0", "commit": "1.0.1", "digest": "sha256:fixture",
 	})
+	// 生产发布需先获得单独授权（#IL2RJ6），本用例测试授权之后的 Git 评审前置门禁。
+	grantProdReleaseForTest(t, h.st, RoleSA, "p1")
 
 	resp, body := h.do(t, http.MethodPost, "/api/projects/p1/orch/release", map[string]any{
 		"env": "生产", "units": []string{"svc"},
@@ -122,6 +124,8 @@ func TestReleaseGitReviewChecksLiveEvidence(t *testing.T) {
 				t.Helper()
 				appendReleaseReviewFact(t, h.st, stream, kind, payload)
 			}
+			// 生产发布需先获得单独授权（#IL2RJ6）；仅给已签名的 SA 预置授权，unsigned 用例仍走未签名 403。
+			grantProdReleaseForTest(t, h.st, RoleSA, "")
 
 			var requests, reads atomic.Int32
 			repo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

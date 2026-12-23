@@ -36,6 +36,7 @@ import TechView from './views/TechView.vue';
 import ConfigView from './views/ConfigView.vue';
 import TraceView from './views/TraceView.vue';
 import BlueprintView from './views/BlueprintView.vue';
+import OpsView from './views/OpsView.vue';
 import AddProjectModal from './components/AddProjectModal.vue';
 import BacklogRunVerification from './views/BacklogRunVerification.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
@@ -64,6 +65,8 @@ const VIEWS = {
   // 蓝图（#IL2RJ5）：顶栏与侧栏的「蓝图」都进这一页。它不是第五个阶段，
   // 而是项目级的一张图：单元清单 + 接口/事件 + 单元之间的依赖。
   blueprint: BlueprintView,
+  // 运营（#IL2RJ6）：发布概况、PPC 单元视图、成员角色与权限矩阵、高风险生产发布单独授权与配置变更审计。
+  ops: OpsView,
 };
 
 const current = computed(() => VIEWS[S.view] || ProjectsView);
@@ -318,8 +321,9 @@ onUnmounted(() => {
     <nav class="mods">
       <!-- 蓝图不再锁死（#IL2RJ5）：它就是项目级的那张图，与侧栏同一个视图。 -->
       <button class="mod" :class="{ active: S.view === 'blueprint' }" @click="S.view = 'blueprint'">蓝图</button>
-      <button class="mod active">构建</button>
-      <button class="mod lock" @click="grayModule('运营')">运营</button>
+      <button class="mod" :class="{ active: S.view !== 'blueprint' && S.view !== 'ops' }" @click="S.view = S.pbcId ? 'plan' : 'projects'">构建</button>
+      <!-- 运营不再锁死（#IL2RJ6）：进入统一运营入口（发布概况 + 权限矩阵 + 配置审计 + ITSM 留位）。 -->
+      <button class="mod" :class="{ active: S.view === 'ops' }" data-testid="topbar-ops" @click="S.view = 'ops'">运营</button>
       <button class="mod lock" @click="grayModule('配置')">配置</button>
     </nav>
     <div class="spacer"></div>

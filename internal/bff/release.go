@@ -299,6 +299,9 @@ type orchView struct {
 	// 判定在 domain.PlanBlueprintRelease 里做，页面只展示；带 ?units= 时按那一组
 	// 勾选算，不带时按「本项目的全部单元一起发」算——编排页的默认勾选就是全选。
 	Blueprint *domain.BlueprintRelease `json:"blueprint,omitempty"`
+	// ProdReleaseAuth 是当前角色对本项目「生产发布」的单独授权判定（Gitee #IL2RJ6）。
+	// 前端据此禁用生产发布按钮并给出服务端原文原因，绝不在本地猜测。
+	ProdReleaseAuth *opsProdReleaseDecision `json:"prodReleaseAuth,omitempty"`
 }
 
 // orch 是项目级发布编排的读接口：编排链上的单元 + 就绪判断 + 历史批次。
@@ -444,6 +447,14 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		}
 		out.Live[i] = any && all
 	}
+	// 与 blueprint 同口径：空项目没有单元，保持空编排契约不变；有单元时附带服务端生产发布授权结论。
+	if len(out.Units) > 0 {
+		prodAuth, err := s.evalProdReleaseAuth(r.Context(), c, proj)
+		if err != nil {
+			return err
+		}
+		out.ProdReleaseAuth = &prodAuth
+	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
 }
@@ -477,6 +488,13 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 	if !envOK {
 		return fmt.Errorf("%w：环境只能是 SIT / UAT / 预发 / 生产", errBadRequest)
+	}
+	// 高风险动作单独授权门禁（Gitee #IL2RJ6）：生产发布必须在一切读/写与部署副作用前校验，
+	// 未授权直接返回 403 且严禁产生任何账本事实。
+	if in.Env == "生产" {
+		if err := s.requireProdRelease(r.Context(), c, proj); err != nil {
+			return err
+		}
 	}
 	if in.Mode == "" {
 		in.Mode = "full"

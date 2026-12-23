@@ -69,6 +69,8 @@ func TestB12UnboundRepoPreprodAndProdReportsMissingRepo(t *testing.T) {
 	appendReleaseReviewFact(t, h.st, "dev", store.FactTagCreated, map[string]string{
 		"tag": "v1.0.0", "commit": "1.0.1", "treeSha": treeSHA, "digest": digest,
 	})
+	// 生产发布需先获得单独授权（#IL2RJ6），本用例测试授权之后的未绑定仓库门禁。
+	grantProdReleaseForTest(t, h.st, RoleSA, "p-nobind")
 
 	for _, env := range []string{"预发", "生产"} {
 		t.Run("release_"+env, func(t *testing.T) {

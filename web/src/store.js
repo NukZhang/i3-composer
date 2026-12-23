@@ -600,6 +600,7 @@ const VIEW_ALIAS_MAP = {
   tech: 'tech',
   trace: 'trace',
   blueprint: 'blueprint',
+  ops: 'ops',
   config: 'config',
   // 项目级整体 AD（Gitee #IL4IG5）：?view=ad 必须保持 AD 视图，不能落到 plan/project。
   ad: 'ad',
@@ -624,6 +625,7 @@ const URL_VIEW_MAP = {
   tech: 'tech',
   trace: 'trace',
   blueprint: 'blueprint',
+  ops: 'ops',
   config: 'config',
   ad: 'ad',
 };
@@ -648,6 +650,7 @@ export const VIEW_LABELS = {
   tech: '技术架构',
   trace: '执行轨迹',
   blueprint: '蓝图',
+  ops: '运营',
   config: '配置',
   ad: 'AD 架构设计',
 };
@@ -678,7 +681,7 @@ export function buildPageContext() {
   const viewParam = serializeViewParam(S.view, S.workersFocus);
   const ctx = { view: viewParam };
   if (S.projId) ctx.projectId = S.projId;
-  if (S.pbcId && !['home', 'workers', 'notify', 'tech', 'config', 'deliveryMetrics', 'backlogAudit', 'blueprint'].includes(S.view)) {
+  if (S.pbcId && !['home', 'workers', 'notify', 'tech', 'config', 'deliveryMetrics', 'backlogAudit', 'blueprint', 'ops'].includes(S.view)) {
     ctx.unitId = S.pbcId;
   } else if (S.pbcId && ['projects', 'brd', 'orch'].includes(S.view)) {
     ctx.unitId = S.pbcId;

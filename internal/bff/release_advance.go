@@ -45,6 +45,13 @@ func (s *Server) advance(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if !validReleaseEnv(in.To) {
 		return fmt.Errorf("%w：目标环境只能是 %s", errBadRequest, strings.Join(ReleaseEnvs, " / "))
 	}
+	// 高风险动作单独授权门禁（Gitee #IL2RJ6）：晋级到生产同样需要生产发布单独授权，
+	// 未授权时 403 且不落任何账本事实，防止通过晋级绕过生产授权。
+	if in.To == "生产" {
+		if err := s.requireProdRelease(r.Context(), c, proj); err != nil {
+			return err
+		}
+	}
 	if err := s.requireProject(r.Context(), proj); err != nil {
 		return err
 	}

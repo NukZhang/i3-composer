@@ -1,6 +1,6 @@
 <script setup>
 import { computed, watch } from 'vue';
-import { S, myTodo, unitKind, toast, unitsOfProject, refresh } from '../store.js';
+import { S, myTodo, unitKind, unitsOfProject, refresh } from '../store.js';
 import { icon } from '../icons.js';
 
 // 单元 badge：pbc 显示 HEAD；agent 显示「产物」——它是交付出去的东西，
@@ -105,9 +105,6 @@ function add() {
   // 没有 ActPbc 的人一打开就落在「加入已有」这页：那里才是他真能做的事（#36）。
   S.addTab = canAdd.value ? 'new' : 'join';
   S.addKind = 'proj';
-}
-function grayModule(name) {
-  toast(name + ' 模块：规划中（本演示只做「构建」）', 'warn');
 }
 </script>
 
@@ -321,8 +318,8 @@ function grayModule(name) {
     <div class="trow" :class="{ on: S.view === 'config' }" @click="go('config')">
       <span v-html="icon('plug')" /> 配置<span class="cnt">SA</span>
     </div>
-    <div class="trow lock" @click="grayModule('运营')">
-      <span v-html="icon('lock')" /> 运营<span class="cnt">规划</span>
+    <div class="trow" :class="{ on: S.view === 'ops' }" data-testid="nav-ops" @click="go('ops')">
+      <span v-html="icon('shield')" /> 运营
     </div>
   </nav>
 </template>
