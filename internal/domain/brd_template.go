@@ -27,6 +27,9 @@ const (
 	CodeBRDNoExternalSystems = "BRD_NO_EXTERNAL_SYSTEMS"
 	CodeBRDNoBusinessRules   = "BRD_NO_BUSINESS_RULES"
 	CodeBRDNoPBCBoundaries   = "BRD_NO_PBC_BOUNDARIES"
+	// CodeBRDTemplateNoiseHigh 表示非标准模板文档被抽出了大量标题冲突需求或复合角色格，
+	// 容易把背景/里程碑/风险表误当需求并放大下游架构推导波动，提醒先按标准模板整理。
+	CodeBRDTemplateNoiseHigh = "BRD_TEMPLATE_NOISE_HIGH"
 )
 
 // BRDTemplateSectionSpec 描述标准 BRD 模板中的一个章节规范。
@@ -369,6 +372,29 @@ func AnalyzeBRDTemplate(md string, opts BRDParseOptions) BRDTemplateReport {
 		checks = append(checks, chk)
 	}
 
+	// 检测非模板文档的高噪声抽提（如大量同名冲突需求或复合角色格被丢弃），提前给出显式模板整备提醒。
+	conflictCount, ambiguousRoleCount := 0, 0
+	for _, is := range parseIssues {
+		switch is.Code {
+		case CodeBRDRequirementConflict:
+			conflictCount++
+		case CodeBRDRoleAmbiguous:
+			ambiguousRoleCount++
+		}
+	}
+	reqTotal := counts.Requirements
+	if reqTotal < 1 {
+		reqTotal = 1
+	}
+	conflictRatio := float64(conflictCount) / float64(reqTotal)
+	highNoise := (conflictCount > 5 && conflictRatio >= 0.15) || (conflictCount > 3 && ambiguousRoleCount >= 2)
+	if highNoise {
+		extraIssues.add(ADSeverityWarn, CodeBRDTemplateNoiseHigh, "document",
+			fmt.Sprintf("检测到高噪声抽提（%d 条需求标题冲突、%d 条复合/歧义角色格），当前文档可能未按标准 BRD 模板组织（例如背景/风险/里程碑表被误抽为需求）",
+				conflictCount, ambiguousRoleCount),
+			"建议下载并对照标准模板 i3-brd-template.md 整理章节（背景归入「## 1. 业务背景与目标」、每行单一角色名、补齐「## 3. 外部系统与接入端」）后再发起路径 A 设计，避免下游 Stage D 膨胀或漂移")
+	}
+
 	allIssues := make([]DesignIssue, 0, len(parseIssues)+len(extraIssues.out))
 	allIssues = append(allIssues, parseIssues...)
 	allIssues = append(allIssues, extraIssues.out...)
@@ -393,8 +419,14 @@ func AnalyzeBRDTemplate(md string, opts BRDParseOptions) BRDTemplateReport {
 		summary = fmt.Sprintf("模板解析存在 %d 项阻断问题，请先修复后再发起系统设计", blocking)
 	case len(missingRequired) > 0:
 		summary = fmt.Sprintf("缺少必需模板内容：%s；请按下方提示补齐后再发起系统设计", strings.Join(missingRequired, "、"))
+	case len(missingRecommended) > 0 && highNoise:
+		summary = fmt.Sprintf("必需章节已齐，但缺少推荐内容（%s）且存在高噪声抽提（%d 处需求冲突/%d 处歧义角色）；强烈建议先按标准模板整理后再发起设计",
+			strings.Join(missingRecommended, "、"), conflictCount, ambiguousRoleCount)
 	case len(missingRecommended) > 0:
 		summary = fmt.Sprintf("必需章节已齐，但缺少推荐模板内容：%s；建议补齐以保证端、规则与接口稳定", strings.Join(missingRecommended, "、"))
+	case highNoise:
+		summary = fmt.Sprintf("检测到高噪声抽提（%d 处需求冲突、%d 处歧义角色），建议先按标准 BRD 模板整理后再发起系统设计",
+			conflictCount, ambiguousRoleCount)
 	case counts.PBCBoundaries > 0 && nonOptionalIssues == 0:
 		summary = fmt.Sprintf("模板解析完整：已锁定 %d 个 PBC 边界、识别 %d 个外部系统/端、%d 个角色与 %d 条需求，可直接发起确定性路径 A 设计",
 			counts.PBCBoundaries, counts.ExternalSystems, counts.Actors, counts.Requirements)

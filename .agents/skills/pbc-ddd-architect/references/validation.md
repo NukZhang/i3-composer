@@ -85,3 +85,36 @@
 - 聚合 → 表 → 接口 / 事件的方向与归属能连成链：`tables[].aggregateId` 指向同 PBC 的聚合，
   `apis[].providerPbcId`、`eventSpecs[].producerPbcId` 指向真实 PBC。
 - `traceLinks` 两端都写 ID 与类型，且两端对象都存在。
+
+
+## GinCode 范围与规模诊断
+
+这些诊断由 `scripts/validate_gincode.py` 确定性产生，和 AD 结构诊断分开。它们回答“这份设计是否适合在一个 EBC / 项目范围内交付”，不替代 DDD 评审。一次 Skill 运行只接受一个产品级 EBC；企业拥有多个 EBC 时，应拆成多个设计运行。
+
+| code | severity | 判据 |
+|---|---|---|
+| `GINCODE_PROFILE_VERSION` | block | profile 不是 `gincode-profile/v1` |
+| `GINCODE_SCOPE_INVALID` | block | `scope` 不是 `project` |
+| `GINCODE_SCOPE_UNSUPPORTED` | block | 试图在一次 AD/AT 运行中使用企业级多 EBC 范围；当前运行只生成一个产品级 EBC |
+| `EBC_IDENTITY_MISSING` | block | profile 没有 EBC ID、名称或产品价值 |
+| `EBC_PROJECT_MULTIPLE` | block | 一次 project 运行声明了多个 EBC |
+| `GINCODE_LIMIT_MUTATED` | block | 模型修改了固定的 PBC / 组件上限 |
+| `PBC_LIMIT_EXCEEDED` | block | 一个项目超过 5 个 PBC |
+| `PBC_LIMIT_REVIEW` | confirm | 一个项目正好有 5 个 PBC，需要边界复核理由 |
+| `COMPONENT_OWNER_MISSING` | block | 独立交付组件没有唯一 owner PBC |
+| `COMPONENT_OWNER_UNKNOWN` | block | 组件 owner 不在 PBC 清单中 |
+| `PBC_COMPONENT_EMPTY` | block | PBC 没有可独立构建、发布和验收的组件 |
+| `COMPONENT_COUNT_REVIEW` | confirm | 一个 PBC 有 5 个独立交付组件 |
+| `COMPONENT_COUNT_CONFIRM` | confirm | 一个 PBC 有 6–9 个独立交付组件，必须解释独立交付必要性 |
+| `COMPONENT_LIMIT_EXCEEDED` | block | 一个 PBC 有 10 个或更多独立交付组件 |
+| `GINCODE_COUNT_MISMATCH` | block | profile 计数、PBC 检查计数与 AD 契约稳定 ID 清单不一致 |
+| `GINCODE_DIMENSION_MISSING` | block | G、i、n、C、o、d、e 有一维没有对应设计视角 |
+| `GINCODE_DIMENSION_UNBACKED` | block | profile 声明某维度为 `true`，但 AD 契约缺少该维度的真实设计对象（交叉核验不通过） |
+| `GINCODE_PBC_CHECK_MISSING` | block | 某个 PBC 没有边界与交付组件检查记录 |
+| `GINCODE_PBC_CHECK_INCOMPLETE` | block | PBC 检查缺理由，或 `level` 不在允许枚举内 / 与组件数量层级不一致 |
+| `GINCODE_INPUT_INVALID` | block | profile / contract 不是合法 JSON 或文件不可读 |
+| `AD_CONTRACT_INVALID` | block | AD 契约未通过 `validate_contract.py` 的 Schema 校验 |
+
+`confirm` 不是通过；默认命令返回退出码 2，只有评审人明确允许继续时才使用 `--allow-confirm`。
+
+验证器只按 `components[].ownerPbcId` 统计独立交付组件。它不把接口、事件、表、中间件、部署副本和端重复计数；独立发布的作业要作为组件登记。没有稳定 ID 或 owner 的对象先判阻断，不能靠名称猜归属。

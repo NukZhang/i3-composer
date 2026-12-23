@@ -62,7 +62,9 @@ func (e *ADStageModelFailure) Unwrap() error {
 type ADStageInput struct {
 	Run     ADDesignRun
 	Stage   string
-	BRDText string
+	// SubStage 为空表示常规整阶段调用；阶段 D 拆解模式下取 D1 或 D2。
+	SubStage string
+	BRDText  string
 	// Base 是已经完成的阶段产物（A 阶段的业务事实 + 此前各阶段的块）。
 	Base ADContract
 	// Issues 与 Targets 只在修正轮里有值：这是「只改这些」的边界。
@@ -70,6 +72,12 @@ type ADStageInput struct {
 	Targets []string
 	// Attempt 是修正轮序号（0 表示首次生成）。
 	Attempt int
+}
+
+// ADStageSplitCapable 是可选模型能力接口：声明该模型适配器支持阶段 D 内部 D1/D2 拆解执行。
+// 生产适配器 bffDesignModel 实现并返回 true；既有单测夹具不实现此接口，保持原有单次 D 语义。
+type ADStageSplitCapable interface {
+	SupportsStageDSplit() bool
 }
 
 // ADDesignModel 是一次阶段生成的模型端口。
@@ -137,15 +145,24 @@ type ADStageFieldContract struct {
 // 在本阶段允许的块里补缺口——但这仍不是整份重写，allowedBlocks 之外一律不认。
 func BuildADStageCorrectionRequest(runID, stage string, attempt int, base ADContract,
 	issues []DesignIssue) ADStageCorrectionRequest {
+	return BuildADStageCorrectionRequestForBlocks(runID, stage, attempt, base, issues, ADDesignStageAllowedBlocks(stage))
+}
+
+// BuildADStageCorrectionRequestForBlocks 按显式允许块（用于 Stage D1/D2 子步骤修正）组装定点修正请求。
+func BuildADStageCorrectionRequestForBlocks(runID, stage string, attempt int, base ADContract,
+	issues []DesignIssue, allowedBlocks []string) ADStageCorrectionRequest {
 	targets := ADDesignCorrectionTargets(base, issues)
+	if len(allowedBlocks) == 0 {
+		allowedBlocks = ADDesignStageAllowedBlocks(stage)
+	}
 	return ADStageCorrectionRequest{
 		RunID: runID, Stage: stage, Attempt: attempt,
-		AllowedBlocks:  ADDesignStageAllowedBlocks(stage),
+		AllowedBlocks:  allowedBlocks,
 		Issues:         SortIssuesForRequest(issues),
 		Targets:        targets,
 		Objects:        ADDesignCorrectionPayload(base, targets),
 		Confirmed:      ADConfirmedIDs(base),
-		FieldContracts: adStageRelevantContracts(stage, issues),
+		FieldContracts: adStageRelevantContractsForBlocks(stage, issues, allowedBlocks),
 	}
 }
 

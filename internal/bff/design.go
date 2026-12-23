@@ -395,6 +395,11 @@ func (s *Server) designRun(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	if run == nil {
 		return fmt.Errorf("%w：设计运行 %s 不存在", errNotFound, runID)
 	}
+	if run.Design != nil && len(run.Design.PBCs) > 0 &&
+		(run.State == domain.ADDesignStateDone || run.StageDone(domain.ADDesignStageD)) {
+		res := domain.EvaluateADContractGinCode(*run.Design, domain.GinCodeEBC{ID: "EBC-001", Name: proj})
+		run.GinCode = &res
+	}
 	writeJSON(w, http.StatusOK, run)
 	return nil
 }

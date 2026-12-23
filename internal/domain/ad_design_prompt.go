@@ -39,11 +39,21 @@ func ADDesignPrompt(in ADStageInput) (system, user string, ok bool) {
 		return "", "", false
 	}
 	stageName := adDesignStageName(in.Stage)
-	allow := ADDesignStageAllowedBlocks(in.Stage)
+	subStage := ""
+	if in.Stage == ADDesignStageD && (in.SubStage == ADDesignStageD1 || in.SubStage == ADDesignStageD2) {
+		subStage = in.SubStage
+	}
+	allow := ADDesignStageAllowedBlocksFor(in.Stage, subStage)
 	allowJSON, _ := json.Marshal(allow)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "阶段：%s（%s）\n", in.Stage, stageName)
+	if subStage == ADDesignStageD1 {
+		fmt.Fprintf(&b, "阶段：%s / 子步骤 D1（%s·基础设施与物理数据投影）\n", in.Stage, stageName)
+	} else if subStage == ADDesignStageD2 {
+		fmt.Fprintf(&b, "阶段：%s / 子步骤 D2（%s·接口、事件与业务时序投影）\n", in.Stage, stageName)
+	} else {
+		fmt.Fprintf(&b, "阶段：%s（%s）\n", in.Stage, stageName)
+	}
 	fmt.Fprintf(&b, "设计规范版本：%s\n提示模板版本：%s\n目标设计 Schema：%s\n",
 		ADDesignSpecVersion, spec.PromptVersion, spec.OutputSchema)
 	if in.Run.RunID != "" {
@@ -54,15 +64,23 @@ func ADDesignPrompt(in ADStageInput) (system, user string, ok bool) {
 	if len(spec.CarriedBlocks) > 0 {
 		fmt.Fprintf(&b, "必须保留的更早阶段块：%s\n", strings.Join(spec.CarriedBlocks, "、"))
 	}
-	if contract := adStageFieldContractText(in.Stage); contract != "" {
+	if contract := adStageFieldContractTextForBlocks(allow); contract != "" {
 		b.WriteString("\n" + contract + "\n")
 	}
 
-	base, _ := json.Marshal(in.Base)
+	snapBase := in.Base
+	if in.Stage == ADDesignStageD && (subStage != "" || len(in.Base.Aggregates) > 16) {
+		if in.Attempt > 0 {
+			snapBase = CompactADContractForStageDCorrection(in.Base, subStage)
+		} else {
+			snapBase = CompactADContractForStageD(in.Base, subStage)
+		}
+	}
+	base, _ := json.Marshal(snapBase)
 	fmt.Fprintf(&b, "\n已有设计快照（只读，作为本阶段的输入）：\n%s\n", string(base))
 
 	if in.Attempt > 0 {
-		req := BuildADStageCorrectionRequest(in.Run.RunID, in.Stage, in.Attempt, in.Base, in.Issues)
+		req := BuildADStageCorrectionRequestForBlocks(in.Run.RunID, in.Stage, in.Attempt, in.Base, in.Issues, allow)
 		reqJSON, _ := json.Marshal(req)
 		fmt.Fprintf(&b, `
 这是一次定点修正（第 %d 轮）。输入只有校验诊断、目标对象与允许修改的块：
@@ -80,10 +98,12 @@ func ADDesignPrompt(in ADStageInput) (system, user string, ok bool) {
 
 %s
 `, in.Attempt, string(reqJSON), adStageCorrectionContractsText(req.FieldContracts))
+	} else if subStage != "" {
+		fmt.Fprintf(&b, "\n请按阶段 %s 子步骤 %s 的要求输出紧凑 JSON 对象（只输出本子步骤允许写的块）。\n", in.Stage, subStage)
 	} else {
 		fmt.Fprintf(&b, "\n请按阶段 %s 的要求输出 JSON 对象。\n", in.Stage)
 	}
-	return adDesignSystemBase + "\n\n" + adDesignStageInstruction(in.Stage), b.String(), true
+	return adDesignSystemBase + "\n\n" + adDesignStageInstructionFor(in.Stage, subStage), b.String(), true
 }
 
 // adDesignStageName 是阶段的中文名，写进提示与诊断。
@@ -108,6 +128,35 @@ func adDesignStageName(stage string) string {
 // ADDesignStageName 对外暴露阶段中文名（页面与报告用）。
 func ADDesignStageName(stage string) string { return adDesignStageName(stage) }
 
+// adDesignStageInstructionFor 返回阶段或子步骤（D1/D2）的具体任务指令。
+func adDesignStageInstructionFor(stage, subStage string) string {
+	if stage == ADDesignStageD {
+		switch subStage {
+		case ADDesignStageD1:
+			return `本子步骤任务（D1：基础设施与物理数据投影，只输出 components / datastores / middleware / deployments / tables / indexes / constraints / migrations）：
+1. 为每个 PBC 给出独立交付组件（components，必须写 ownerPbcId，按 PBC-001 → PBC-002 → … 顺序排列），遵循 GinCode 组件门禁：每个 PBC 优先 1–4 个独立交付组件（第 5 个复核、6–9 确认、严禁 ≥10 个）；前端端与用户入口放在 PBC 外部，接口/事件/表/中间件/副本不计入交付组件，独立发布的异步作业计为组件。
+2. 为每个 PBC 给出自有数据存储（datastores，ownerPbcId 必填）与部署单元（deployments，pbcId 与 componentIds 必填）；middleware 只写跨 PBC 共享或关键中间件（≤6 条，必须有主）。
+3. 物理表（tables）必须关联同 PBC 聚合（aggregateId 与 pbcId 必须同属同一 PBC）：为每个拥有聚合的 PBC 覆盖核心聚合主表（若全系统聚合总数 > 16，每个 PBC 聚焦 2–4 张核心聚合主表、全系统表总数控制在 ≤20 张以保持紧凑精炼，同时确保每个拥有聚合的 PBC 至少 1 张表）；每张表 4–6 列（主键 id、tenant_id、同 PBC 父表外键列 <父表>_id、业务键与状态列）。
+4. 表内 constraints 写主键 + 同 PBC 所有 <父表>_id 关联列对应的 kind="foreign_key" 外键约束（必须写全 name="fk_<源表>__<目标表>"、columns、refTable、refColumns=["id"]、cardinality 如 1:1 / N:1 / 1:N，避免触发 TABLE_FK_MISSING）；表内 indexes 每表 1 条高频索引；顶层 indexes/constraints 留空 []；migrations 覆盖全部表（每表 1 条）。跨 PBC 严禁外键。
+5. 输出必须是紧凑单个 JSON 对象（目标 ≤18,000 字符），不写 meta/provenance/source 等可选元数据，不要输出 apis/events/sequences（留给 D2）。`
+		case ADDesignStageD2:
+			return `本子步骤任务（D2：接口、事件与业务时序投影，只输出 apis / apiSpecs / events / eventSpecs / systemSequences / pbcSequences）：
+1. 基于「已有设计快照」中 D1 已产出的 components、datastores、tables 与全部 pbcs/aggregates/actors/scenarios，系统性推导接口与事件，不得修改或重复输出 D1 块。
+2. 接口（apis）必须严格区分方向：
+   - north_south（南北向）仅限用户端/门户/工作台/移动端/人工角色访问服务端（consumers 只写对应端/角色 ACT-xxx，严禁把外部后端集成系统或内部 PBC 写入 north_south）；
+   - east_west（东西向）覆盖 PBC 间调用及外部后端系统集成（如 ERP/SAP 主数据同步、边缘网关推送上报，consumers 写 PBC-xxx 或对应外部系统 ACT-xxx）；
+   - 每个拥有多聚合的 PBC 必须满足南北向聚合覆盖下限（2–3 个聚合至少 2 条 north_south，N≥4 个聚合至少 N-1 条 north_south，覆盖写命令 + 查询 GET），全系统接口总数控制在 ≤40 条；
+   - 每条接口必填 request 与 response 短摘要（≤20 字）；providerPbcId 与 providerComponentId 必须归属快照中真实存在的同一 PBC 与组件；
+   - **错误码全局唯一含义约束**：全系统同一错误码（如 E_WORKORDER_SELF_ACCEPT）在不同接口中的 meaning 必须完全一致，不同业务拒绝场景请使用不同错误码（严禁同码不同义导致 API_ERROR_MEANING_CONFLICT）；
+   - apiSpecs 必须与 apis 一一对应（同接口键「METHOD 空格 /path」、同方向、归属与消费方一致）。
+3. 事件（events / eventSpecs）：写 8–12 条关键跨 PBC 事件（每个订阅主题必须有同主题 pub 记录，写清 producerPbcId/ownerComponentId/consumers/direction/payload）；在 eventSpecs 上为关键跨 PBC 异步事件填写可选可靠投递字段：idempotencyKey、retryPolicy、orderingKey、dlqTopic。
+4. 时序（systemSequences 写 4 条覆盖主要业务主线，每条 ≤4 消息；pbcSequences 写 1–2 条，若有岗位分离流程须按不同角色逐步写出，每条 ≤5 消息）：每条消息的 from/to 必须使用快照或本步中真实存在的 ID，ref 必须严格等于 apis 中的接口键（METHOD 空格 /path）或 events 中的主题。
+5. 输出必须是紧凑单个 JSON 对象（目标 ≤22,000 字符），不写 meta/provenance/source 等可选元数据。`
+		}
+	}
+	return adDesignStageInstruction(stage)
+}
+
 // adDesignStageInstruction 是每阶段的具体要求。
 func adDesignStageInstruction(stage string) string {
 	switch stage {
@@ -115,7 +164,7 @@ func adDesignStageInstruction(stage string) string {
 		return `本阶段任务：
 1. 从业务事实里识别顶层领域（domains），再划分子域（subdomains，kind 取 core/supporting/generic）。
 2. 为每个子域给出限界上下文（boundedContexts），并写上下文映射（contextMappings，端点写上下文 ID）。
-3. 由业务能力推导 PBC 候选（pbcs）：职责、边界、所属上下文；PBC 是部署边界，不要求与子域一一对应。
+3. 由业务能力推导 PBC 候选（pbcs）：职责、边界、所属上下文；PBC 是部署边界，不要求与子域一一对应。遵循 GinCode 规模门禁：一次运行默认面向单一产品级 EBC（若 BRD 覆盖多个独立产品价值，须在 openQuestions 写明 EBC 拆分建议而非硬拼），项目 PBC 常规 1–4 个、上限 5 个（第 5 个须在边界说明复核理由、严禁产出 ≥6 个，亦不得为凑上限而把不同业务决策硬合并为「综合服务」）。
 4. 给出领域概念（concepts）与概念关系（conceptRelations）：每个概念必须填写四色原型语义 color（严禁留空，只取枚举值）：moment_interval（时标与凭证，如合同/工单/巡检计划/告警/抄表记录/账单/作业许可）、role（角色，如租户/运维人员/审核员）、party_place_thing（参与方、地点与物品，如园区/楼宇/楼层/房间/设备/计量表）、description（描述与规格，如物模型/质量码/SLA/碳排因子）。
 5. 不得把数据库、缓存、消息队列、网关这类技术组件当领域或子域。
 6. 若「已有设计快照」的 pbcs 中已包含来源为 source_fact（来自 BRD「PBC 边界」章节）的既定 PBC，必须严格保持这些 PBC 的数量、ID 与名称完全不变，只补全它们的 contextId、boundary、dependsOnPbcIds（必要时细化 responsibility），严禁新增、删减、拆分或改名 PBC；所有业务子域与限界上下文必须归入这些既定 PBC 之中。`
@@ -128,7 +177,7 @@ func adDesignStageInstruction(stage string) string {
 4. 跨聚合协作以 ID 引用表达，不要把领域关系画成数据库外键。`
 	case ADDesignStageD:
 		return `本阶段任务：
-1. 为每个 PBC 给出独立服务组件（components，必须写 ownerPbcId）与数据存储/中间件（datastores / middleware，必须有主）；
+1. 为每个 PBC 给出独立服务组件（components，必须写 ownerPbcId）与数据存储/中间件（datastores / middleware，必须有主），遵循 GinCode 组件门禁：每个 PBC 优先 1–4 个独立交付组件（第 5 个复核、6–9 个需说明独立发布理由、严禁 ≥10 个）；前端端与用户入口放在 PBC 外部，接口/事件/表/中间件/副本不计入交付组件，独立发布的异步作业计为组件；
    每个拥有业务聚合（aggregates）的 PBC 必须按聚合与命令系统性拆出完整的南北向（north_south）接口（覆盖核心写命令与关键查询 GET，严禁把多聚合压成 1 条笼统接口）；外部后端系统集成（如主数据同步、网关上报）也要有对应的东西向接口或事件。
 2. 接口（apis）必须严格区分方向：南北向（north_south）仅限用户端 / 门户 / 工作台 / 移动端 / 角色访问 PBC 服务端的契约；
    东西向（east_west）覆盖服务端之间的交互与系统集成，包括 PBC 间调用及外部后端系统集成（如 SAP/ERP/OA/财务系统主数据同步、边缘采集网关推送与回调等），严禁将主数据同步或外部后端系统集成接口标为 north_south；
@@ -171,7 +220,8 @@ func adDesignStageInstruction(stage string) string {
      至少一条验收场景的 Given/When/Then 写明该迁移 ID（如 ST-024）或该终态名称，断言该路径可走通或非法跳转被拒；
    - 幂等/重复提交：When 出现「幂等/重复提交/重复请求/重复调用/重复执行」时，Then 必须含「唯一/一次/不重复/返回/拒绝/不改变/不变」等断言；
    - 异步/重试/补偿：设计出现「异步/重试/补偿/死信/重放」或时序消息 kind=async 时，至少一条验收场景文本写到其中一词，
-     且 Then 含「唯一/一次/不重复/返回/拒绝/不改变/不变/保持」等可核对断言。
+     且至少包含一条覆盖「事件重复消费/消息重放幂等」（验证同一事件或消息重复投递时结果唯一、不重复执行）的验收场景，
+     其 Then 必须含「唯一/一次/不重复/返回/拒绝/不改变/不变/保持」等可核对断言。
    终态覆盖场景可以一条场景在文本中逐项列出多个迁移 ID 或终态名称，但不得遗漏任何一条终态迁移。
 5. 断言写业务可观察的结果，不写实现细节；不要声称任何测试已执行。输出保持紧凑：不写 meta/provenance/source 等可选元数据，
    资源追溯边每条需求至少一条（可复用同一资源），traceLinks 总量控制在 ≤120 条；验收场景 ≤60 条。`

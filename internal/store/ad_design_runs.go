@@ -100,8 +100,9 @@ type ADDesignStageRecord struct {
 	Tokens        int                  `json:"tokens,omitempty"`
 	Attempt       int                  `json:"attempt,omitempty"`
 	TargetIDs     []string             `json:"targetIds,omitempty"`
-	Issues        []domain.DesignIssue `json:"issues,omitempty"`
-	Detail        string               `json:"detail,omitempty"`
+	Issues        []domain.DesignIssue          `json:"issues,omitempty"`
+	Detail        string                        `json:"detail,omitempty"`
+	SubStages     []domain.ADDesignSubStageStat `json:"subStages,omitempty"`
 }
 
 // ADDesignRunView 是一次设计运行的重放结果。
@@ -118,9 +119,12 @@ type ADDesignRunView struct {
 	Design     *domain.ADContract    `json:"design,omitempty"`
 	Issues     []domain.DesignIssue  `json:"issues,omitempty"`
 	Detail     string                `json:"detail,omitempty"`
-	Voided     bool                  `json:"voided,omitempty"`
-	Canceled   bool                  `json:"canceled,omitempty"`
-	FinishedAt string                `json:"finishedAt,omitempty"`
+	Voided     bool                            `json:"voided,omitempty"`
+	Canceled   bool                            `json:"canceled,omitempty"`
+	FinishedAt string                          `json:"finishedAt,omitempty"`
+	GinCode    *domain.GinCodeValidationResult `json:"gincode,omitempty"`
+	// StageD1Design 保存阶段 D 中已完成子步骤 D1 的检查点快照（供 resumeFrom=D 复用 D1），不序列化。
+	StageD1Design *domain.ADContract `json:"-"`
 }
 
 // ADDesignRunsView 是一本账上所有设计运行（按开始顺序）。
@@ -203,7 +207,7 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 				SkillVersion: p.SkillVersion, SkillDigest: p.SkillDigest, Corrections: p.Corrections,
 				ModelAttempts: p.ModelAttempts,
 				Model:         p.Model, Tokens: p.Tokens, Attempt: p.Attempt, TargetIDs: p.TargetIDs,
-				Issues: p.Issues, Detail: p.Detail,
+				Issues: p.Issues, Detail: p.Detail, SubStages: p.SubStages,
 			}
 			if rec.State == "" {
 				switch f.Type {
@@ -221,6 +225,9 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 				if p.Design != nil {
 					r.Design = p.Design
 				}
+				// 任何阶段一旦完成（尤其是新跑的 A/B/C 或已完成的 D），先前的 D1 失败检查点均立即失效，
+				// 防止陈旧 D1 快照覆盖新版 Stage B/C 产物。
+				r.StageD1Design = nil
 				if p.Stage != "" {
 					r.Stage = p.Stage
 				}
@@ -231,6 +238,20 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 				r.Issues, r.Detail = p.Issues, ""
 			case FactADDesignStageFailed:
 				// 失败保留已完成阶段的快照；状态停在 blocked，不往前推。
+				// 若阶段 D 的子步骤 D1 最终处于 finished 状态而 D2/收敛失败，仅投影净化后的 D1 块
+				//（显式清除全部 D2 块残留）作为 StageD1Design，供 resumeFrom=D 干净复用；其余失败一律清空。
+				r.StageD1Design = nil
+				if p.Stage == domain.ADDesignStageD && p.Design != nil {
+					d1State := ""
+					for _, ss := range p.SubStages {
+						if ss.SubStage == domain.ADDesignStageD1 {
+							d1State = ss.State
+						}
+					}
+					if d1State == "finished" {
+						r.StageD1Design = sanitizeStageD1Checkpoint(p.Design)
+					}
+				}
 				r.State = domain.ADDesignStateBlocked
 				if p.Stage != "" {
 					r.Stage = p.Stage
@@ -506,4 +527,20 @@ func FindReusableADDesignRun(facts []Fact, fingerprint string) (*ADDesignRunView
 		}
 	}
 	return nil, nil
+}
+
+// sanitizeStageD1Checkpoint 复制一份仅含 D1 及前序块的检查点副本，清空全部 D2 块，
+// 防止 D2 失败轮的脏接口/事件/时序污染下一次 resumeFrom=D。
+func sanitizeStageD1Checkpoint(src *domain.ADContract) *domain.ADContract {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	cp.APIs = nil
+	cp.APISpecs = nil
+	cp.Events = nil
+	cp.EventSpecs = nil
+	cp.SystemSequences = nil
+	cp.PBCSequences = nil
+	return &cp
 }

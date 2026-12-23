@@ -32,17 +32,20 @@ references/stages.json   阶段表与 ID 前缀的机器可读副本（自守卫
 references/stages.md     逐阶段输入、规则、输出块、诊断
 references/validation.md 诊断分级、code 全表、修正边界、追溯闭合自查
 references/decisions.md  ADR 字段、四类判据、AT 复核规则
+references/gincode.md    GinCode EBC/PBC 规模门禁与七维架构口径
 scripts/skill_digest.py  内容摘要的参考实现（无依赖）
 scripts/validate_contract.py  按 schema 校验一份契约（只用标准库）
+scripts/validate_gincode.py   校验 GinCode 范围摘要与规模门禁（0=pass/1=block/2=confirm）
 examples/brd-min.md      最小输入示例
 examples/contract-min.json  最小可用输出示例（结构通过 schema 与领域校验）
+examples/gincode-profile.json 最小 GinCode 范围摘要示例
 ```
 
 ### 版本三元组与摘要
 
 | 项 | 值 | 来源 |
 |---|---|---|
-| Skill 版本 | `1.0.2` | `VERSION` / `domain.ArchitectSkillVersion` |
+| Skill 版本 | `1.1.1` | `VERSION` / `domain.ArchitectSkillVersion` |
 | 规范版本 | `ad-spec-2026-12-1` | `ADDesignSpecVersion` |
 | Schema 版本 | `2` | `ADContractSchemaVersion` |
 

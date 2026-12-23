@@ -1,9 +1,9 @@
 ---
 name: pbc-ddd-architect
-description: 把已确认的业务 BRD 翻译成结构化 PBC + DDD 架构设计（AD）与验收设计（AT）的系统架构师工作法。适用于从一份 BRD 独立产出符合 AD 设计 Schema 的契约 JSON、追溯边与未决问题；不生成 UI 原型，不生成代码。
+description: 把一份 BRD 按产品级 EBC、PBC、DDD 和 GinCode 七维规则翻译成结构化 AD 与 AT 契约，并执行 PBC/交付组件规模门禁。适用于系统架构设计；不生成 UI 原型，不生成代码。
 ---
 
-# PBC + DDD 系统架构师
+# GinCode PBC + DDD 系统架构师
 
 ## 1. 它是什么、不是什么
 
@@ -22,7 +22,7 @@ description: 把已确认的业务 BRD 翻译成结构化 PBC + DDD 架构设计
 
 | 项 | 值 | 权威来源 |
 |---|---|---|
-| Skill 版本 | `1.0.10` | 本目录 `VERSION` |
+| Skill 版本 | `1.1.1` | 本目录 `VERSION` |
 | 设计规范版本 | `ad-spec-2026-12-1` | `internal/domain/ad_design_run.go` 的 `ADDesignSpecVersion` |
 | 设计 Schema 版本 | `2` | `ADContractSchemaVersion`；文件 `docs/ad-design-model-v2.schema.json` |
 
@@ -43,11 +43,12 @@ description: 把已确认的业务 BRD 翻译成结构化 PBC + DDD 架构设计
 **最小输入**：一份 BRD 正文（Markdown 或纯文本）。可选：PRD、业务流程、行业术语、
 已有人工决策。材料里没写的东西一律留在未决问题里，不补造。
 
-**最小输出**（三件，缺一件都不算完成）：
+**最小输出**（四件，缺一件都不算完成）：
 
 1. 一份符合 `docs/ad-design-model-v2.schema.json` 的 AD 契约 JSON；
 2. 追溯边 `traceLinks`：需求 → 用例 → 验收场景 → 聚合 / 表 / 接口；
 3. 未决问题 `openQuestions`：写清缺什么、影响哪一步、需要谁确认。
+4. GinCode 范围摘要 `gincode-profile.json`：记录本次设计所属 EBC、PBC / 交付组件计数、七维覆盖和规模结论。它是门禁摘要，不替代 AD 契约。
 
 不做 HTML、不写样例业务数据、不引用本机路径、不依赖某次对话。拷走本目录即可执行。
 
@@ -60,10 +61,10 @@ description: 把已确认的业务 BRD 翻译成结构化 PBC + DDD 架构设计
 | 阶段 | 中文名 | 调模型 | 提示模板 | 输入 Schema | 输出 Schema | 必产块（空即阻断） | 必须保留的更早阶段块 | 修正轮上限 |
 |---|---|---|---|---|---|---|---|---|
 | A | BRD 归一 | 否 | `a-2026-12-1` | `ad-stage-a-input/v1` | `ad-stage-a-output/v1` | `requirements` | — | 0 |
-| B | 业务本体与 DDD 战略模型 | 是 | `b-2026-12-23-2` | `ad-stage-b-input/v1` | `ad-stage-b-output/v1` | `subdomains`、`boundedContexts`、`pbcs` | `requirements` | 2 |
+| B | 业务本体与 DDD 战略模型 | 是 | `b-2026-12-23-3` | `ad-stage-b-input/v1` | `ad-stage-b-output/v1` | `subdomains`、`boundedContexts`、`pbcs` | `requirements` | 2 |
 | C | 战术模型 | 是 | `c-2026-12-22-1` | `ad-stage-c-input/v1` | `ad-stage-c-output/v1` | `aggregates` | `requirements`、`pbcs` | 2 |
-| D | 技术投影 | 是 | `d-2026-12-23-4` | `ad-stage-d-input/v1` | `ad-stage-d-output/v1` | `tables`、`apis` | `requirements`、`pbcs`、`aggregates` | 2 |
-| E | AT 推导 | 是 | `e-2026-12-20-4` | `ad-stage-e-input/v1` | `ad-stage-e-output/v1` | `useCases`、`acceptanceScenarios` | `requirements`、`pbcs`、`aggregates`、`tables` | 2 |
+| D | 技术投影 | 是 | `d-2026-12-23-6` | `ad-stage-d-input/v1` | `ad-stage-d-output/v1` | `tables`、`apis` | `requirements`、`pbcs`、`aggregates` | 2 |
+| E | AT 推导 | 是 | `e-2026-12-23-1` | `ad-stage-e-input/v1` | `ad-stage-e-output/v1` | `useCases`、`acceptanceScenarios` | `requirements`、`pbcs`、`aggregates`、`tables` | 2 |
 | F | 整体收敛 | 是 | `f-2026-12-20-5` | `ad-stage-f-input/v1` | `ad-stage-f-output/v1` | `decisions` | `requirements`、`pbcs`、`aggregates`、`tables`、`useCases` | 2 |
 
 每阶段**允许写的块**（JSON 字段名）：
@@ -78,6 +79,24 @@ description: 把已确认的业务 BRD 翻译成结构化 PBC + DDD 架构设计
 允许块之外的内容一律不采信：后一阶段不能改前一段的块，也不能把已有块删空。
 平台生成提示会为每个允许块附上精确的输出字段契约（JSON 字段名、类型、必填/可选、
 枚举、引用与嵌套结构），与 `docs/ad-design-model-v2.schema.json` 和 Go 结构体一致。
+
+### 4.1 EBC 范围与 GinCode 规模门禁
+
+在 A 阶段之前做一次不改变 A–F 顺序的范围预检：本次 BRD 默认只对应一个产品级 EBC。
+如果识别出多个独立产品价值，先写 `EBC_SCOPE_AMBIGUOUS` 和拆分建议，不能把多个 EBC
+拼成一个项目契约。EBC、PBC、DDD 领域与物理交付组件的关系、GinCode 七维和计数口径见
+[references/gincode.md](references/gincode.md)。
+
+必须生成 `gincode-profile.json` 并运行
+[scripts/validate_gincode.py](scripts/validate_gincode.py)：
+
+- 项目最多 5 个 PBC；第 5 个进入边界复核，第 6 个阻断；
+- 每个 PBC 优先 1–4 个独立交付组件，第 5 个复核，6–9 个需要说明理由，第 10 个阻断；
+- 接口、事件、表、中间件、部署副本和端不重复计数；独立发布的作业要计数；
+- 每个组件必须有唯一 owner PBC；profile 中的计数必须与 AD 契约一致；
+- GinCode 的 G、i、n、C、o、d、e 七维都要有对应设计视角。缺一维不能把设计标为 `pass`。
+
+规模门禁是 GinCode 的 AI 交付约束，不是 DDD 的领域数量定律。不能因为数字上限把拥有不同业务决策的领域强行合并；合理设计仍超限时拆分项目 / EBC 或缩小范围，交给有权人员决定。
 
 **决策记录 `decisions` 在 F 阶段（整体收敛）产出并必产。** F 阶段按四类关键决策
 的覆盖缺口补齐 `decisions`（每类按领域或 PBC 分组，affects 列全真实稳定 ID），
@@ -150,14 +169,17 @@ description: 把已确认的业务 BRD 翻译成结构化 PBC + DDD 架构设计
 3. 用 [scripts/validate_contract.py](scripts/validate_contract.py) 按
    `docs/ad-design-model-v2.schema.json` 做结构校验（schema 文件是仓库里那一份，单独拷走时
    把它作为脚本的第二个参数传入）；
-4. 结构通过后再自查：追溯是否闭合、未决问题是否写明、四类决策是否都有记录。
+4. 生成 `gincode-profile.json`，运行
+   `python3 scripts/validate_gincode.py contract.json gincode-profile.json docs/ad-design-model-v2.schema.json`；
+   返回 `confirm` 时保留为待评审结果，只有 `--allow-confirm` 才能把命令视为可继续；
+5. 结构与规模通过后再自查：追溯是否闭合、未决问题是否写明、四类决策是否都有记录、七维是否都能回指同一场景。
 
-示例输入与一份最小可用输出在 [examples/](examples/)。
+示例输入、最小 AD 契约和 profile 在 [examples/](examples/)。
 
 ## 10. 与平台的关系
 
 - 平台把 AD 派给 `x-architect`，AT 归 `x-qa`，代码归 `x-fe`；本技能只覆盖架构师这一段。
 - 运行记录固定 BRD 版本与摘要、设计规范版本、Schema 版本、模型名，以及本技能的版本与
-  内容摘要（`skillVersion` / `skillDigest`）。
+  内容摘要（`skillVersion` / `skillDigest`）。`gincode-profile.json` 与 AD 契约使用同一 BRD 快照。
 - 技能或规范升级后，已授权版本的设计输入不随之改变：运行记录里固定的版本就是当时
   用的那一版。

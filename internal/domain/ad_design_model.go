@@ -374,6 +374,11 @@ type ADEventSpec struct {
 	ConsumerPBCIDs   []string `json:"consumerPbcIds,omitempty"`
 	Version          string   `json:"version,omitempty"`
 	Schema           string   `json:"schema,omitempty"`
+	// 可靠投递元数据（可选 omitempty，保持既有账本兼容）。
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
+	RetryPolicy    string `json:"retryPolicy,omitempty"`
+	OrderingKey    string `json:"orderingKey,omitempty"`
+	DLQTopic       string `json:"dlqTopic,omitempty"`
 	ADMeta
 }
 

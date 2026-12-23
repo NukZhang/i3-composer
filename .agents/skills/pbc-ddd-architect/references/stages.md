@@ -86,10 +86,11 @@
   `deployments`、`apis`、`events`、`apiSpecs`、`eventSpecs`、`tables`、`indexes`、
   `constraints`、`migrations`、`systemSequences`、`pbcSequences`。
 - **必产块**：`tables`、`apis`；承接块 `requirements`、`pbcs`、`aggregates`。
-- **诊断**：`PBC_RESOURCE_NO_OWNER`、`API_DIRECTION_CONFLICT`、`API_DIRECTION_MISMATCH`、`API_NORTH_SOUTH_COVERAGE_LOW`、`EVENT_NO_PRODUCER`、
+- **诊断**：`PBC_RESOURCE_NO_OWNER`、`API_DIRECTION_CONFLICT`、`API_DIRECTION_MISMATCH`、`API_NORTH_SOUTH_COVERAGE_LOW`、`API_ERROR_CODE_DUPLICATE`、`API_ERROR_MEANING_CONFLICT`、`EVENT_NO_PRODUCER`、
   `TABLE_AGGREGATE_MISSING`、`TABLE_PBC_MISMATCH`、`TABLE_FK_MISSING`、`API_DIRECTION_MISSING`、
   `RELATION_ENDPOINT_MISSING`、`SEQUENCE_REF_UNKNOWN`、`INDEX_COLUMN_UNKNOWN`、
   `API_SPEC_MISSING`、`TABLE_PBC_MISSING`。
+- **子步骤拆解（平台执行优化）**：平台生产运行时将阶段 D 内部拆分为确定性子步骤 **D1**（`components`/`datastores`/`middleware`/`deployments`/`tables`/`indexes`/`constraints`/`migrations`）与 **D2**（`apis`/`apiSpecs`/`events`/`eventSpecs`/`systemSequences`/`pbcSequences`），D2 以 D1 产物为输入，最终确定性合并并过统一 Stage D 校验闸（支持 `resumeFrom=D` 复用已完成 D1 检查点），对外仍保持 A–F 阶段契约不变。
 
 ## E · AT 推导
 
@@ -155,3 +156,16 @@
 | 组件 component | `CMP` | 实体 entity | `ENT` |
 | 接口归属 apiSpec | `ASPC` | 事件归属 eventSpec | `ESPC` |
 | 时序消息 sequenceMessage | `MSG` | 决策 decision | `ADR` |
+
+
+## A–F 之前：EBC / GinCode 范围预检
+
+这不是新的模型阶段，也不改变 A–F 的顺序。架构师在读取 BRD 后先识别产品级 EBC，生成 `gincode-profile.json`，再开始 A 阶段：
+
+- 默认一个 BRD 运行只描述一个 EBC；多个独立产品价值先拆分范围并记录 `EBC_SCOPE_AMBIGUOUS`。
+- 统计项目 PBC 数量（上限 5）和每个 PBC 的独立交付组件数量（优先 1–4，上限 9）。
+- 把端放在 PBC 边界外；接口、事件、表、中间件和副本不单独计数。
+- profile 的计数必须使用稳定 ID，并与 AD 契约的 `pbcs` / `components[].ownerPbcId` 一致。
+- 七维覆盖由 `validate_gincode.py` 与 Go 后端对 `ADContract` 真实对象做交叉核验（缺真实支撑报 `GINCODE_DIMENSION_UNBACKED`）；设计是否满足业务仍由 A–F、AT 和人工评审决定。
+
+范围预检的详细口径见 [gincode.md](gincode.md)，确定性检查使用 `scripts/validate_gincode.py`。

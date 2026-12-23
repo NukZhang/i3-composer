@@ -41,10 +41,10 @@ BRD 只摘要正文，不掺版本号：同一份稿子换标签不算输入变�
 | 阶段 | 调模型 | 提示模板版本 | 必产块（空即 block） | 必须保留的更早阶段块 | 修正轮上限 |
 |---|---|---|---|---|---|
 | A BRD 归一 | 否 | `a-2026-12-1` | `requirements` | — | 0 |
-| B 战略模型 | 是 | `b-2026-12-23-1` | `subdomains` `boundedContexts` `pbcs` | `requirements` | 2 |
+| B 战略模型 | 是 | `b-2026-12-23-3` | `subdomains` `boundedContexts` `pbcs` | `requirements` | 2 |
 | C 战术模型 | 是 | `c-2026-12-22-1` | `aggregates` | `requirements` `pbcs` | 2 |
-| D 技术投影 | 是 | `d-2026-12-23-4` | `tables` `apis` | `requirements` `pbcs` `aggregates` | 2 |
-| E AT 推导 | 是 | `e-2026-12-20-4` | `useCases` `acceptanceScenarios` | `requirements` `pbcs` `aggregates` `tables` | 2 |
+| D 技术投影 | 是 | `d-2026-12-23-6` | `tables` `apis` | `requirements` `pbcs` `aggregates` | 2 |
+| E AT 推导 | 是 | `e-2026-12-23-1` | `useCases` `acceptanceScenarios` | `requirements` `pbcs` `aggregates` `tables` | 2 |
 | F 整体收敛 | 是 | `f-2026-12-20-5` | `decisions`（四类关键决策覆盖无缺口） | `requirements` `pbcs` `aggregates` `tables` `useCases` | 2 |
 
 每个阶段另有输入/输出 Schema 标识（`ad-stage-<阶段>-input/v1`、`-output/v1`），随阶段事实落账。

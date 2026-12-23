@@ -215,5 +215,69 @@ func TestArchitectSkillExampleChecksOut(t *testing.T) {
 	}
 }
 
+// TestArchitectSkillGinCodeExampleChecksOut 守卫 1.1.1 新增的 GinCode 规范文件、校验脚本与示例 profile。
+func TestArchitectSkillGinCodeExampleChecksOut(t *testing.T) {
+	for _, rel := range []string{
+		filepath.Join("references", "gincode.md"),
+		filepath.Join("scripts", "validate_gincode.py"),
+		filepath.Join("examples", "gincode-profile.json"),
+	} {
+		if _, err := os.Stat(filepath.Join(skillRoot, rel)); err != nil {
+			t.Fatalf("技能缺少 GinCode 文件 %s：%v", rel, err)
+		}
+	}
+	contractRaw, err := os.ReadFile(filepath.Join(skillRoot, "examples", "contract-min.json"))
+	if err != nil {
+		t.Fatalf("读取示例契约失败：%v", err)
+	}
+	var c ADContract
+	if err := json.Unmarshal(contractRaw, &c); err != nil {
+		t.Fatalf("示例契约不是合法 JSON：%v", err)
+	}
+	profileRaw, err := os.ReadFile(filepath.Join(skillRoot, "examples", "gincode-profile.json"))
+	if err != nil {
+		t.Fatalf("读取示例 gincode-profile.json 失败：%v", err)
+	}
+	var p struct {
+		SchemaVersion string `json:"schemaVersion"`
+		Scope         string `json:"scope"`
+		EBC           struct {
+			ID    string `json:"id"`
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		} `json:"ebc"`
+		Limits struct {
+			MaxPbcsPerProject   int `json:"maxPbcsPerProject"`
+			MaxComponentsPerPbc int `json:"maxComponentsPerPbc"`
+		} `json:"limits"`
+		Counts struct {
+			PBCs            int            `json:"pbcs"`
+			ComponentsByPBC map[string]int `json:"componentsByPbc"`
+		} `json:"counts"`
+		Dimensions map[string]bool `json:"dimensions"`
+		Status     string          `json:"status"`
+	}
+	if err := json.Unmarshal(profileRaw, &p); err != nil {
+		t.Fatalf("示例 gincode-profile.json 不是合法 JSON：%v", err)
+	}
+	if p.SchemaVersion != "gincode-profile/v1" || p.Scope != "project" {
+		t.Fatalf("示例 profile 版本或范围不符：%+v", p)
+	}
+	if p.EBC.ID == "" || p.EBC.Name == "" || p.EBC.Value == "" {
+		t.Fatalf("示例 profile 缺少 EBC 标识：%+v", p.EBC)
+	}
+	if p.Limits.MaxPbcsPerProject != 5 || p.Limits.MaxComponentsPerPbc != 9 {
+		t.Fatalf("示例 profile 规模上限不得篡改：%+v", p.Limits)
+	}
+	if p.Counts.PBCs != len(c.PBCs) {
+		t.Fatalf("示例 profile PBC 计数=%d 与契约=%d 不一致", p.Counts.PBCs, len(c.PBCs))
+	}
+	for _, dim := range []string{"G", "i", "n", "C", "o", "d", "e"} {
+		if !p.Dimensions[dim] {
+			t.Fatalf("示例 profile 缺少 GinCode 维度 %s", dim)
+		}
+	}
+}
+
 // TestEveryIssueCodeHasNegativeCase 的自守卫会扫 internal/domain 的 Code* 常量；
 // 本文件里的技能相关断言不新增 code，因此不需要在这里补负向用例。

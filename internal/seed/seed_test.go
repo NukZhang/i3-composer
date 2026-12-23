@@ -204,3 +204,41 @@ func TestSeedAgentsIdempotentBackfillOnLegacyLedger(t *testing.T) {
 		t.Fatalf("长账本重启后不应重复追加 seed 事实：before=%d after=%d", len(beforeRestart), len(afterRestart))
 	}
 }
+
+func TestArchitectSeedMatchesSkillConstants(t *testing.T) {
+	as, err := Agents()
+	if err != nil {
+		t.Fatalf("Agents() 失败：%v", err)
+	}
+	var arch *domain.Agent
+	for i := range as {
+		if as[i].ID == "x-architect" {
+			arch = &as[i]
+			break
+		}
+	}
+	if arch == nil {
+		t.Fatal("缺少 x-architect 种子配置")
+	}
+	for _, want := range []string{domain.ArchitectSkillVersion, domain.ArchitectSkillDigest, domain.ADDesignSpecVersion} {
+		if !strings.Contains(arch.Prompt, want) {
+			t.Fatalf("x-architect prompt 缺少 %q：%s", want, arch.Prompt)
+		}
+	}
+	foundNode := false
+	for _, n := range arch.Flow.Nodes {
+		if n.ID != "n4" {
+			continue
+		}
+		foundNode = true
+		if got, _ := n.Cfg["skillVersion"].(string); got != domain.ArchitectSkillVersion {
+			t.Fatalf("x-architect n4 skillVersion=%q，应为 %q", got, domain.ArchitectSkillVersion)
+		}
+		if got, _ := n.Cfg["skillDigest"].(string); got != domain.ArchitectSkillDigest {
+			t.Fatalf("x-architect n4 skillDigest=%q，应为 %q", got, domain.ArchitectSkillDigest)
+		}
+	}
+	if !foundNode {
+		t.Fatal("x-architect 编排缺少 n4 节点")
+	}
+}
