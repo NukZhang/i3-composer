@@ -299,10 +299,10 @@ var adContractObjects = map[string]adContractObjectDoc{
 			adField("response", "string", true, "必填，出参摘要（不能与 request 都留空；缺失 block 要补）"),
 			adField("errors", "object[]", false, "可选，错误码数组；元素字段见嵌套对象 `ADApiError`"),
 			adField("id", "string", true, "稳定 ID，前缀 `API`，如 `API-001`"),
-			adField("direction", "string", true, "必填方向枚举 `north_south` | `east_west`（缺失报 `API_DIRECTION_MISSING`）"),
+			adField("direction", "string", true, "必填方向枚举 `north_south`（仅端/角色访问服务端）| `east_west`（PBC 间调用及外部后端系统集成，如主数据同步/SAP/网关）（缺失报 `API_DIRECTION_MISSING`；方向错配报 `API_DIRECTION_MISMATCH`）"),
 			adField("providerPbcId", "string", false, "引用：提供方 PBC ID"),
 			adField("providerComponentId", "string", false, "引用：提供方组件 ID"),
-			adField("consumers", "string[]", false, "可选引用数组：north_south 写端/角色 ID（ACT-xxx），east_west 写消费方 PBC ID（PBC-xxx）"),
+			adField("consumers", "string[]", false, "可选引用数组：north_south 仅写用户端/角色 ID（ACT-xxx），east_west 写消费方 PBC ID（PBC-xxx）或外部后端集成系统 ID（ACT-xxx）"),
 			adField("schema", "string", false, "可选，契约 Schema 引用"),
 		},
 		Children: []adContractChildDoc{{Field: "errors", Object: "apiError"}},
@@ -333,10 +333,10 @@ var adContractObjects = map[string]adContractObjectDoc{
 		Fields: []adContractFieldDoc{
 			adField("id", "string", true, "稳定 ID，前缀 `ASPC`，如 `ASPC-001`"),
 			adField("apiId", "string", true, "必填，接口键 `METHOD 空格 路径`，必须与 `apis` 中某条接口的 method+path 对上（如 `POST /api/acceptance/submit`）"),
-			adField("direction", "string", false, "方向枚举 `north_south` | `east_west`，与同接口键的方向必须一致（缺失报 `API_DIRECTION_MISSING`）"),
+			adField("direction", "string", false, "方向枚举 `north_south` | `east_west`，与同接口键的方向必须一致（缺失报 `API_DIRECTION_MISSING`；方向错配报 `API_DIRECTION_MISMATCH`）"),
 			adField("ownerPbcId", "string", false, "引用：归属 PBC ID；与 `ownerComponentId` 至少写一个（否则报 `PBC_RESOURCE_NO_OWNER`）"),
 			adField("ownerComponentId", "string", false, "引用：归属组件 ID；与 `ownerPbcId` 至少写一个"),
-			adField("consumerPbcIds", "string[]", false, "可选引用数组：east_west 写消费方 PBC ID（PBC-xxx）；north_south 留空或写端/角色 ID（ACT-xxx）"),
+			adField("consumerPbcIds", "string[]", false, "可选引用数组：east_west 写消费方 PBC ID（PBC-xxx）或外部后端集成系统 ID（ACT-xxx）；north_south 留空或写用户端/角色 ID（ACT-xxx）"),
 			adField("version", "string", false, "可选，接口版本"),
 			adField("schema", "string", false, "可选，契约 Schema 引用"),
 		},
@@ -738,7 +738,7 @@ func adStageRelevantContracts(stage string, issues []DesignIssue) []ADStageField
 			for _, b := range []string{"contextMappings", "conceptRelations", "apiSpecs", "eventSpecs", "systemSequences", "pbcSequences", "traceLinks"} {
 				add(b, code)
 			}
-		case CodeAPIDirectionMissing, CodeAPIDirectionConflict, CodeAPIDTOMissing:
+		case CodeAPIDirectionMissing, CodeAPIDirectionConflict, CodeAPIDirectionMismatch, CodeAPIDTOMissing:
 			add("apis", code)
 			add("apiSpecs", code)
 		case CodeEventNoProducer:

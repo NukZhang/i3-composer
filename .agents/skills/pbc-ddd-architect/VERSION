@@ -1,8 +1,8 @@
-# pbc-ddd-architect 1.0.8
+# pbc-ddd-architect 1.0.9
 #
 # 版本号：技能自身的内容版本。改了 SKILL.md / references / scripts / examples 的
 # 任何一处，都要换版本号并重算摘要（scripts/skill_digest.py）。
-skillVersion = 1.0.8
+skillVersion = 1.0.9
 # 设计规范版本：与 internal/domain/ad_design_run.go 的 ADDesignSpecVersion 一致。
 specVersion = ad-spec-2026-12-1
 # 设计 Schema 版本：与 domain.ADContractSchemaVersion 一致。

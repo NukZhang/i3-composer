@@ -27,10 +27,27 @@ function addTo(map, key, value) {
 // 同一条入口的多个接口不重复画 28 条线：聚合为一条线，明细在选中/展开后列出。
 export function groupSystemEdges(data) {
   const entryMap = new Map();
+  const externalApiMap = new Map();
   for (const e of listOf(data && data.entryEdges)) {
     const from = String(e.endpoint || '');
     const to = String(e.providerKey || '');
     if (!from || !to) continue;
+    // 东西向外部后端系统集成（如 SAP 主数据同步、边缘网关上报）走左侧东西向集成列，不混入顶部南北向端行（#IL58CT）。
+    if (e.direction === 'east_west') {
+      const fromKey = 'ext:' + from;
+      const key = fromKey + '\u0000' + to;
+      if (!externalApiMap.has(key)) {
+        externalApiMap.set(key, {
+          kind: 'api', external: true, from: fromKey, fromName: from, to,
+          items: [], labels: [], count: 0,
+        });
+      }
+      const g = externalApiMap.get(key);
+      g.items.push(e);
+      g.labels.push(`${e.method || ''} ${e.path || ''}`.trim());
+      g.count = g.items.length;
+      continue;
+    }
     const key = from + '\u0000' + to;
     if (!entryMap.has(key)) {
       entryMap.set(key, { kind: 'entry', from, to, items: [], labels: [], count: 0 });
@@ -71,6 +88,7 @@ export function groupSystemEdges(data) {
   }
   return {
     entries: [...entryMap.values()],
+    externalApis: [...externalApiMap.values()],
     apis: [...apiMap.values()],
     events: [...eventMap.values()],
   };
@@ -146,16 +164,36 @@ export function buildSystemGraph(data, options = {}) {
     return a.localeCompare(b);
   });
 
+  // 东西向外部后端集成系统（direction=east_west 且消费方非项目内 PBC）：独立排在 PBC 行左侧（西），
+  // 蓝色东西向连线指向目标 PBC，不与顶部南北向端混排（#IL58CT）。
+  const externalGroups = listOf(edges.externalApis);
+  const extSeen = new Set();
+  const extNames = [];
+  for (const g of externalGroups) {
+    if (g.fromName && !extSeen.has(g.fromName)) {
+      extSeen.add(g.fromName);
+      extNames.push(g.fromName);
+    }
+  }
+  extNames.sort((a, b) => a.localeCompare(b));
+
   // 紧凑卡片尺寸（#IL5685）：多 PBC 时减少横向膨胀与空洞留白，同时保持节点不相交、边锚定边界。
   const cardW = pbcs.length >= 6 ? 184 : 204;
   const gap = 10;
   const padding = 14;
+  const extW = extNames.length ? 164 : 0;
+  const extH = 44;
+  const extRowGap = 10;
+  const extGap = extNames.length ? 46 : 0;
+  const extSpanW = extW + extGap;
   const columns = Math.max(1, Math.min(5, pbcs.length || endpoints.length || 1));
   const contentW = pbcs.length
     ? pbcs.length * cardW + Math.max(0, pbcs.length - 1) * gap
     : columns * cardW + Math.max(0, columns - 1) * gap;
-  const worldW = Math.max(680, padding * 2 + contentW);
-  const offsetX = padding + Math.max(0, (worldW - padding * 2 - contentW) / 2);
+  const worldW = Math.max(680, padding * 2 + extSpanW + contentW);
+  const pbcBandW = worldW - padding * 2 - extSpanW;
+  const offsetX = padding + extSpanW + Math.max(0, (pbcBandW - contentW) / 2);
+  const extColX = offsetX - extSpanW;
   const colCenter = (col) => offsetX + col * (cardW + gap) + cardW / 2;
 
   const perRow = Math.max(1, pbcs.length || columns);
@@ -171,7 +209,7 @@ export function buildSystemGraph(data, options = {}) {
     const col = i % perRow;
     const rowCount = Math.min(perRow, endpoints.length - row * perRow);
     const rowSpan = rowCount * epW + Math.max(0, rowCount - 1) * 14;
-    const rowStart = (worldW - rowSpan) / 2;
+    const rowStart = offsetX + (contentW - rowSpan) / 2;
     const cx = rowCount <= perRow && pbcs.length ? rowStart + col * (epW + 14) + epW / 2 : colCenter(col);
     const x = Math.round(cx - epW / 2);
     const y = epTop + row * (epH + epGap);
@@ -197,8 +235,24 @@ export function buildSystemGraph(data, options = {}) {
     const h = svcStart + svcs.length * svcStep + resStartPad + ress.length * resStep + 28;
     cardH = Math.max(cardH, h);
   }
+  const extStackH = extNames.length ? (extNames.length * extH + (extNames.length - 1) * extRowGap) : 0;
+  cardH = Math.max(cardH, extStackH);
   const topArea = epTop + rows * epH + (rows - 1) * epGap;
   const pbcY = topArea + 36;
+  const externalNodes = [];
+  const externalByKey = new Map();
+  const extStartY = Math.round(pbcY + (cardH - extStackH) / 2);
+  extNames.forEach((name, i) => {
+    const key = 'ext:' + name;
+    const x = Math.round(extColX);
+    const y = extStartY + i * (extH + extRowGap);
+    const node = {
+      id: 'external:' + name, key, type: 'external', name,
+      x, y, w: extW, h: extH, cx: x + extW / 2, cy: y + extH / 2,
+    };
+    externalNodes.push(node);
+    externalByKey.set(key, node);
+  });
   const pbcNodes = [];
   const pbcByKey = new Map();
   pbcs.forEach((p, i) => {
@@ -262,16 +316,24 @@ export function buildSystemGraph(data, options = {}) {
     });
   }
 
-  // PBC 间边：从底部走下方泳道，按横跨区间着色分配泳道，避免叠在一起或穿过卡片。
-  const pbcEdges = [...edges.apis, ...edges.events].filter((g) => pbcByKey.has(g.from) && pbcByKey.has(g.to));
+  // 东西向外部系统边：目标为最左 PBC 时直接水平连入左边框；目标为更右侧 PBC 时走下方东西向泳道避开中间卡片。
+  const extDirectEdges = [];
+  const extLaneEdges = [];
+  for (const g of externalGroups) {
+    if (!externalByKey.has(g.from) || !pbcByKey.has(g.to)) continue;
+    if (pbcIndex.get(g.to) === 0) extDirectEdges.push(g);
+    else extLaneEdges.push(g);
+  }
   const bottomY = pbcY + cardH;
-  for (const g of pbcEdges) {
-    const a = pbcByKey.get(g.from);
+  const pbcEdges = [...edges.apis, ...edges.events].filter((g) => pbcByKey.has(g.from) && pbcByKey.has(g.to));
+  const allLaneEdges = [...pbcEdges, ...extLaneEdges];
+  for (const g of allLaneEdges) {
+    const a = pbcByKey.get(g.from) || externalByKey.get(g.from);
     const b = pbcByKey.get(g.to);
     g.minX = Math.min(a.cx, b.cx);
     g.maxX = Math.max(a.cx, b.cx);
     g.startX = a.cx;
-    g.startY = bottomY;
+    g.startY = a.y + a.h;
     g.endX = b.cx;
     g.endY = bottomY;
   }
@@ -282,13 +344,13 @@ export function buildSystemGraph(data, options = {}) {
       const off = outs.length > 1 ? (i - (outs.length - 1) / 2) * 16 : 0;
       g.startX = Math.round((node.cx + off) * 10) / 10;
     });
-    const ins = pbcEdges.filter((g) => g.to === node.key).sort((a, b) => a.from.localeCompare(b.from));
+    const ins = allLaneEdges.filter((g) => g.to === node.key).sort((a, b) => a.from.localeCompare(b.from));
     ins.forEach((g, i) => {
       const off = ins.length > 1 ? (i - (ins.length - 1) / 2) * 16 : 0;
       g.endX = Math.round((node.cx + off) * 10) / 10;
     });
   }
-  const laneCount = assignLanes(pbcEdges);
+  const laneCount = assignLanes(allLaneEdges);
   const laneStep = 9;
   const firstLane = 15;
   const worldH = bottomY + firstLane + Math.max(1, laneCount) * laneStep + 14;
@@ -307,20 +369,47 @@ export function buildSystemGraph(data, options = {}) {
       labelX: Math.round((g.startX + g.endX) / 2), labelY: Math.round(mid),
     });
   }
-  for (const g of pbcEdges) {
+  // 水平直连的外部系统东西向集成边（左列 → 第 1 张 PBC 左边框）。
+  if (extDirectEdges.length) {
+    const targetNode = pbcByKey.get(extDirectEdges[0].to);
+    extDirectEdges.sort((a, b) => externalByKey.get(a.from).cy - externalByKey.get(b.from).cy);
+    const portTop = targetNode.y + 48;
+    const portBottom = targetNode.y + targetNode.h - 26;
+    extDirectEdges.forEach((g, i) => {
+      const extNode = externalByKey.get(g.from);
+      const x1 = extNode.x + extNode.w;
+      const y1 = Math.round(extNode.cy * 10) / 10;
+      const x2 = targetNode.x;
+      const y2 = extDirectEdges.length === 1
+        ? Math.max(portTop, Math.min(portBottom, y1))
+        : Math.round((portTop + (i * (portBottom - portTop)) / (extDirectEdges.length - 1)) * 10) / 10;
+      const midX = Math.round((x1 + x2) / 2);
+      const d = `M ${x1} ${y1} C ${midX} ${y1} ${midX} ${y2} ${x2} ${y2}`;
+      graphEdges.push({
+        id: `ext-api:${g.from}->${g.to}`,
+        kind: 'api', external: true, from: g.from, to: g.to,
+        fromName: g.fromName, toName: names.get(g.to) || g.to,
+        labels: g.labels, count: g.count, items: g.items,
+        x1, y1, x2, y2, d,
+        labelX: midX, labelY: Math.round((y1 + y2) / 2) - 6,
+        label: `东西向集成 × ${g.count}`,
+      });
+    });
+  }
+  for (const g of allLaneEdges) {
     const laneY = firstLane + (g.lane || 0) * laneStep;
     const cy = Math.round(bottomY + laneY);
     const d = `M ${g.startX} ${g.startY} C ${g.startX} ${cy} ${g.endX} ${cy} ${g.endX} ${g.endY}`;
     graphEdges.push({
-      id: `${g.kind}:${g.from}->${g.to}`,
-      kind: g.kind, from: g.from, to: g.to,
-      fromName: names.get(g.from) || g.from, toName: names.get(g.to) || g.to,
+      id: `${g.external ? 'ext-api' : g.kind}:${g.from}->${g.to}`,
+      kind: g.kind, external: !!g.external, from: g.from, to: g.to,
+      fromName: g.fromName || names.get(g.from) || g.from, toName: names.get(g.to) || g.to,
       labels: g.labels, count: g.count, items: g.items,
       x1: g.startX, y1: g.startY, x2: g.endX, y2: g.endY, d,
       lane: g.lane || 0,
       labelX: Math.round((g.startX + g.endX) / 2),
       labelY: Math.round(cy),
-      label: `${GRAPH_KIND_LABEL[g.kind] || g.kind} × ${g.count}`,
+      label: g.external ? `东西向集成 × ${g.count}` : `${GRAPH_KIND_LABEL[g.kind] || g.kind} × ${g.count}`,
     });
   }
 
@@ -328,6 +417,7 @@ export function buildSystemGraph(data, options = {}) {
     width: worldW,
     height: worldH,
     endpointNodes,
+    externalNodes,
     pbcNodes,
     edges: graphEdges,
     bottomY,
@@ -338,8 +428,9 @@ export function buildSystemGraph(data, options = {}) {
 
 // graphEdgeAnchored 判一条边的起终点是否都落在对应节点矩形边界上（供单测与验收核对）。
 export function graphEdgeAnchored(edge, layout) {
-  const nodeFor = (ref, role) => {
+  const nodeFor = (ref) => {
     const node = layout.endpointNodes.find((n) => n.name === ref)
+      || (layout.externalNodes || []).find((n) => n.key === ref || n.name === ref)
       || layout.pbcNodes.find((n) => n.key === ref);
     if (node) return node;
     return null;

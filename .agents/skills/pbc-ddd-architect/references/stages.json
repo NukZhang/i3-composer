@@ -43,7 +43,7 @@
       "stage": "D",
       "name": "技术投影",
       "needsModel": true,
-      "promptVersion": "d-2026-12-23-2",
+      "promptVersion": "d-2026-12-23-3",
       "inputSchema": "ad-stage-d-input/v1",
       "outputSchema": "ad-stage-d-output/v1",
       "requiredBlocks": ["tables", "apis"],

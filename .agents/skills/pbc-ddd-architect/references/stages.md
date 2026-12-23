@@ -64,9 +64,9 @@
 - **规则**：
   1. 每个 PBC 给出独立服务组件（`components`，`ownerPbcId` 必填）与数据存储 / 中间件
      （`datastores` / `middleware`，必须有主）。
-  2. 接口（`apis`）必须有方向：`north_south` 是端 / 外部系统对 PBC 的契约，
-     `east_west` 是 PBC 之间的协作契约。`apiSpecs` 记录归属与消费方，`method` 大写、
-     `path` 以 `/` 开头。
+  2. 接口（`apis`）必须严格区分方向：`north_south` 仅限用户端 / 门户 / 工作台 / 角色对 PBC 服务端的契约，
+     `east_west` 覆盖 PBC 之间的协作契约及外部后端系统集成（如主数据同步、SAP/ERP/网关推送等）。
+     `apiSpecs` 记录归属与消费方，`method` 大写、`path` 以 `/` 开头。
   3. 事件（`events` / `eventSpecs`）：每个订阅主题必须有发布方，写生产者、消费者、
      方向与载荷摘要。
   4. 物理表（`tables`）关联聚合（`aggregateId`）与所属 PBC（`pbcId`），两者必须一致。
@@ -86,8 +86,8 @@
   `deployments`、`apis`、`events`、`apiSpecs`、`eventSpecs`、`tables`、`indexes`、
   `constraints`、`migrations`、`systemSequences`、`pbcSequences`。
 - **必产块**：`tables`、`apis`；承接块 `requirements`、`pbcs`、`aggregates`。
-- **诊断**：`PBC_RESOURCE_NO_OWNER`、`API_DIRECTION_CONFLICT`、`EVENT_NO_PRODUCER`、
-  `TABLE_AGGREGATE_MISSING`、`TABLE_PBC_MISMATCH`、`API_DIRECTION_MISSING`、
+- **诊断**：`PBC_RESOURCE_NO_OWNER`、`API_DIRECTION_CONFLICT`、`API_DIRECTION_MISMATCH`、`EVENT_NO_PRODUCER`、
+  `TABLE_AGGREGATE_MISSING`、`TABLE_PBC_MISMATCH`、`TABLE_FK_MISSING`、`API_DIRECTION_MISSING`、
   `RELATION_ENDPOINT_MISSING`、`SEQUENCE_REF_UNKNOWN`、`INDEX_COLUMN_UNKNOWN`、
   `API_SPEC_MISSING`、`TABLE_PBC_MISSING`。
 

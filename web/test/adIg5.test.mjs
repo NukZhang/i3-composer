@@ -313,7 +313,7 @@ test('时序图末列自调用不裁剪右边缘且参与者框完全落在画�
   assert.ok(selfMsg.y - model.messages[0].y >= 55, '带映射标注的消息应动态拉高行距避免叠行');
 });
 
-test('PBC 架构图：南北向端在边界上方竖直向下，东西向 PBC 分布在左右两侧水平连线（#IL57G6）', () => {
+test('PBC 架构图：南北向仅放端/角色在边界上方，主数据同步等外部系统与 PBC 放东西向左右两侧（#IL57G6 / #IL58CT）', () => {
   const view = {
     unit: 'u-iot',
     pbcGroups: [{
@@ -325,14 +325,18 @@ test('PBC 架构图：南北向端在边界上方竖直向下，东西向 PBC �
     }],
     apis: {
       northSouth: [
-        { id: 'API-01', name: '同步设备主数据', method: 'POST', path: '/api/v1/devices/sync', direction: 'north_south', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['ACT-011'] },
+        { id: 'API-011', name: '维护空间与设备台账', method: 'POST', path: '/api/v1/spaces', direction: 'north_south', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['ACT-012'] },
       ],
       eastWest: [
+        { id: 'API-01', name: '同步设备主数据', method: 'POST', path: '/api/v1/devices/sync', direction: 'east_west', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['ACT-011'] },
         { id: 'API-02', name: '查询空间与设备', method: 'GET', path: '/api/v1/spaces', direction: 'east_west', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['PBC-002'] },
       ],
     },
     design: {
-      actors: [{ id: 'ACT-011', name: 'SAP PM 主数据系统' }],
+      actors: [
+        { id: 'ACT-011', name: 'SAP PM 主数据系统', kind: 'system' },
+        { id: 'ACT-012', name: '管理工作台', kind: 'system' },
+      ],
     },
     project: {
       pbcKeys: { 'PBC-001': 'u-iot#PBC-001' },
@@ -343,18 +347,52 @@ test('PBC 架构图：南北向端在边界上方竖直向下，东西向 PBC �
   const model = buildPbcArchModel(view, 'PBC-001');
   const layout = layoutPbcArch(model);
   assert.equal(layout.northNodes.length, 1);
-  assert.equal(layout.westNodes.length, 1);
+  assert.equal(layout.northNodes[0].name, '管理工作台');
+  assert.equal(layout.westNodes.length, 2);
+  const sapNode = layout.westNodes.find((n) => n.name === 'SAP PM 主数据系统');
+  assert.ok(sapNode && sapNode.kind === 'system', 'SAP 主数据系统应归入西侧东西向外部系统节点');
   assert.equal(layout.eastNodes.length, 1);
   // 南北向调用端在 PBC 边界正上方。
   assert.ok(layout.northNodes[0].y + layout.northNodes[0].h < layout.boundary.y, '南北向端应在 PBC 边界正上方');
-  // 东西向上游 PBC 在西侧（左），下游 PBC 在东侧（右）。
-  assert.ok(layout.westNodes[0].x + layout.westNodes[0].w < layout.boundary.x, '上游调用方 PBC 应在西侧');
+  // 东西向上游 PBC 与外部集成系统在西侧（左），下游 PBC 在东侧（右）。
+  for (const w of layout.westNodes) {
+    assert.ok(w.x + w.w < layout.boundary.x, '西侧东西向节点应在边界左侧');
+  }
   assert.ok(layout.eastNodes[0].x > layout.boundary.x + layout.boundary.w, '下游依赖方 PBC 应在东侧');
   // 南北向边自上而下，东西向边水平流向。
   const northEdge = layout.edges.find((e) => e.kind === 'north');
+  const sapEdge = layout.edges.find((e) => e.kind === 'east' && e.fromName === 'SAP PM 主数据系统');
   const inEdge = layout.edges.find((e) => e.kind === 'inbound');
   const outEdge = layout.edges.find((e) => e.kind === 'outbound');
   assert.ok(northEdge.sy < northEdge.ty, '南北向连线应自上而下进入边界');
+  assert.ok(sapEdge && sapEdge.sx < sapEdge.tx, '主数据同步应从西侧水平向右连入');
   assert.ok(inEdge.sx < inEdge.tx, '西侧上游 PBC 应水平向右连入');
   assert.ok(outEdge.sx < outEdge.tx, '东侧下游 PBC 应水平向右连出');
+});
+
+test('系统上下文图：东西向外部集成系统独立排在 PBC 左侧，不混入顶部南北向端行（#IL58CT）', () => {
+  const data = {
+    pbcs: [
+      { key: 'u1#PBC-001', id: 'PBC-001', name: '设备与物联域', components: [{ id: 'CMP-1', name: '设备服务' }], datastores: [{ id: 'DST-1', name: '设备库' }], middleware: [] },
+      { key: 'u2#PBC-002', id: 'PBC-002', name: '维护与安全域', components: [{ id: 'CMP-2', name: '运维服务' }], datastores: [{ id: 'DST-2', name: '运维库' }], middleware: [] },
+    ],
+    entryEdges: [
+      { endpoint: '管理工作台', providerKey: 'u1#PBC-001', method: 'POST', path: '/api/v1/spaces', direction: 'north_south' },
+      { endpoint: 'SAP PM 主数据系统', providerKey: 'u1#PBC-001', method: 'POST', path: '/api/v1/devices/sync', direction: 'east_west' },
+    ],
+    deps: [{ kind: 'api', fromKey: 'u2#PBC-002', toKey: 'u1#PBC-001', label: 'GET /api/v1/spaces' }],
+    flows: [],
+  };
+  const layout = buildSystemGraph(data, { endpoints: ['管理工作台'] });
+  assert.deepEqual(layout.endpointNodes.map((n) => n.name), ['管理工作台']);
+  assert.deepEqual(layout.externalNodes.map((n) => n.name), ['SAP PM 主数据系统']);
+  const sap = layout.externalNodes[0];
+  const pbc0 = layout.pbcNodes[0];
+  assert.ok(sap.x + sap.w < pbc0.x, '外部系统节点应在最左 PBC 左侧');
+  assert.ok(sap.y >= layout.pbcY && sap.y + sap.h <= layout.pbcY + layout.cardH, '外部系统节点应与 PBC 行对齐而非顶部南北向行');
+  const extEdge = layout.edges.find((e) => e.external);
+  assert.ok(extEdge && extEdge.kind === 'api' && extEdge.x1 < extEdge.x2, '外部系统应通过东西向边水平连入目标 PBC');
+  for (const e of layout.edges) {
+    assert.ok(graphEdgeAnchored(e, layout), `边 ${e.id} 必须锚定在起终点边界`);
+  }
 });

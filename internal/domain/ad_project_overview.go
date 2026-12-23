@@ -47,7 +47,7 @@ type ADProjectOverview struct {
 
 	PBCs      []ADOverviewPBC `json:"pbcs"`
 	Endpoints []string        `json:"endpoints"`
-	// EntryEdges 是端 / 外部系统 → PBC 的入口关系（南北向接口的消费方）。
+	// EntryEdges 是外部调用方 → PBC 的关系：north_south 为端/角色入口，east_west 为外部后端系统集成。
 	EntryEdges []ADOverviewEntry `json:"entryEdges"`
 	// Dependencies 是 PBC 之间的有向依赖（东西向接口、跨 PBC 事件、显式 dependsOn）。
 	Dependencies []ADOverviewDependency `json:"dependencies"`
@@ -841,7 +841,8 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 				})
 			}
 		}
-		// 3) 东西向接口：caller PBC → provider PBC（先本单元，再跨单元唯一匹配）。
+		// 3) 东西向接口：caller PBC → provider PBC（先本单元，再跨单元唯一匹配）；
+		//    消费方不是项目内 PBC 时视为外部后端系统集成（保留 Direction=east_west，不混入南北向端列表）。
 		for _, a := range view.APIs.EastWest {
 			providerKey := resolveKey(unit, a.ProviderPBCID)
 			if _, ok := cards[providerKey]; !ok {
@@ -856,7 +857,6 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 						if n, ok := out.ActorNames[caller]; ok && n != "" {
 							display = n
 						}
-						endpointSet[display] = true
 						out.EntryEdges = append(out.EntryEdges, ADOverviewEntry{
 							Endpoint: display, APIID: a.ID, Name: a.Name, Method: a.Method, Path: a.Path,
 							ProviderKey: providerKey, ProviderName: names[providerKey],

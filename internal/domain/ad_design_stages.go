@@ -46,9 +46,10 @@ const (
 	CodePBCAggregateMissing      = "PBC_AGGREGATE_MISSING"
 	CodeStateTransitionRuleEmpty = "STATE_TRANSITION_RULE_MISSING"
 	CodeInvariantRuleEmpty       = "INVARIANT_RULE_MISSING"
-	// 以下两条是 D 阶段的确定性判据：接口没有方向、表与聚合不同域。
-	CodeAPIDirectionMissing = "API_DIRECTION_MISSING"
-	CodeTablePBCMismatch    = "TABLE_PBC_MISMATCH"
+	// 以下两条是 D 阶段的确定性判据：接口没有方向、方向与消费方语义错配、表与聚合不同域。
+	CodeAPIDirectionMissing  = "API_DIRECTION_MISSING"
+	CodeAPIDirectionMismatch = "API_DIRECTION_MISMATCH"
+	CodeTablePBCMismatch     = "TABLE_PBC_MISMATCH"
 	// CodeAPISpecMissing 表示接口没有对应的 apiSpecs 归属记录（同接口键）。
 	CodeAPISpecMissing = "API_SPEC_MISSING"
 	// CodeTablePBCMissing 表示拥有聚合的 PBC 没有任何物理表。
@@ -440,14 +441,97 @@ func adValidateStageD(c ADContract) []DesignIssue {
 	for _, a := range c.Aggregates {
 		aggPBC[strings.TrimSpace(a.ID)] = strings.TrimSpace(a.PBCID)
 	}
+	actorByID := map[string]ADActor{}
+	for _, act := range c.Actors {
+		if id := strings.TrimSpace(act.ID); id != "" {
+			actorByID[id] = act
+		}
+	}
+	pbcByID := map[string]bool{}
+	for _, p := range c.PBCs {
+		if id := strings.TrimSpace(p.ID); id != "" {
+			pbcByID[id] = true
+		}
+	}
 	for i, a := range c.APIs {
-		if strings.TrimSpace(a.Direction) == "" {
+		dir := strings.TrimSpace(a.Direction)
+		if dir == "" {
 			out = append(out, DesignIssue{
 				Code: CodeAPIDirectionMissing, Path: fmt.Sprintf("apis[%d].direction", i),
 				Severity: ADSeverityBlock,
 				Text:     fmt.Sprintf("接口 %s %s 没有标明方向", strings.TrimSpace(a.Method), strings.TrimSpace(a.Path)),
-				Hint:     "南北向是端/外部系统对 PBC 的契约，东西向是 PBC 之间的协作契约；两者不能混", Refs: idRef(a.ID),
+				Hint:     "南北向（north_south）仅限端/角色访问服务端，东西向（east_west）覆盖 PBC 间调用及外部后端系统集成（如主数据同步/网关）；两者不能混", Refs: idRef(a.ID),
 			})
+			continue
+		}
+		nonEmptyConsumers := []string{}
+		for _, cid := range a.Consumers {
+			if cid = strings.TrimSpace(cid); cid != "" {
+				nonEmptyConsumers = append(nonEmptyConsumers, cid)
+			}
+		}
+		if len(nonEmptyConsumers) == 0 {
+			continue
+		}
+		// 南北向仅限端/角色访问服务端；若全部消费方都是外部后端集成系统（如 SAP/ERP/主数据同步/网关）
+		// 或内部 PBC，则必须归属东西向（east_west）（#IL58CT）。
+		if dir == ADAPIDirectionNorthSouth {
+			allEastWest := true
+			names := make([]string, 0, len(nonEmptyConsumers))
+			for _, cid := range nonEmptyConsumers {
+				if pbcByID[cid] || strings.HasPrefix(strings.ToUpper(cid), ADPrefixPBC+"-") {
+					names = append(names, cid)
+					continue
+				}
+				if act, ok := actorByID[cid]; ok && adIsBackendIntegrationActor(act, a) {
+					lbl := strings.TrimSpace(act.Name)
+					if lbl == "" {
+						lbl = cid
+					}
+					names = append(names, lbl)
+					continue
+				}
+				allEastWest = false
+				break
+			}
+			if allEastWest {
+				out = append(out, DesignIssue{
+					Code: CodeAPIDirectionMismatch, Path: fmt.Sprintf("apis[%d].direction", i),
+					Severity: ADSeverityBlock,
+					Text:     fmt.Sprintf("接口 %s %s 的消费方为外部后端系统或内部 PBC（%s），不应标为南北向（north_south）", strings.TrimSpace(a.Method), strings.TrimSpace(a.Path), strings.Join(names, "、")),
+					Hint:     "南北向（north_south）仅用于端/门户/工作台/角色访问服务端；主数据同步、外部后端系统集成（SAP/ERP/网关等）及 PBC 间调用请改标为东西向（east_west），并同步更新对应 apiSpecs.direction",
+					Refs:     idRef(a.ID),
+				})
+			}
+		} else if dir == ADAPIDirectionEastWest {
+			// 反向守卫：全部消费方明确是前端/工作台/门户或人工角色时，应归属南北向（north_south）。
+			allNorthSouth := true
+			names := make([]string, 0, len(nonEmptyConsumers))
+			for _, cid := range nonEmptyConsumers {
+				if pbcByID[cid] || strings.HasPrefix(strings.ToUpper(cid), ADPrefixPBC+"-") {
+					allNorthSouth = false
+					break
+				}
+				act, ok := actorByID[cid]
+				if !ok || adIsBackendIntegrationActor(act, a) || !adIsClientOrHumanActor(act) {
+					allNorthSouth = false
+					break
+				}
+				lbl := strings.TrimSpace(act.Name)
+				if lbl == "" {
+					lbl = cid
+				}
+				names = append(names, lbl)
+			}
+			if allNorthSouth {
+				out = append(out, DesignIssue{
+					Code: CodeAPIDirectionMismatch, Path: fmt.Sprintf("apis[%d].direction", i),
+					Severity: ADSeverityBlock,
+					Text:     fmt.Sprintf("接口 %s %s 的消费方为端或人工角色（%s），不应标为东西向（east_west）", strings.TrimSpace(a.Method), strings.TrimSpace(a.Path), strings.Join(names, "、")),
+					Hint:     "端/门户/工作台/角色访问服务端属于南北向（north_south），请改标方向并同步更新对应 apiSpecs.direction",
+					Refs:     idRef(a.ID),
+				})
+			}
 		}
 	}
 	for i, t := range c.Tables {
@@ -1503,4 +1587,59 @@ func adPickByID[T any](in []T, want map[string]bool, key func(T) string) []T {
 // SortIssuesForRequest 把诊断按稳定顺序排好，供修正请求正文使用。
 func SortIssuesForRequest(issues []DesignIssue) []DesignIssue {
 	return sortDesignIssues(issues)
+}
+
+// adIsClientActorName 判断参与者名称是否明确表示用户交互端（工作台/门户/App/小程序等，属于南北向）。
+func adIsClientActorName(name string) bool {
+	s := strings.ToLower(strings.TrimSpace(name))
+	if s == "" {
+		return false
+	}
+	for _, kw := range []string{
+		"端", "工作台", "门户", "小程序", "app", "大屏", "客户端", "浏览器",
+		"h5", "web", "portal", "workbench", "console", "控制台", "前端", "移动", "pc",
+	} {
+		if strings.Contains(s, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// adIsBackendIntegrationActor 判断参与者是否为外部后端集成系统（如 SAP/ERP/主数据系统/边缘网关等），
+// 这类系统与 PBC 之间的同步/上报/回调属于东西向，而非端到服务的南北向（#IL58CT）。
+func adIsBackendIntegrationActor(actor ADActor, api ADAPI) bool {
+	if adIsClientActorName(actor.Name) {
+		return false
+	}
+	an := strings.ToLower(strings.TrimSpace(actor.Name))
+	for _, kw := range []string{
+		"主数据", "sap", "erp", "oa", "crm", "mes", "wms", "hr",
+		"财务系统", "支付系统", "税控", "网关", "iot", "物联平台",
+		"中台", "数据仓库", "第三方", "外部系统", "推送服务", "短信平台",
+		"消息平台", "scada", "plc", "bms", "bim",
+	} {
+		if strings.Contains(an, kw) {
+			return true
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(actor.Kind), "system") {
+		ap := strings.ToLower(strings.TrimSpace(api.Name + " " + api.Path))
+		for _, kw := range []string{
+			"同步", "/sync", "回调", "webhook", "callback", "上报", "telemetry", "推送", "拉取", "主数据",
+		} {
+			if strings.Contains(ap, kw) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// adIsClientOrHumanActor 判断参与者是否为明确的用户端或人工角色（属于南北向调用方）。
+func adIsClientOrHumanActor(actor ADActor) bool {
+	if adIsClientActorName(actor.Name) {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(actor.Kind), "person")
 }

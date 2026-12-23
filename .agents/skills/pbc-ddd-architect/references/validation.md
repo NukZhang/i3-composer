@@ -44,6 +44,7 @@
 | `PBC_CONTEXT_MISSING` | block | PBC 没有归属上下文 |
 | `CONCEPT_ORPHAN` | warn | 概念既不属于领域也不属于上下文 |
 | `API_DIRECTION_MISSING` | block | 接口没标方向 |
+| `API_DIRECTION_MISMATCH` | block | 南北向/东西向与消费方语义错配（主数据同步等外部后端系统须归东西向，端/角色须归南北向） |
 | `TABLE_PBC_MISMATCH` | block | 表的 PBC 与它关联聚合的 PBC 不一致 |
 | `REQUIREMENT_UNCOVERED` | block | 需求没有用例或验收场景覆盖 |
 | `AT_SCENARIO_REQUIREMENT_MISSING` | block | 验收场景没有回指需求 |

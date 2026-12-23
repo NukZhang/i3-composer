@@ -1,6 +1,6 @@
 <script setup>
 // PBC AD「PBC 架构」：边界系统图（#IL5685 紧凑布局 + 交互筛选 + 悬停聚焦 + 流向动效）。
-// 本 PBC 边界内：服务组件 + 数据/中间件；边界外：北向调用端/外部系统、东西向依赖 PBC/系统。
+// 本 PBC 边界内：服务组件 + 数据/中间件；边界外上方为南北向调用端/角色，左右为东西向（PBC 服务间及外部系统集成）。
 // 每条北向/东西向连线对应具体接口，线上只标接口名，点击连线或标签进入接口详情并可返回。
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { buildPbcArchModel, layoutPbcArch } from '../adPbcArch.js';
@@ -141,7 +141,7 @@ function serviceLabel(s) {
         <small class="muted">独立部署单元 · {{ model.pbcName }}</small>
         <h4>系统依赖与 PBC 边界</h4>
       </div>
-      <small class="muted">上方为南北向（端 / 外部入口 → 本 PBC 服务）· 左右为东西向（PBC 服务间交互）· 边界内为服务与存储</small>
+      <small class="muted">上方为南北向（端 / 角色 → 本 PBC 服务）· 左右为东西向（PBC 服务间及外部系统集成）· 边界内为服务与存储</small>
     </div>
 
     <div class="pbc-arch-legend">
@@ -160,7 +160,7 @@ function serviceLabel(s) {
         :aria-pressed="showKinds.east"
         data-testid="pbc-arch-filter-east"
         @click="showKinds.east = !showKinds.east"
-      ><i /> 东西向（PBC 间交互）</button>
+      ><i /> 东西向（服务 / 系统集成）</button>
       <span class="lg event"><i /> 跨域事件（见下方清单）</span>
       <span class="spacer" />
       <button
@@ -267,7 +267,7 @@ function serviceLabel(s) {
             <div v-else class="pbc-res-empty small muted">未登记数据与中间件</div>
           </section>
 
-          <!-- 边界外上方（北）：南北向调用端 / 外部入口 -->
+          <!-- 边界外上方（北）：南北向调用端 / 角色 -->
           <div
             v-for="n in layout.northNodes"
             :key="'n-' + n.key"
@@ -282,10 +282,10 @@ function serviceLabel(s) {
             @click.stop="togglePin('caller', n.key)"
           >
             <b>{{ n.name }}</b>
-            <small>{{ n.kind === 'unknown' ? '未登记调用方（判不了）' : '端 / 外部入口（南北向）' }}</small>
+            <small>{{ n.kind === 'unknown' ? '未登记调用方（判不了）' : '调用端 / 角色（南北向）' }}</small>
           </div>
 
-          <!-- 边界外左侧（西）：东西向调用方 PBC（其他 PBC → 本 PBC） -->
+          <!-- 边界外左侧（西）：东西向入（上游 PBC / 外部后端集成系统 → 本 PBC） -->
           <div
             v-for="n in layout.westNodes"
             :key="'w-' + n.key"
@@ -294,16 +294,16 @@ function serviceLabel(s) {
             :style="boxStyle(n)"
             data-testid="ad-arch-external"
             :data-external="n.name"
-            :title="n.name + '（东西向调用本域 · 点击聚焦链路）'"
+            :title="n.name + (n.kind === 'system' ? '（外部系统 · 东西向集成 · 点击聚焦链路）' : '（东西向调用本域 · 点击聚焦链路）')"
             @mouseenter="hoveredNodeKey = 'ext:' + n.key"
             @mouseleave="hoveredNodeKey === 'ext:' + n.key && (hoveredNodeKey = '')"
             @click.stop="togglePin('ext', n.key)"
           >
             <b>{{ n.name }}</b>
-            <small>{{ n.kind === 'unknown' ? '未登记（判不了）' : '调用方 PBC（东西向入）' }}</small>
+            <small>{{ n.kind === 'unknown' ? '未登记（判不了）' : (n.kind === 'system' ? '外部系统（东西向集成）' : '调用方 PBC（东西向入）') }}</small>
           </div>
 
-          <!-- 边界外右侧（东）：东西向依赖方 PBC（本 PBC → 其他 PBC） -->
+          <!-- 边界外右侧（东）：东西向出（本 PBC → 下游 PBC / 外部后端集成系统） -->
           <div
             v-for="n in layout.eastNodes"
             :key="'e-' + n.key"
@@ -312,13 +312,13 @@ function serviceLabel(s) {
             :style="boxStyle(n)"
             data-testid="ad-arch-external"
             :data-external="n.name"
-            :title="n.name + '（东西向依赖域 · 点击聚焦链路）'"
+            :title="n.name + (n.kind === 'system' ? '（外部系统 · 东西向集成 · 点击聚焦链路）' : '（东西向依赖域 · 点击聚焦链路）')"
             @mouseenter="hoveredNodeKey = 'ext:' + n.key"
             @mouseleave="hoveredNodeKey === 'ext:' + n.key && (hoveredNodeKey = '')"
             @click.stop="togglePin('ext', n.key)"
           >
             <b>{{ n.name }}</b>
-            <small>{{ n.kind === 'unknown' ? '未登记（判不了）' : '依赖方 PBC（东西向出）' }}</small>
+            <small>{{ n.kind === 'unknown' ? '未登记（判不了）' : (n.kind === 'system' ? '外部系统（东西向集成）' : '依赖方 PBC（东西向出）') }}</small>
           </div>
 
           <!-- 连线 -->
@@ -418,14 +418,14 @@ function serviceLabel(s) {
 
     <div class="pbc-arch-hint small muted" data-testid="pbc-arch-inspector">
       <template v-if="activeEdgeData">
-        <span class="tag" :class="activeEdgeData.kind === 'north' ? 't-warn' : 't-info'" style="font-size: 9px">{{ activeEdgeData.kind === 'north' ? '北向调用' : '东西向接口' }}</span>
+        <span class="tag" :class="activeEdgeData.kind === 'north' ? 't-warn' : 't-info'" style="font-size: 9px">{{ activeEdgeData.kind === 'north' ? '南北向（端 → 服务）' : '东西向接口' }}</span>
         <b>{{ activeEdgeData.label }}</b>
         <span>{{ activeEdgeData.fromName }} → {{ activeEdgeData.toName }}</span>
         <span v-if="activeEdgeData.method || activeEdgeData.path" class="mono">{{ activeEdgeData.method }} {{ activeEdgeData.path }}</span>
         <span>· 点击进入契约详情</span>
       </template>
       <template v-else>
-        悬停或点击上方端节点 / 左右 PBC 节点聚焦交互链路；点击连线或接口标签进入详情并可返回；点击服务卡片可编辑。
+        悬停或点击上方端节点 / 左右东西向节点聚焦交互链路；点击连线或接口标签进入详情并可返回；点击服务卡片可编辑。
       </template>
     </div>
 
@@ -582,6 +582,7 @@ function serviceLabel(s) {
 .pbc-out-node.caller { border-top: 3px solid var(--ad-accent, #d96738); text-align: center; align-items: center; }
 .pbc-out-node.dep.west { border-left: 3px solid var(--ad-blue, #236da8); }
 .pbc-out-node.dep.east { border-right: 3px solid var(--ad-blue, #236da8); }
+.pbc-out-node.dep.system { background: color-mix(in srgb, var(--ad-paper, #fff) 93%, var(--ad-ice, #edf5fc)); }
 .pbc-out-node.unknown { border-style: dashed; color: var(--ad-dim, #647082); }
 .pbc-arch-edges { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: visible; }
 .pbc-edge { transition: opacity .18s ease; }
