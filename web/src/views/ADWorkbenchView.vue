@@ -10,6 +10,7 @@ import ADSystemGraph from '../components/ADSystemGraph.vue';
 import ADConceptGraph from '../components/ADConceptGraph.vue';
 import ADSequenceDiagram from '../components/ADSequenceDiagram.vue';
 import PBCADPanel from '../components/PBCADPanel.vue';
+import { conceptColorLabel } from '../adConceptGraph.js';
 import { S, refresh, currentProject, currentWorkspace, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -273,6 +274,43 @@ watch(sequences, (list) => {
   }
   if (!list.some((s) => s.key === seqKey.value)) seqKey.value = list[0].key;
 }, { immediate: true });
+
+const conceptColorBusy = ref(false);
+async function updateConceptColor({ concept, color }) {
+  if (!concept || !concept.unit || !color || conceptColorBusy.value) return;
+  conceptColorBusy.value = true;
+  try {
+    const cur = await api.adStructure(concept.unit);
+    const list = Array.isArray(cur?.structure?.concepts) ? cur.structure.concepts : [];
+    const targetId = String(concept.id || '').trim();
+    const targetName = String(concept.name || '').trim();
+    let matched = false;
+    const next = list.map((item) => {
+      if ((targetId && item.id === targetId) || (!targetId && targetName && item.name === targetName)) {
+        matched = true;
+        return { ...item, color };
+      }
+      return item;
+    });
+    if (!matched) {
+      toast('在归属单元结构中未找到对应概念，无法写入四色标记', 'err');
+      return;
+    }
+    const label = conceptColorLabel(color);
+    await api.updateADStructure(
+      concept.unit,
+      cur.version || '',
+      { concepts: next },
+      `更新概念「${concept.name || concept.id}」四色标记为「${label}」`,
+    );
+    toast(`已标记「${concept.name || concept.id}」为 ${label}`, 'ok');
+    await load();
+  } catch (e) {
+    toast(e.message || '保存概念四色标记失败', 'err');
+  } finally {
+    conceptColorBusy.value = false;
+  }
+}
 
 // 下钻到 PBC 的单元 AD：先压入当前整体 AD 的 URL 快照，浏览器后退可回到原视图；
 // 再设置当前项目/单元并进入方案 · AD（默认 PBC AD 视图）。
@@ -628,7 +666,10 @@ function kindLabel(kind) {
             :relations="relations"
             :flows="graph.flows"
             :pbcs="graph.pbcs"
+            :editable="true"
+            :saving-color="conceptColorBusy"
             @enter-pbc="enterPBCFromConcept"
+            @update-concept-color="updateConceptColor"
           />
         </section>
 

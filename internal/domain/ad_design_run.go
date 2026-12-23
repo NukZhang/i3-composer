@@ -59,9 +59,9 @@ const ADDesignSpecVersion = "ad-spec-2026-12-1"
 // 两者都落账，审计时才能分清是「规则换了」还是「说法换了」。
 const (
 	ADStagePromptVersionA = "a-2026-12-1"
-	ADStagePromptVersionB = "b-2026-12-23-1"
+	ADStagePromptVersionB = "b-2026-12-23-2"
 	ADStagePromptVersionC = "c-2026-12-22-1"
-	ADStagePromptVersionD = "d-2026-12-23-1"
+	ADStagePromptVersionD = "d-2026-12-23-2"
 	ADStagePromptVersionE = "e-2026-12-20-4"
 	ADStagePromptVersionF = "f-2026-12-20-5"
 )

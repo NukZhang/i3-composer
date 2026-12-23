@@ -90,7 +90,7 @@ const (
   "boundedContexts": [{"id": "CTX-001", "name": "验收上下文", "subdomainId": "SUB-001"}],
   "contextMappings": [{"id": "MAP-001", "fromContextId": "CTX-001", "toContextId": "CTX-001", "kind": "acl"}],
   "pbcs": [{"id": "PBC-001", "name": "验收", "responsibility": "负责完工验收", "contextId": "CTX-001"}],
-  "concepts": [{"id": "CON-001", "name": "完工申请", "domainId": "DOM-001", "contextId": "CTX-001"}],
+  "concepts": [{"id": "CON-001", "name": "完工申请", "color": "moment_interval", "domainId": "DOM-001", "contextId": "CTX-001"}],
   "conceptRelations": [{"id": "CREL-001", "fromConceptId": "CON-001", "toConceptId": "CON-001", "kind": "包含"}]
 }`
 	fixtureC = `{

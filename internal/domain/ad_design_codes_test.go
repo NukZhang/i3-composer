@@ -275,7 +275,16 @@ func TestIssueCodeMatrix(t *testing.T) {
 	stageD := func() []DesignIssue {
 		c := cleanDesign()
 		c.APIs = append(c.APIs, ADAPI{ID: "API-009", Method: "GET", Path: "/api/settle", Response: "id"})
-		c.Tables = append(c.Tables, ADTable{ID: "TBL-009", Name: "settle", AggregateID: "AGG-001", PBCID: "PBC-002"})
+		c.Tables = append(c.Tables,
+			ADTable{ID: "TBL-009", Name: "settle", AggregateID: "AGG-001", PBCID: "PBC-002"},
+			ADTable{
+				ID: "TBL-010", Name: "acceptance_item", AggregateID: "AGG-001", PBCID: "PBC-001",
+				Columns: []ADColumn{
+					{ID: "COL-010", Name: "id", Type: "uuid", PrimaryKey: true},
+					{ID: "COL-011", Name: "acceptance_id", Type: "uuid"},
+				},
+			},
+		)
 		return ValidateADDesignStage(ADDesignStageD, c)
 	}()
 
@@ -329,6 +338,7 @@ func TestIssueCodeMatrix(t *testing.T) {
 		{name: "子域没归属领域", code: CodeSubdomainDomainMissing, path: "subdomains[1]", issues: stageB},
 		{name: "PBC 没归属上下文", code: CodePBCContextMissing, path: "pbcs[1]", issues: stageB},
 		{name: "孤立概念", code: CodeConceptOrphan, path: "concepts[2]", issues: stageB},
+		{name: "阶段 B 概念缺四色语义", code: CodeConceptColorMissing, path: "concepts[2].color", issues: stageB},
 		{name: "技术组件当领域", code: CodeDomainTechnicalComponent, path: "subdomains[2].name", issues: stageB},
 		{name: "聚合没归属 PBC", code: CodeAggregatePBCMissing, path: "aggregates[1]", issues: stageC},
 		{name: "PBC 没有聚合", code: CodePBCAggregateMissing, path: "pbcs[1]", issues: stageC},
@@ -336,6 +346,7 @@ func TestIssueCodeMatrix(t *testing.T) {
 		{name: "状态迁移没规则来源", code: CodeStateTransitionRuleEmpty, path: "aggregates[1].stateMachine[0]", issues: stageC},
 		{name: "接口没方向", code: CodeAPIDirectionMissing, path: "apis[1].direction", issues: stageD},
 		{name: "表与聚合不同域", code: CodeTablePBCMismatch, path: "tables[1]", issues: stageD},
+		{name: "同 PBC 关联表缺外键与基数", code: CodeTableFKMissing, path: "tables[2].constraints", issues: stageD},
 		{name: "需求没覆盖", code: CodeRequirementUncovered, path: "requirements[1]", issues: stageE},
 
 		// ---- 编辑补丁（Gitee #IL48ZS P8） ----

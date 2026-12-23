@@ -22,6 +22,7 @@ import {
   traceATsFor,
   branchIsFailure,
 } from '../src/adSequence.js';
+import { buildPbcArchModel, layoutPbcArch } from '../src/adPbcArch.js';
 
 function sampleOverview() {
   return {
@@ -310,4 +311,50 @@ test('时序图末列自调用不裁剪右边缘且参与者框完全落在画�
   assert.equal(selfMsg.self, true);
   assert.ok(selfMsg.x1 + 160 <= model.width, `末列自调用右侧应留足标注宽度：x1=${selfMsg.x1} width=${model.width}`);
   assert.ok(selfMsg.y - model.messages[0].y >= 55, '带映射标注的消息应动态拉高行距避免叠行');
+});
+
+test('PBC 架构图：南北向端在边界上方竖直向下，东西向 PBC 分布在左右两侧水平连线（#IL57G6）', () => {
+  const view = {
+    unit: 'u-iot',
+    pbcGroups: [{
+      pbc: { id: 'PBC-001', name: '设备与物联域' },
+      components: [{ id: 'CMP-001', name: '设备与物联服务', type: 'service', port: 8081 }],
+      datastores: [{ id: 'DST-001', name: '设备与物联库' }],
+      middleware: [{ id: 'MW-001', name: '事件总线' }],
+      events: [],
+    }],
+    apis: {
+      northSouth: [
+        { id: 'API-01', name: '同步设备主数据', method: 'POST', path: '/api/v1/devices/sync', direction: 'north_south', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['ACT-011'] },
+      ],
+      eastWest: [
+        { id: 'API-02', name: '查询空间与设备', method: 'GET', path: '/api/v1/spaces', direction: 'east_west', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['PBC-002'] },
+      ],
+    },
+    design: {
+      actors: [{ id: 'ACT-011', name: 'SAP PM 主数据系统' }],
+    },
+    project: {
+      pbcKeys: { 'PBC-001': 'u-iot#PBC-001' },
+      inboundApis: [{ apiId: 'API-02', fromKey: 'u-maint#PBC-002', fromName: '维护与安全域', method: 'GET', path: '/api/v1/spaces' }],
+      outboundApis: [{ apiId: 'API-99', toKey: 'u-base#PBC-009', toName: '平台底座', method: 'GET', path: '/api/v1/tenants', label: '校验租户' }],
+    },
+  };
+  const model = buildPbcArchModel(view, 'PBC-001');
+  const layout = layoutPbcArch(model);
+  assert.equal(layout.northNodes.length, 1);
+  assert.equal(layout.westNodes.length, 1);
+  assert.equal(layout.eastNodes.length, 1);
+  // 南北向调用端在 PBC 边界正上方。
+  assert.ok(layout.northNodes[0].y + layout.northNodes[0].h < layout.boundary.y, '南北向端应在 PBC 边界正上方');
+  // 东西向上游 PBC 在西侧（左），下游 PBC 在东侧（右）。
+  assert.ok(layout.westNodes[0].x + layout.westNodes[0].w < layout.boundary.x, '上游调用方 PBC 应在西侧');
+  assert.ok(layout.eastNodes[0].x > layout.boundary.x + layout.boundary.w, '下游依赖方 PBC 应在东侧');
+  // 南北向边自上而下，东西向边水平流向。
+  const northEdge = layout.edges.find((e) => e.kind === 'north');
+  const inEdge = layout.edges.find((e) => e.kind === 'inbound');
+  const outEdge = layout.edges.find((e) => e.kind === 'outbound');
+  assert.ok(northEdge.sy < northEdge.ty, '南北向连线应自上而下进入边界');
+  assert.ok(inEdge.sx < inEdge.tx, '西侧上游 PBC 应水平向右连入');
+  assert.ok(outEdge.sx < outEdge.tx, '东侧下游 PBC 应水平向右连出');
 });

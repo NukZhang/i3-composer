@@ -232,8 +232,13 @@ watch(domainGraph, () => {
   }
 });
 
-watch(() => [tab.value, physical.value.relations.length, Object.values(openPhysical.value).join(',')], () => {
-  if (tab.value === 'table') nextTick(computeErEdges);
+watch(() => [tab.value, physical.value.relations.length, physical.value.tables.length, Object.values(openPhysical.value).join(',')], () => {
+  if (tab.value === 'table') {
+    nextTick(() => {
+      computeErEdges();
+      setTimeout(computeErEdges, 80);
+    });
+  }
 }, { immediate: true });
 watch(() => [props.unit, S.tick], () => { nextTick(resetErEls); }, { immediate: true });
 
@@ -848,11 +853,82 @@ function subscriptionProducerText(ev) {
   return '未登记生产者（项目内无发布方）';
 }
 
-// ---------- 物理模型 ER 叠层：按当前渲染出的表卡片位置画边 ----------
+// ---------- 物理模型 ER 叠层：按当前渲染出的表卡片位置画边（含 1:1 / 1:N / N:1 鸦脚与基数胶囊） ----------
 const erBoard = ref(null);
 const erTableEls = new Map();
 const erEdgePaths = ref([]);
 const erOverlay = reactive({ w: 0, h: 0 });
+const hoveredErEdgeId = ref('');
+const hoveredErTableId = ref('');
+let erResizeObs = null;
+watch(erBoard, (el) => {
+  if (erResizeObs) {
+    erResizeObs.disconnect();
+    erResizeObs = null;
+  }
+  if (el && typeof ResizeObserver !== 'undefined') {
+    erResizeObs = new ResizeObserver(() => computeErEdges());
+    erResizeObs.observe(el);
+  }
+});
+onBeforeUnmount(() => {
+  if (erResizeObs) erResizeObs.disconnect();
+});
+
+const fkBadgeByTableCol = computed(() => {
+  const m = new Map();
+  for (const r of listOf(physical.value.relations)) {
+    if (!r || !r.verified || !r.fromColumn) continue;
+    const keys = [r.fromTableId, r.fromTable].filter(Boolean);
+    for (const tk of keys) {
+      m.set(`${tk}::${r.fromColumn}`, {
+        toTable: r.toTable || r.toTableId,
+        toColumn: r.toColumn || 'id',
+        cardinality: r.cardinality || 'N:1',
+        kind: r.kind,
+      });
+    }
+  }
+  return m;
+});
+function fkBadgeFor(table, colName) {
+  if (!table || !colName) return null;
+  return fkBadgeByTableCol.value.get(`${table.id}::${colName}`)
+    || fkBadgeByTableCol.value.get(`${table.name}::${colName}`)
+    || null;
+}
+function erCardEnds(cardinality) {
+  const raw = String(cardinality || 'N:1').trim().toUpperCase();
+  const parts = raw.split(':');
+  const left = parts[0] || 'N';
+  const right = parts[1] || '1';
+  return {
+    startMany: /[NM\*]/.test(left),
+    endMany: /[NM\*]/.test(right),
+    label: raw || 'N:1',
+  };
+}
+function isErEdgeActive(e) {
+  if (hoveredErEdgeId.value) return hoveredErEdgeId.value === e.id;
+  if (hoveredErTableId.value) {
+    return e.fromTableKey === hoveredErTableId.value || e.toTableKey === hoveredErTableId.value;
+  }
+  return false;
+}
+function isErEdgeDim(e) {
+  if (!hoveredErEdgeId.value && !hoveredErTableId.value) return false;
+  return !isErEdgeActive(e);
+}
+function isErTableActive(t) {
+  const tk = erKey(t);
+  if (!tk) return false;
+  if (hoveredErTableId.value) return hoveredErTableId.value === tk;
+  if (hoveredErEdgeId.value) {
+    const hit = erEdgePaths.value.find((e) => e.id === hoveredErEdgeId.value);
+    return !!(hit && (hit.fromTableKey === tk || hit.toTableKey === tk));
+  }
+  return false;
+}
 function erKey(t) { return (t && (t.id || t.name)) || ''; }
 function setErTableRef(t, el) {
   const key = erKey(t);
@@ -868,10 +944,13 @@ function computeErEdges() {
   erOverlay.w = board.scrollWidth;
   erOverlay.h = board.scrollHeight;
   const paths = [];
+  const pairSeen = new Map();
   for (const r of listOf(physical.value.relations)) {
     if (!r || !r.verified) continue;
-    const fromEl = erTableEls.get(r.fromTableId || r.fromTable);
-    const toEl = erTableEls.get(r.toTableId || r.toTable);
+    const fromKey = r.fromTableId || r.fromTable;
+    const toKey = r.toTableId || r.toTable;
+    const fromEl = erTableEls.get(fromKey) || erTableEls.get(r.fromTable);
+    const toEl = erTableEls.get(toKey) || erTableEls.get(r.toTable);
     if (!fromEl || !toEl) continue;
     const a = fromEl.getBoundingClientRect();
     const b = toEl.getBoundingClientRect();
@@ -879,33 +958,74 @@ function computeErEdges() {
     const ay = a.top - br.top + board.scrollTop;
     const bx = b.left - br.left + board.scrollLeft;
     const by = b.top - br.top + board.scrollTop;
-    const acx = ax + a.width / 2;
-    const acy = ay + a.height / 2;
-    const bcx = bx + b.width / 2;
-    const bcy = by + b.height / 2;
-    const horizontal = Math.abs(bcx - acx) >= Math.abs(bcy - acy);
-    let sx, sy, tx, ty, d;
-    if (horizontal) {
-      const right = bcx >= acx;
-      sx = right ? ax + a.width : ax;
-      sy = acy;
-      tx = right ? bx : bx + b.width;
-      ty = bcy;
-      const mx = (sx + tx) / 2;
-      d = `M ${sx} ${sy} C ${mx} ${sy} ${mx} ${ty} ${tx} ${ty}`;
+    const ends = erCardEnds(r.cardinality);
+    let sx, sy, tx, ty, d, labelX, labelY;
+
+    if (fromEl === toEl) {
+      // 自引用外键（如 space.parent_id -> space.id）：在表卡右上侧画紧凑回环。
+      sx = ax + a.width;
+      sy = ay + Math.min(34, a.height * 0.3);
+      tx = ax + a.width;
+      ty = ay + Math.min(82, a.height * 0.72);
+      const loopX = sx + 34;
+      d = `M ${sx} ${sy} C ${loopX} ${sy - 14} ${loopX} ${ty + 14} ${tx} ${ty}`;
+      labelX = Math.round(loopX - 4);
+      labelY = Math.round((sy + ty) / 2);
     } else {
-      const down = bcy >= acy;
-      sx = acx;
-      sy = down ? ay + a.height : ay;
-      tx = bcx;
-      ty = down ? by : by + b.height;
-      const my = (sy + ty) / 2;
-      d = `M ${sx} ${sy} C ${sx} ${my} ${tx} ${my} ${tx} ${ty}`;
+      const pairKey = [fromKey, toKey].sort().join('|');
+      const idx = pairSeen.get(pairKey) || 0;
+      pairSeen.set(pairKey, idx + 1);
+      const offset = (idx % 2 === 0 ? 1 : -1) * Math.ceil(idx / 2) * 20;
+
+      const acx = ax + a.width / 2;
+      const acy = ay + a.height / 2;
+      const bcx = bx + b.width / 2;
+      const bcy = by + b.height / 2;
+      const sameRow = Math.abs(bcy - acy) < Math.max(a.height, b.height) * 0.55;
+      const horizontal = sameRow || Math.abs(bcx - acx) >= Math.abs(bcy - acy) * 1.15;
+
+      if (horizontal) {
+        const right = bcx >= acx;
+        const gap = right ? (bx - (ax + a.width)) : (ax - (bx + b.width));
+        if (gap >= 16) {
+          sx = right ? ax + a.width : ax;
+          sy = acy + offset;
+          tx = right ? bx : bx + b.width;
+          ty = bcy + offset;
+          const mx = (sx + tx) / 2;
+          d = `M ${sx} ${sy} C ${mx} ${sy} ${mx} ${ty} ${tx} ${ty}`;
+          labelX = Math.round(mx);
+          labelY = Math.round((sy + ty) / 2);
+        } else {
+          // 同行跨卡片（中间隔着另一张表）：从卡片底边下方拱形绕行，避免穿过中间表文字。
+          sx = acx + offset;
+          sy = ay + a.height;
+          tx = bcx + offset;
+          ty = by + b.height;
+          const archY = Math.max(sy, ty) + 26 + idx * 14;
+          d = `M ${sx} ${sy} C ${sx} ${archY} ${tx} ${archY} ${tx} ${ty}`;
+          labelX = Math.round((sx + tx) / 2);
+          labelY = Math.round(archY - 4);
+        }
+      } else {
+        const down = bcy >= acy;
+        sx = acx + offset;
+        sy = down ? ay + a.height : ay;
+        tx = bcx + offset;
+        ty = down ? by : by + b.height;
+        const my = (sy + ty) / 2;
+        d = `M ${sx} ${sy} C ${sx} ${my} ${tx} ${my} ${tx} ${ty}`;
+        labelX = Math.round((sx + tx) / 2);
+        labelY = Math.round(my);
+      }
     }
+    const pillW = Math.max(30, ends.label.length * 7.5 + 14);
     paths.push({
-      id: r.id, d, sx, sy, tx, ty, kind: r.kind, cardinality: r.cardinality,
+      id: r.id, d, sx, sy, tx, ty, kind: r.kind, cardinality: ends.label,
+      startMany: ends.startMany, endMany: ends.endMany,
+      fromTableKey: fromKey, toTableKey: toKey,
       fromTable: r.fromTable, toTable: r.toTable, fromColumn: r.fromColumn, toColumn: r.toColumn,
-      labelX: Math.round((sx + tx) / 2), labelY: Math.round((sy + ty) / 2) - 5,
+      labelX, labelY, pillW,
     });
   }
   erEdgePaths.value = paths;
@@ -1063,11 +1183,19 @@ function onErResize() { nextTick(computeErEdges); }
         </div>
         <div v-if="!physical.tables.length" class="small muted" data-testid="ad-physical-empty">未登记物理表（判不了）</div>
         <div class="er-relations" data-testid="ad-er-relations">
-          <div class="small muted" style="margin-bottom: 3px">ER 关系（按源表/列、目标表/列与约束证据核对；证据不足标「待补」，跨域标逻辑引用）</div>
+          <div class="row wrap" style="gap: 8px; margin-bottom: 4px; align-items: center">
+            <span class="small muted">ER 关系（按源表/列、目标表/列与约束证据核对；证据不足标「待补」，跨域标逻辑引用）</span>
+            <span class="spacer" style="flex: 1" />
+            <span class="er-legend-note small muted">
+              <i class="er-leg-line solid" /> 外键
+              <i class="er-leg-line dash" /> 逻辑引用 · <b>1:1</b> 一对一 / <b>N:1</b> 多对一 / <b>1:N</b> 一对多
+            </span>
+          </div>
           <div
             v-for="r in physical.relations"
             :key="'er-rel-' + (r.constraintId || r.id || r.constraintName)"
             class="er-rel-row"
+            :class="{ hot: hoveredErEdgeId === r.id }"
             data-testid="ad-er-edge"
             :data-kind="r.kind"
             :data-verified="r.verified ? '1' : '0'"
@@ -1076,6 +1204,8 @@ function onErResize() { nextTick(computeErEdges); }
             :data-from-column="r.fromColumn"
             :data-to-table="r.toTable"
             :data-to-column="r.toColumn"
+            @mouseenter="hoveredErEdgeId = r.id"
+            @mouseleave="hoveredErEdgeId = ''"
           >
             <b class="small">{{ r.fromTable || '待补' }}</b>
             <span class="mono small">{{ r.fromColumn || '待补' }}</span>
@@ -1085,7 +1215,7 @@ function onErResize() { nextTick(computeErEdges); }
             <span class="tag" :class="r.kind === 'foreign' ? 't-ok' : r.kind === 'logical' ? 't-info' : 't-warn'" style="font-size: 9px">
               {{ r.kind === 'foreign' ? '外键' : r.kind === 'logical' ? '逻辑引用' : '待补' }}
             </span>
-            <span class="tag t-gray" style="font-size: 9px" data-testid="ad-er-cardinality">{{ r.cardinality }}</span>
+            <span class="tag er-card-chip" style="font-size: 9.5px" data-testid="ad-er-cardinality">{{ r.cardinality }}</span>
             <span v-if="r.missing && r.missing.length" class="small muted">待补：{{ r.missing.join('；') }}</span>
           </div>
           <div v-if="!physical.relations.length" class="small muted">未登记外键约束或关系证据不足（待补）</div>
@@ -1093,15 +1223,24 @@ function onErResize() { nextTick(computeErEdges); }
         <div ref="erBoard" class="er-board" data-testid="ad-physical-board">
           <svg v-if="erEdgePaths.length" class="er-overlay" :width="erOverlay.w" :height="erOverlay.h">
             <defs>
-              <marker id="ad-er-tip" markerWidth="6" markerHeight="6" refX="5.6" refY="3" orient="auto">
-                <path fill="currentColor" d="M0 0L6 3L0 6Z" />
+              <marker id="ad-er-one-start" markerWidth="10" markerHeight="10" refX="3" refY="5" orient="auto">
+                <path fill="none" stroke="currentColor" stroke-width="1.6" d="M4 1 L4 9 M7 1 L7 9" />
+              </marker>
+              <marker id="ad-er-one-end" markerWidth="10" markerHeight="10" refX="7" refY="5" orient="auto">
+                <path fill="none" stroke="currentColor" stroke-width="1.6" d="M3 1 L3 9 M6 1 L6 9" />
+              </marker>
+              <marker id="ad-er-many-start" markerWidth="12" markerHeight="12" refX="2" refY="6" orient="auto">
+                <path fill="none" stroke="currentColor" stroke-width="1.5" d="M10 6 L1 1.5 M10 6 L1 6 M10 6 L1 10.5" />
+              </marker>
+              <marker id="ad-er-many-end" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+                <path fill="none" stroke="currentColor" stroke-width="1.5" d="M2 6 L11 1.5 M2 6 L11 6 M2 6 L11 10.5" />
               </marker>
             </defs>
             <g
               v-for="e in erEdgePaths"
               :key="'erp-' + e.id"
               class="er-overlay-edge"
-              :class="e.kind"
+              :class="[e.kind, { hot: isErEdgeActive(e), dim: isErEdgeDim(e) }]"
               data-testid="ad-er-edge-path"
               :data-from-table="e.fromTable"
               :data-from-column="e.fromColumn"
@@ -1109,9 +1248,31 @@ function onErResize() { nextTick(computeErEdges); }
               :data-to-column="e.toColumn"
               :data-kind="e.kind"
               :data-cardinality="e.cardinality"
+              @mouseenter="hoveredErEdgeId = e.id"
+              @mouseleave="hoveredErEdgeId = ''"
             >
-              <path :d="e.d" fill="none" :stroke-dasharray="e.kind === 'logical' ? '5 4' : null" marker-end="url(#ad-er-tip)" />
-              <text :x="e.labelX" :y="e.labelY" text-anchor="middle">{{ e.cardinality }}</text>
+              <title>{{ e.fromTable }}.{{ e.fromColumn }} → {{ e.toTable }}.{{ e.toColumn }}（{{ e.cardinality }} · {{ e.kind === 'logical' ? '逻辑引用' : '外键' }}）</title>
+              <path class="er-hit" :d="e.d" fill="none" />
+              <path
+                class="er-line"
+                :d="e.d"
+                fill="none"
+                :stroke-dasharray="e.kind === 'logical' ? '5 4' : null"
+                :marker-start="e.startMany ? 'url(#ad-er-many-start)' : 'url(#ad-er-one-start)'"
+                :marker-end="e.endMany ? 'url(#ad-er-many-end)' : 'url(#ad-er-one-end)'"
+              />
+              <circle v-if="isErEdgeActive(e)" r="3" class="er-pulse">
+                <animateMotion dur="1.2s" repeatCount="indefinite" :path="e.d" />
+              </circle>
+              <rect
+                class="er-badge-bg"
+                :x="e.labelX - e.pillW / 2"
+                :y="e.labelY - 9"
+                :width="e.pillW"
+                height="18"
+                rx="9"
+              />
+              <text class="er-badge-tx" :x="e.labelX" :y="e.labelY + 3.5" text-anchor="middle">{{ e.cardinality }}</text>
             </g>
           </svg>
           <div class="er-grid" data-testid="ad-physical-er">
@@ -1138,17 +1299,29 @@ function onErResize() { nextTick(computeErEdges); }
                   :ref="(el) => setErTableRef(t, el)"
                   type="button"
                   class="er-table"
+                  :class="{ hot: isErTableActive(t) }"
                   data-testid="ad-physical-table"
                   :data-table="t.id || ''"
+                  @mouseenter="hoveredErTableId = erKey(t)"
+                  @mouseleave="hoveredErTableId = ''"
                   @click="openEdit('table', t)"
                 >
                   <div class="er-table-h"><b>{{ t.name || t.id }}</b><small class="mono">{{ t.id }}</small></div>
                   <div v-for="c in listOf(t.columns)" :key="'c-' + (c.id || c.name)" class="er-col mono">
-                    <span>{{ c.name }}</span><span>{{ c.type || '—' }}{{ c.primaryKey ? ' PK' : '' }}{{ c.nullable ? ' NULL' : '' }}</span>
+                    <span class="er-col-name">
+                      {{ c.name }}
+                      <em v-if="c.primaryKey" class="er-col-tag pk">PK</em>
+                      <em
+                        v-if="fkBadgeFor(t, c.name)"
+                        class="er-col-tag fk"
+                        :title="'外键 → ' + fkBadgeFor(t, c.name).toTable + '.' + fkBadgeFor(t, c.name).toColumn + ' (' + fkBadgeFor(t, c.name).cardinality + ')'"
+                      >FK {{ fkBadgeFor(t, c.name).cardinality }}</em>
+                    </span>
+                    <span class="er-col-type">{{ c.type || '—' }}{{ c.nullable ? ' NULL' : '' }}</span>
                   </div>
                   <div v-if="!listOf(t.columns).length" class="small muted">未登记字段</div>
-                  <div v-if="listOf(t.indexes).length" class="small muted">索引：{{ listOf(t.indexes).map((x) => (x.name || '') + '(' + listOf(x.columns).join(',') + ')' + (x.unique ? ' UNIQUE' : '')).join('、') }}</div>
-                  <div v-if="listOf(t.constraints).length" class="small muted">约束：{{ listOf(t.constraints).map((x) => (x.kind || '') + ' ' + (x.name || '')).join('、') }}</div>
+                  <div v-if="listOf(t.indexes).length" class="small muted er-meta-line">索引：{{ listOf(t.indexes).map((x) => (x.name || '') + '(' + listOf(x.columns).join(',') + ')' + (x.unique ? ' UNIQUE' : '')).join('、') }}</div>
+                  <div v-if="listOf(t.constraints).length" class="small muted er-meta-line">约束：{{ listOf(t.constraints).map((x) => (x.kind || '') + ' ' + (x.name || '') + (x.cardinality ? ' [' + x.cardinality + ']' : '')).join('、') }}</div>
                 </button>
                 <div v-if="!grp.tables.length" class="small muted" style="padding: 4px">该聚合尚未映射表（点击新增表）</div>
                 <button v-if="!readonly" type="button" class="btn tiny" style="margin: 4px" @click="addTableForAggregate(grp.aggregate)">＋ 为此聚合新增表</button>
@@ -1724,37 +1897,94 @@ function onErResize() { nextTick(computeErEdges); }
 .ad-node:hover { outline: 2px solid var(--ad-accent, #c45120); outline-offset: 1px; }
 .ad-edge-legend { margin-top: 4px; color: var(--ad-dim, var(--tx-7)); }
 .er-relations { border: 1px solid var(--ad-line, var(--line-e)); border-radius: 10px; padding: 9px 12px; background: var(--ad-wash, var(--bg-inset)); margin-bottom: 10px; }
-.er-rel-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 4px 0; border-top: 1px dashed var(--ad-line, var(--line-a)); font-size: 12px; }
+.er-legend-note { display: inline-flex; align-items: center; gap: 6px; }
+.er-leg-line { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--ad-blue, #236da8); vertical-align: middle; }
+.er-leg-line.dash { border-top-style: dashed; border-top-color: var(--purple, #7c3aed); margin-left: 4px; }
+.er-rel-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 4px 6px; border-top: 1px dashed var(--ad-line, var(--line-a)); border-radius: 6px; font-size: 12px; transition: background .15s ease; }
 .er-rel-row:first-of-type { border-top: 0; }
-.er-board { position: relative; }
-.er-overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 2; color: var(--ad-blue, var(--info)); }
-.er-overlay-edge path { stroke: var(--ad-blue, var(--info)); stroke-width: 1.4; }
-.er-overlay-edge.logical path { stroke: var(--purple); }
-.er-overlay-edge text { font-size: 10px; fill: var(--ad-dim, var(--tx-6)); paint-order: stroke; stroke: var(--ad-canvas, var(--bg-inset)); stroke-width: 3px; }
-.er-grid { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; position: relative; z-index: 1; }
+.er-rel-row:hover, .er-rel-row.hot { background: color-mix(in srgb, var(--ad-blue, #236da8) 10%, var(--ad-paper, #fff)); }
+.er-card-chip {
+  background: color-mix(in srgb, var(--ad-blue, #236da8) 14%, var(--ad-paper, #fff));
+  color: var(--ad-blue, #236da8);
+  border: 1px solid color-mix(in srgb, var(--ad-blue, #236da8) 38%, transparent);
+  font-weight: 700;
+}
+.er-board {
+  position: relative;
+  border: 1px solid var(--ad-line, var(--line-e));
+  border-radius: 10px;
+  background: radial-gradient(var(--ad-canvas-dot, #e1e6ee) .75px, transparent 1px) 0 0 / 16px 16px,
+    var(--ad-wash, var(--bg-inset));
+  padding: 14px 42px 34px 14px;
+  overflow-x: auto;
+}
+.er-overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 3; color: var(--ad-blue, #236da8); }
+.er-overlay-edge { pointer-events: visiblePainted; cursor: pointer; transition: opacity .16s ease; }
+.er-overlay-edge.dim { opacity: 0.22; }
+.er-overlay-edge .er-hit { pointer-events: stroke; stroke: transparent; stroke-width: 14; }
+.er-overlay-edge .er-line { stroke: var(--ad-blue, #236da8); stroke-width: 1.75; transition: stroke .15s ease, stroke-width .15s ease; }
+.er-overlay-edge.logical { color: var(--purple, #7c3aed); }
+.er-overlay-edge.logical .er-line { stroke: var(--purple, #7c3aed); }
+.er-overlay-edge.hot .er-line, .er-overlay-edge:hover .er-line { stroke: var(--ad-accent, #c45120); stroke-width: 2.4; }
+.er-overlay-edge.hot, .er-overlay-edge:hover { color: var(--ad-accent, #c45120); }
+.er-pulse { pointer-events: none; fill: var(--ad-accent, #c45120); filter: drop-shadow(0 0 3px currentColor); }
+.er-badge-bg {
+  fill: var(--ad-paper, #fff);
+  stroke: currentColor;
+  stroke-width: 1.3;
+}
+.er-badge-tx {
+  font-size: 10px; font-weight: 700; fill: currentColor;
+  font-family: "SF Mono", Menlo, monospace; pointer-events: none;
+}
+.er-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  gap: 40px 52px;
+  align-items: start;
+  position: relative;
+  z-index: 1;
+}
 .er-group {
-  border: 1px solid var(--ad-line, var(--line-e)); border-radius: 10px; background: var(--ad-wash, var(--bg-inset));
-  padding: 8px; min-width: 220px; flex: 1 1 280px;
+  border: 1px solid var(--ad-line, var(--line-e)); border-radius: 10px; background: var(--ad-paper, var(--bg-card));
+  padding: 9px; min-width: 0; box-sizing: border-box;
+  box-shadow: var(--ad-shadow-sm, 0 1px 3px rgba(15, 23, 42, .05));
 }
 .er-group-title {
   display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%;
-  border: 0; background: transparent; color: var(--ad-blue, var(--info)); cursor: pointer; padding: 4px;
+  border: 0; background: transparent; color: var(--ad-blue, var(--info)); cursor: pointer; padding: 3px 4px;
   text-align: left;
 }
 .er-group-title strong { font-size: 12.5px; }
-.er-group-title small { color: var(--ad-dim, var(--tx-7)); }
+.er-group-title small { color: var(--ad-dim, var(--tx-7)); white-space: nowrap; }
 .er-table {
-  display: block; width: 100%; text-align: left; margin-top: 7px;
-  border: 1px solid var(--ad-blue, var(--line-c)); border-radius: 6px;
+  display: block; width: 100%; box-sizing: border-box; text-align: left; margin-top: 7px;
+  border: 1px solid var(--ad-blue, var(--line-c)); border-radius: 7px;
   background: var(--ad-paper, var(--bg-card)); color: var(--ad-ink, var(--tx-2)); padding: 0; cursor: pointer;
   overflow: hidden; box-shadow: var(--ad-shadow-sm, none);
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
 }
-.er-table:hover { border-color: var(--ad-accent, #c45120); }
-.er-table-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 4px 9px; background: var(--ad-ice, var(--bg-inset)); color: var(--ad-blue, var(--info)); }
-.er-table-h b { font-size: 12.5px; }
-.er-table-h small { font-size: 10.5px; color: inherit; opacity: .8; }
-.er-col { display: flex; justify-content: space-between; gap: 8px; padding: 1px 9px; font-size: 11px; line-height: 19px; color: var(--ad-ink, var(--tx-4)); border-top: 1px solid var(--ad-line, var(--line-e)); }
-.er-table > .small.muted { padding: 3px 9px; }
+.er-table:hover, .er-table.hot {
+  border-color: var(--ad-accent, #c45120);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--ad-accent, #c45120) 18%, transparent);
+}
+.er-table-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 5px 9px; background: var(--ad-ice, var(--bg-inset)); color: var(--ad-blue, var(--info)); }
+.er-table-h b { font-size: 12.5px; overflow-wrap: anywhere; }
+.er-table-h small { font-size: 10.5px; color: inherit; opacity: .82; flex: 0 0 auto; }
+.er-col {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 2px 9px; font-size: 11px; line-height: 19px; color: var(--ad-ink, var(--tx-4));
+  border-top: 1px solid var(--ad-line, var(--line-e)); min-width: 0;
+}
+.er-col-name { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.er-col-type { flex: 0 0 auto; color: var(--ad-dim, var(--tx-6)); font-size: 10.5px; }
+.er-col-tag {
+  font-style: normal; font-size: 9px; font-weight: 700; line-height: 1;
+  padding: 2px 4px; border-radius: 3px; white-space: nowrap;
+}
+.er-col-tag.pk { background: color-mix(in srgb, var(--ok, #16a34a) 16%, transparent); color: var(--ok, #15803d); }
+.er-col-tag.fk { background: color-mix(in srgb, var(--ad-blue, #236da8) 16%, transparent); color: var(--ad-blue, #236da8); }
+.er-table > .small.muted { padding: 4px 9px; overflow-wrap: anywhere; word-break: break-word; line-height: 1.4; }
 .ad-catalog {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);

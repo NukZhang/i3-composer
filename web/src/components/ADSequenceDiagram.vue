@@ -149,7 +149,7 @@ function labelAnchor(m) {
           :data-participant="p.id"
           :data-kind="p.kind"
         >
-          <line :x1="p.cx" :y1="p.y + p.h" :x2="p.cx" :y2="model.lifelineBottom" class="pt-lifeline" />
+          <line :x1="p.cx" :y1="p.y + p.h" :x2="p.cx" :y2="model.lifelineBottom" class="pt-lifeline" :class="'kind-' + p.kind" />
           <rect :x="p.x" :y="p.y" :width="p.w" :height="p.h" rx="7" class="pt-box" :class="'kind-' + p.kind" />
           <text :x="p.cx" :y="p.y + 15" text-anchor="middle" class="pt-name">{{ p.name }}</text>
           <text :x="p.cx" :y="p.y + 28" text-anchor="middle" class="pt-kind">{{ kindText(p.kind) }}</text>
@@ -263,9 +263,25 @@ function labelAnchor(m) {
 }
 .ad-seq-svg { display: block; margin: 0 auto; }
 .seq-pt { transition: opacity .16s ease; }
-.seq-pt.dim { opacity: 0.36; }
-.pt-lifeline { stroke: var(--ad-line, #d8dfe9); stroke-dasharray: 4 5; transition: stroke .16s ease; }
-.seq-pt.active .pt-lifeline { stroke: var(--ad-blue, #236da8); stroke-width: 1.5; }
+.seq-pt.dim { opacity: 0.42; }
+.pt-lifeline {
+  stroke: color-mix(in srgb, var(--ad-blue, #236da8) 46%, var(--ad-dim, #647082));
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  opacity: 0.82;
+  transition: stroke .16s ease, stroke-width .16s ease, opacity .16s ease;
+}
+.pt-lifeline.kind-actor {
+  stroke: color-mix(in srgb, var(--ad-accent, #d96738) 54%, var(--ad-dim, #647082));
+}
+.seq-pt.active .pt-lifeline {
+  stroke: var(--ad-blue, #236da8);
+  stroke-width: 2.2;
+  opacity: 1;
+}
+.seq-pt.active .pt-lifeline.kind-actor {
+  stroke: var(--ad-accent, #c45120);
+}
 .pt-box { fill: var(--ad-paper, var(--bg-card)); stroke: var(--ad-blue, #236da8); stroke-width: 1.3; transition: stroke-width .16s ease, filter .16s ease; }
 .pt-box.kind-actor { stroke: var(--ad-accent, #d96738); }
 .seq-pt.active .pt-box { stroke-width: 2; filter: drop-shadow(0 2px 6px rgba(35, 109, 168, .18)); }

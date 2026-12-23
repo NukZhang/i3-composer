@@ -128,7 +128,7 @@ var adContractObjects = map[string]adContractObjectDoc{
 			adField("id", "string", true, "稳定 ID，前缀 `CON`，如 `CON-001`"),
 			adField("name", "string", true, "领域概念名称"),
 			adField("definition", "string", false, "可选，概念定义"),
-			adField("color", "string", false, "可选，四色语义枚举 `role` | `party_place_thing` | `description` | `moment_interval`；留空表示待确认，不要写 yellow/blue 等颜色词"),
+			adField("color", "string", true, "必填，四色语义枚举 `moment_interval` | `role` | `party_place_thing` | `description`；阶段 B 必须为每个概念指定四色语义，不得留空，不要写 pink/yellow/green/blue 等颜色词"),
 			adField("domainId", "string", false, "引用：所属领域 ID；与 `contextId` 至少写一个"),
 			adField("contextId", "string", false, "引用：所属上下文 ID；与 `domainId` 至少写一个（都没有报 `CONCEPT_ORPHAN`）"),
 		},
@@ -395,11 +395,11 @@ var adContractObjects = map[string]adContractObjectDoc{
 		Fields: []adContractFieldDoc{
 			adField("id", "string", true, "稳定 ID，前缀 `CONS`，如 `CONS-001`"),
 			adField("name", "string", false, "可选，约束名"),
-			adField("kind", "string", false, "可选，约束类型，如 `primary` / `unique` / `foreign_key` / `check`"),
-			adField("columns", "string[]", false, "可选，约束涉及的源列名"),
-			adField("refTable", "string", false, "可选，外键引用的目标表名或表 ID"),
-			adField("refColumns", "string[]", false, "可选，外键引用的目标列名"),
-			adField("cardinality", "string", false, "可选，关系基数，如 `N:1` / `1:1` / `1:N`"),
+			adField("kind", "string", false, "可选，约束类型：`primary` | `unique` | `foreign_key` | `check`（同 PBC 关联表必须用 `foreign_key` 表达 ER 关系）"),
+			adField("columns", "string[]", false, "约束涉及的源列名数组；`foreign_key` 必填，如 `[\"device_id\"]`"),
+			adField("refTable", "string", false, "外键引用的目标表名或表 ID；`foreign_key` 必填，如 `device`"),
+			adField("refColumns", "string[]", false, "外键引用的目标列名数组；`foreign_key` 必填，如 `[\"id\"]`"),
+			adField("cardinality", "string", false, "关系基数：`1:1` | `N:1` | `1:N` | `N:M`；`foreign_key` 必填，用于在 ER 图展示表关系基数"),
 		},
 	},
 	"migration": {
@@ -729,7 +729,7 @@ func adStageRelevantContracts(stage string, issues []DesignIssue) []ADStageField
 		case CodeSubdomainDomainMissing:
 			add("subdomains", code)
 			add("domains", code)
-		case CodeConceptOrphan, CodeConceptColorUnknown:
+		case CodeConceptOrphan, CodeConceptColorMissing, CodeConceptColorUnknown:
 			add("concepts", code)
 			add("domains", code)
 			add("boundedContexts", code)
@@ -759,7 +759,7 @@ func adStageRelevantContracts(stage string, issues []DesignIssue) []ADStageField
 			CodeDecisionSupersededUnknown, CodeDecisionIncomplete,
 			CodeDecisionStatusUnknown, CodeDecisionKindUnknown:
 			add("decisions", code)
-		case CodeTableAggregateMissing, CodeTablePBCMismatch, CodeIndexColumnUnknown:
+		case CodeTableAggregateMissing, CodeTablePBCMismatch, CodeIndexColumnUnknown, CodeTableFKMissing:
 			add("tables", code)
 		case CodeAggregateRootMissing, CodeAggregateRootUnknown, CodeAggregatePBCMissing, CodePBCAggregateMissing,
 			CodeInvariantRuleEmpty, CodeStateTransitionRuleEmpty:

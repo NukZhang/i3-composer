@@ -1,13 +1,12 @@
-// PBC AD「PBC 架构」边界系统图（原型还原 / 借鉴治理系统层）。
+// PBC AD「PBC 架构」边界系统图（#IL57G6 南北向垂直 + 东西向水平布局）。
 //
-// 信息分组：
-//   - 本 PBC 有明确边界：服务组件、数据库与中间件（含 Redis 等）都在边界内；
-//   - 北向调用端 / 外部系统在边界外左侧；
-//   - 东西向依赖的 PBC / 系统在边界外右侧；
-//   - 每条北向 / 东西向连线对应一个真实接口，线上只显示接口名；
-//     同一对系统之间的多个接口分配独立端口与标签位置，逐个可辨认、可点开；
-//   - 跨域事件用虚线连到真实生产 / 消费方，并在下方列表逐条列出 topic；
-//   - 没有调用方 / 提供方 / 生产者的数据不猜测，画成「未登记（判不了）」节点。
+// 信息分组与空间语义：
+//   - 本 PBC 居中且有明确边界：服务组件、数据库与中间件（含 Redis 等）都在边界内；
+//   - 南北向（端 / 外部入口 → 本 PBC 服务）：调用端排在边界正上方（北），橙色竖向箭头自上而下进入；
+//   - 东西向（PBC 服务 ↔ PBC 服务）：调用本 PBC 的上游 PBC 在左侧（西）向右连入，
+//     本 PBC 依赖的下游 PBC 在右侧（东）向右连出，蓝色水平箭头表达东西向协作；
+//   - 每条连线对应一个真实接口，线上只显示接口名，可筛选、悬停聚焦并点击查看契约详情；
+//   - 跨域事件在下方清单逐条列出真实 topic，不猜测缺失调用方。
 import { activePBCGroup, listOf, pbcArchitecture } from './adWorkbench.js';
 
 function apiKey(a) {
@@ -377,19 +376,23 @@ export function buildPbcArchModel(view, pbcId, actorName) {
 
 const GEOM = {
   width: 960,
-  pad: 14,
+  pad: 18,
   topPad: 18,
+  northW: 168,
+  northH: 44,
+  northGapX: 16,
+  northGapY: 66,
   leftW: 164,
   boundW: 460,
   rightW: 164,
-  gap: 136,
+  gap: 134,
   nodeGap: 12,
   serviceW: 208,
   serviceH: 44,
   serviceGap: 12,
   resH: 30,
   resGap: 8,
-  labelMaxW: 130,
+  labelMaxW: 136,
   labelH: 20,
 };
 const BOUND_HEADER = 40;
@@ -434,22 +437,52 @@ export function layoutPbcArch(model) {
   const g = GEOM;
   const services = model.services || [];
   const resources = model.resources || [];
-  const hasLeft = (model.callers || []).length > 0;
-  const hasRight = (model.externals || []).length > 0;
+  const callers = model.callers || [];
+  const externals = model.externals || [];
+
+  // ---------- 东西向外部节点分侧：调用本 PBC 的上游 PBC 放西侧（左→中），本 PBC 依赖的下游（含双向）放东侧（中→右） ----------
+  const extHasIn = new Set();
+  const extHasOut = new Set();
+  for (const e of model.edges || []) {
+    if (e.kind === 'north') continue;
+    if (e.fromSide === 'right' && e.fromKey) extHasIn.add(e.fromKey);
+    if (e.toSide === 'right' && e.toKey) extHasOut.add(e.toKey);
+  }
+  const westRaw = [];
+  const eastRaw = [];
+  const extSideOf = new Map(); // extKey -> 'west' | 'east'
+  for (const n of externals) {
+    if (extHasIn.has(n.key) && !extHasOut.has(n.key)) {
+      westRaw.push({ ...n, side: 'west' });
+      extSideOf.set(n.key, 'west');
+    } else {
+      eastRaw.push({ ...n, side: 'east' });
+      extSideOf.set(n.key, 'east');
+    }
+  }
+
   // 按实际服务与资源数量动态收缩边界宽度：单服务始终撑满边界宽度，杜绝单服务偏居左侧、
-  // 右侧箭头穿越空白区的问题；双资源自动双列并排（#IL5685）。
+  // 箭头穿越空白区的问题；双资源自动双列并排（#IL5685 / #IL57G6）。
   const svcCols = services.length <= 1 ? 1 : 2;
   const resCols = resources.length <= 1 ? 1 : 2;
   const boundW = svcCols === 1 ? (resources.length <= 1 ? 290 : 368) : g.boundW;
   const serviceW = svcCols === 1 ? (boundW - BOUND_PAD * 2) : g.serviceW;
-  const leftW = hasLeft ? g.leftW : 0;
-  const rightW = hasRight ? g.rightW : 0;
-  const leftGap = hasLeft ? g.gap : 0;
-  const rightGap = hasRight ? g.gap : 0;
-  const leftX = g.pad;
-  const boundX = leftX + leftW + leftGap;
-  const rightX = boundX + boundW + rightGap;
-  const totalW = Math.max(540, rightX + rightW + g.pad);
+
+  const hasNorth = callers.length > 0;
+  const hasWest = westRaw.length > 0;
+  const hasEast = eastRaw.length > 0;
+  const westW = hasWest ? g.leftW : 0;
+  const eastW = hasEast ? g.rightW : 0;
+  const westGap = hasWest ? g.gap : 0;
+  const eastGap = hasEast ? g.gap : 0;
+  const midSpanW = westW + westGap + boundW + eastGap + eastW;
+  const northRowW = hasNorth ? (callers.length * g.northW + Math.max(0, callers.length - 1) * g.northGapX) : 0;
+  const totalW = Math.max(540, midSpanW + g.pad * 2, northRowW + g.pad * 2);
+
+  const midStartX = Math.round((totalW - midSpanW) / 2);
+  const westX = midStartX;
+  const boundX = westX + westW + westGap;
+  const eastX = boundX + boundW + eastGap;
 
   // ---------- 边界内部：服务 + 数据/中间件 ----------
   const svcRows = Math.ceil(services.length / svcCols);
@@ -465,30 +498,48 @@ export function layoutPbcArch(model) {
     : svcBottomRel;
   const contentH = Math.max(resBottomRel + BOUND_PAD, services.length || resources.length ? 0 : BOUND_HEADER + 48);
 
-  // 端口计数：每个外部节点高度按连线条数展开，避免多接口挤在一起。
-  const leftEdgeCount = new Map();
-  const rightEdgeCount = new Map();
-  for (const e of model.edges) {
-    if (e.fromSide === 'left') leftEdgeCount.set(e.fromKey, (leftEdgeCount.get(e.fromKey) || 0) + 1);
-    if (e.fromSide === 'right') rightEdgeCount.set(e.fromKey, (rightEdgeCount.get(e.fromKey) || 0) + 1);
-    if (e.toSide === 'right') rightEdgeCount.set(e.toKey, (rightEdgeCount.get(e.toKey) || 0) + 1);
+  // 端口计数：东西向外部节点高度按连线条数展开，避免多接口挤在一起。
+  const westEdgeCount = new Map();
+  const eastEdgeCount = new Map();
+  for (const e of model.edges || []) {
+    if (e.kind === 'north') continue;
+    const k = e.fromSide === 'right' ? e.fromKey : (e.toSide === 'right' ? e.toKey : '');
+    if (!k) continue;
+    const targetMap = extSideOf.get(k) === 'west' ? westEdgeCount : eastEdgeCount;
+    targetMap.set(k, (targetMap.get(k) || 0) + 1);
   }
   const nodeHeight = (count) => Math.max(44, 18 + Math.max(1, count) * 18);
-  const leftNodes = model.callers.map((n) => ({ ...n, w: g.leftW, h: nodeHeight(leftEdgeCount.get(n.key) || 0) }));
-  const rightNodes = model.externals.map((n) => ({ ...n, w: g.rightW, h: nodeHeight(rightEdgeCount.get(n.key) || 0) }));
+  const westNodes = westRaw.map((n) => ({ ...n, w: g.leftW, h: nodeHeight(westEdgeCount.get(n.key) || 0) }));
+  const eastNodes = eastRaw.map((n) => ({ ...n, w: g.rightW, h: nodeHeight(eastEdgeCount.get(n.key) || 0) }));
   const stackHeight = (nodes) => nodes.reduce((s, n) => s + n.h, 0) + Math.max(0, nodes.length - 1) * g.nodeGap;
 
-  const boundaryEdges = model.edges.filter((e) => e.fromSide === 'boundary' || e.toSide === 'boundary');
+  const boundaryEdges = (model.edges || []).filter((e) => e.fromSide === 'boundary' || e.toSide === 'boundary');
   const boundaryH = Math.max(contentH, 72 + Math.max(0, boundaryEdges.length - 1) * 18);
-  const height = Math.max(boundaryH, stackHeight(leftNodes), stackHeight(rightNodes), 164) + g.topPad * 2;
-  const boundY = Math.round((height - boundaryH) / 2);
+  const northBandH = hasNorth ? (g.northH + g.northGapY) : 0;
+  const midBandH = Math.max(boundaryH, stackHeight(westNodes), stackHeight(eastNodes), 144);
+  const height = g.topPad + northBandH + midBandH + g.topPad;
+
+  const midTopY = g.topPad + northBandH;
+  const boundY = Math.round(midTopY + (midBandH - boundaryH) / 2);
   const boundary = { x: boundX, y: boundY, w: boundW, h: boundaryH };
 
-  // 分开摆放，保证左右列各自水平对齐。
-  let ly = Math.round((height - stackHeight(leftNodes)) / 2);
-  for (const n of leftNodes) { n.x = leftX; n.y = ly; ly += n.h + g.nodeGap; }
-  let ry = Math.round((height - stackHeight(rightNodes)) / 2);
-  for (const n of rightNodes) { n.x = rightX; n.y = ry; ry += n.h + g.nodeGap; }
+  // 北向调用端居中排在 PBC 边界正上方（不超出画布边界）。
+  const northIdealStart = Math.round(boundX + (boundW - northRowW) / 2);
+  const northStartX = Math.max(g.pad, Math.min(totalW - g.pad - northRowW, northIdealStart));
+  const northNodes = callers.map((n, i) => ({
+    ...n,
+    side: 'north',
+    x: northStartX + i * (g.northW + g.northGapX),
+    y: g.topPad,
+    w: g.northW,
+    h: g.northH,
+  }));
+
+  // 东西向 PBC 节点居中排在左右两列。
+  let wy = Math.round(midTopY + (midBandH - stackHeight(westNodes)) / 2);
+  for (const n of westNodes) { n.x = westX; n.y = wy; wy += n.h + g.nodeGap; }
+  let ey = Math.round(midTopY + (midBandH - stackHeight(eastNodes)) / 2);
+  for (const n of eastNodes) { n.x = eastX; n.y = ey; ey += n.h + g.nodeGap; }
 
   // 服务与资源绝对位置（供渲染与连线锚点）。
   const svcNodes = services.map((s, i) => {
@@ -517,147 +568,191 @@ export function layoutPbcArch(model) {
     };
   });
   const serviceMap = new Map(svcNodes.map((s) => [s.key, s]));
-  const leftMap = new Map(leftNodes.map((n) => [n.key, n]));
-  const rightMap = new Map(rightNodes.map((n) => [n.key, n]));
+  const northMap = new Map(northNodes.map((n) => [n.key, n]));
+  const westMap = new Map(westNodes.map((n) => [n.key, n]));
+  const eastMap = new Map(eastNodes.map((n) => [n.key, n]));
   const boundaryCenterY = boundY + boundaryH / 2;
 
-  // ---------- 端口分配 ----------
-  const edges = model.edges.map((e) => ({ ...e }));
-  // 目标服务缺失时退回到边界（并在右侧/左侧边进入），不伪造组件。
-  const effective = edges.map((e) => {
+  // ---------- 端口分配：北向走上边竖直进入，东西向走左右边水平进出 ----------
+  const effective = (model.edges || []).map((raw) => {
+    const e = { ...raw, serviceKey: raw.toSide === 'service' ? raw.toKey : '' };
+    if (e.kind === 'north') {
+      e.layoutAxis = 'north';
+      return e;
+    }
+    const extKey = e.fromSide === 'right' ? e.fromKey : (e.toSide === 'right' ? e.toKey : '');
+    const side = extSideOf.get(extKey) || 'east';
+    e.layoutAxis = side; // 'west' | 'east'
     if (e.toSide === 'service' && (!e.toKey || !serviceMap.has(e.toKey))) {
-      const side = e.fromSide === 'left' ? 'left' : 'right';
-      return { ...e, toSide: 'boundary', toBoundarySide: side };
+      e.toSide = 'boundary';
+      e.toBoundarySide = side;
     }
     return e;
   });
-  const spread = (y0, hgt, i, k) => {
-    if (k <= 1) return y0 + hgt / 2;
-    const span = Math.min(hgt - 16, (k - 1) * 15);
-    return y0 + hgt / 2 + (i - (k - 1) / 2) * (span / (k - 1));
+
+  const spread = (start, len, i, k) => {
+    if (k <= 1) return start + len / 2;
+    const span = Math.min(len - 20, (k - 1) * 18);
+    return start + len / 2 + (i - (k - 1) / 2) * (span / (k - 1));
   };
-  const byFromLeft = new Map();
-  const byRight = new Map();
-  const byServiceLeft = new Map();
-  const byServiceRight = new Map();
-  const boundRight = [];
-  const boundLeft = [];
+
+  const byNorthFrom = new Map();
+  const northTargets = [];
+  const byWest = new Map();
+  const byEast = new Map();
+  const byServiceWest = new Map();
+  const byServiceEast = new Map();
+  const boundWest = [];
+  const boundEast = [];
+
   for (const e of effective) {
-    if (e.fromSide === 'left') {
-      if (!byFromLeft.has(e.fromKey)) byFromLeft.set(e.fromKey, []);
-      byFromLeft.get(e.fromKey).push(e);
+    if (e.layoutAxis === 'north') {
+      if (!byNorthFrom.has(e.fromKey)) byNorthFrom.set(e.fromKey, []);
+      byNorthFrom.get(e.fromKey).push(e);
+      northTargets.push(e);
+      continue;
     }
-    if (e.fromSide === 'right') {
-      if (!byRight.has(e.fromKey)) byRight.set(e.fromKey, []);
-      byRight.get(e.fromKey).push(e);
+    if (e.layoutAxis === 'west') {
+      const k = e.fromSide === 'right' ? e.fromKey : e.toKey;
+      if (!byWest.has(k)) byWest.set(k, []);
+      byWest.get(k).push(e);
+      if (e.toSide === 'service') {
+        if (!byServiceWest.has(e.toKey)) byServiceWest.set(e.toKey, []);
+        byServiceWest.get(e.toKey).push(e);
+      } else if (e.fromSide === 'boundary' || e.toSide === 'boundary') {
+        boundWest.push(e);
+      }
+      continue;
     }
-    if (e.toSide === 'right') {
-      if (!byRight.has(e.toKey)) byRight.set(e.toKey, []);
-      byRight.get(e.toKey).push(e);
-    }
+    // east
+    const k = e.fromSide === 'right' ? e.fromKey : e.toKey;
+    if (!byEast.has(k)) byEast.set(k, []);
+    byEast.get(k).push(e);
     if (e.toSide === 'service') {
-      const map = e.fromSide === 'left' ? byServiceLeft : byServiceRight;
-      if (!map.has(e.toKey)) map.set(e.toKey, []);
-      map.get(e.toKey).push(e);
+      if (!byServiceEast.has(e.toKey)) byServiceEast.set(e.toKey, []);
+      byServiceEast.get(e.toKey).push(e);
+    } else if (e.fromSide === 'boundary' || e.toSide === 'boundary') {
+      boundEast.push(e);
     }
-    if (e.fromSide === 'boundary' || (e.toSide === 'boundary' && (!e.toBoundarySide || e.toBoundarySide === 'right'))) {
-      boundRight.push(e);
-    }
-    if (e.toSide === 'boundary' && e.toBoundarySide === 'left') boundLeft.push(e);
   }
+
+  // 1) 南北向：从北侧节点下边框出发，竖直落到 PBC 边界上边框（对齐目标服务 X，不遮挡标题文字）。
+  for (const [key, list] of byNorthFrom.entries()) {
+    const node = northMap.get(key);
+    if (!node) continue;
+    list.sort((a, b) => a.id.localeCompare(b.id));
+    list.forEach((e, i) => {
+      e.sx = spread(node.x, node.w, i, list.length);
+      e.sy = node.y + node.h;
+    });
+  }
+  northTargets.sort((a, b) => (a.sx || 0) - (b.sx || 0) || a.id.localeCompare(b.id));
+  northTargets.forEach((e, i) => {
+    const svc = e.serviceKey && serviceMap.has(e.serviceKey) ? serviceMap.get(e.serviceKey) : null;
+    if (northTargets.length === 1 && northMap.has(e.fromKey)) {
+      const ncx = northMap.get(e.fromKey).x + northMap.get(e.fromKey).w / 2;
+      e.tx = Math.max(boundary.x + 28, Math.min(boundary.x + boundary.w - 28, ncx));
+    } else if (svc && svcCols > 1) {
+      e.tx = spread(svc.x, svc.w, i, northTargets.length);
+    } else {
+      e.tx = spread(boundary.x + 24, boundary.w - 48, i, northTargets.length);
+    }
+    e.ty = boundary.y;
+  });
+
+  // 2) 西侧上游 PBC：右边框向右出线 → 本 PBC 服务左边框（或边界左边框）。
   const otherY = (e) => {
-    if (e.fromSide === 'right' && rightMap.has(e.fromKey)) return rightMap.get(e.fromKey).y;
-    if (e.toSide === 'right' && rightMap.has(e.toKey)) return rightMap.get(e.toKey).y;
+    if (e.fromSide === 'right' && westMap.has(e.fromKey)) return westMap.get(e.fromKey).y;
+    if (e.fromSide === 'right' && eastMap.has(e.fromKey)) return eastMap.get(e.fromKey).y;
+    if (e.toSide === 'right' && eastMap.has(e.toKey)) return eastMap.get(e.toKey).y;
     if (e.toSide === 'service' && serviceMap.has(e.toKey)) return serviceMap.get(e.toKey).y;
     return boundaryCenterY;
   };
-  // 左侧节点：右边界出线，按目标高度排序分散。
-  for (const [key, list] of byFromLeft.entries()) {
-    const node = leftMap.get(key);
+  for (const [key, list] of byWest.entries()) {
+    const node = westMap.get(key);
     if (!node) continue;
-    list.sort((a, b) => {
-      const ay = a.toSide === 'service' && serviceMap.has(a.toKey) ? serviceMap.get(a.toKey).y : boundY;
-      const by = b.toSide === 'service' && serviceMap.has(b.toKey) ? serviceMap.get(b.toKey).y : boundY;
-      return ay - by || a.id.localeCompare(b.id);
-    });
+    list.sort((a, b) => otherY(a) - otherY(b) || a.id.localeCompare(b.id));
     list.forEach((e, i) => {
-      e.sx = node.x + node.w;
-      e.sy = spread(node.y, node.h, i, list.length);
+      const y = spread(node.y, node.h, i, list.length);
+      if (e.fromSide === 'right') { e.sx = node.x + node.w; e.sy = y; }
+      if (e.toSide === 'right') { e.tx = node.x + node.w; e.ty = y; }
     });
   }
-  // 右侧外部节点：左边界进出线，按另一端高度排序分散；同一节点多条线各占端口。
-  for (const [key, list] of byRight.entries()) {
-    const node = rightMap.get(key);
-    if (!node) continue;
-    list.sort((a, b) => {
-      const ay = a.fromSide === 'right' ? otherY(a) : boundaryCenterY;
-      const by = b.fromSide === 'right' ? otherY(b) : boundaryCenterY;
-      return ay - by || a.id.localeCompare(b.id);
+  for (const [key, list] of byServiceWest.entries()) {
+    const svc = serviceMap.get(key);
+    list.sort((a, b) => (westMap.get(a.fromKey)?.y || 0) - (westMap.get(b.fromKey)?.y || 0) || a.id.localeCompare(b.id));
+    list.forEach((e, i) => {
+      e.tx = svc.x;
+      e.ty = spread(svc.y, svc.h, i, list.length);
     });
+  }
+  boundWest.sort((a, b) => otherY(a) - otherY(b) || a.id.localeCompare(b.id));
+  boundWest.forEach((e, i) => {
+    const top = boundY + 48;
+    const bottom = boundY + boundaryH - 16;
+    const y = boundWest.length <= 1 ? (top + bottom) / 2 : top + (i * (bottom - top)) / (boundWest.length - 1);
+    if (e.fromSide === 'boundary') { e.sx = boundary.x; e.sy = y; }
+    if (e.toSide === 'boundary') { e.tx = boundary.x; e.ty = y; }
+  });
+
+  // 3) 东侧下游 PBC：本 PBC 边界/服务右边框向右出线 → 东侧节点左边框。
+  for (const [key, list] of byEast.entries()) {
+    const node = eastMap.get(key);
+    if (!node) continue;
+    list.sort((a, b) => otherY(a) - otherY(b) || a.id.localeCompare(b.id));
     list.forEach((e, i) => {
       const y = spread(node.y, node.h, i, list.length);
       if (e.fromSide === 'right') { e.sx = node.x; e.sy = y; }
       if (e.toSide === 'right') { e.tx = node.x; e.ty = y; }
     });
   }
-  // 服务端口：左侧进入（北向）走服务左边框，右侧进入（东西向/入站）走服务右边框。
-  for (const [key, list] of byServiceLeft.entries()) {
+  for (const [key, list] of byServiceEast.entries()) {
     const svc = serviceMap.get(key);
-    list.sort((a, b) => (leftMap.get(a.fromKey)?.y || 0) - (leftMap.get(b.fromKey)?.y || 0) || a.id.localeCompare(b.id));
-    list.forEach((e, i) => {
-      e.tx = svc.x;
-      e.ty = spread(svc.y, svc.h, i, list.length);
-    });
-  }
-  for (const [key, list] of byServiceRight.entries()) {
-    const svc = serviceMap.get(key);
-    list.sort((a, b) => (rightMap.get(a.fromKey)?.y || 0) - (rightMap.get(b.fromKey)?.y || 0) || a.id.localeCompare(b.id));
+    list.sort((a, b) => (eastMap.get(a.fromKey)?.y || 0) - (eastMap.get(b.fromKey)?.y || 0) || a.id.localeCompare(b.id));
     list.forEach((e, i) => {
       e.tx = svc.x + svc.w;
       e.ty = spread(svc.y, svc.h, i, list.length);
     });
   }
-  // 边界右边界端口：统一沿边界右侧排序分散。
-  boundRight.sort((a, b) => {
-    const ay = otherY(a); const by = otherY(b);
-    return ay - by || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id);
-  });
-  boundRight.forEach((e, i) => {
+  boundEast.sort((a, b) => otherY(a) - otherY(b) || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
+  boundEast.forEach((e, i) => {
     const top = boundY + 48;
     const bottom = boundY + boundaryH - 16;
-    const y = boundRight.length <= 1 ? (top + bottom) / 2 : top + (i * (bottom - top)) / (boundRight.length - 1);
+    const y = boundEast.length <= 1 ? (top + bottom) / 2 : top + (i * (bottom - top)) / (boundEast.length - 1);
     if (e.fromSide === 'boundary') { e.sx = boundary.x + boundary.w; e.sy = y; }
     if (e.toSide === 'boundary') { e.tx = boundary.x + boundary.w; e.ty = y; }
   });
-  boundLeft.forEach((e, i) => {
-    const top = boundY + 48;
-    const bottom = boundY + boundaryH - 16;
-    const y = boundLeft.length <= 1 ? (top + bottom) / 2 : top + (i * (bottom - top)) / (boundLeft.length - 1);
-    e.tx = boundary.x; e.ty = y;
-  });
 
   // ---------- 曲线与标签避让 ----------
-  const blockersBase = [boundary, ...leftNodes, ...rightNodes];
+  const blockersBase = [boundary, ...northNodes, ...westNodes, ...eastNodes];
   const placedLabels = [];
   const laidEdges = effective.map((e, ord) => {
     const sx = Number.isFinite(e.sx) ? e.sx : boundary.x;
     const sy = Number.isFinite(e.sy) ? e.sy : boundaryCenterY;
     const tx = Number.isFinite(e.tx) ? e.tx : boundary.x + boundary.w;
     const ty = Number.isFinite(e.ty) ? e.ty : boundaryCenterY;
-    const c1 = { x: sx + (tx - sx) * 0.46, y: sy };
-    const c2 = { x: tx - (tx - sx) * 0.46, y: ty };
+    let c1, c2;
+    if (e.layoutAxis === 'north') {
+      const dy = (ty - sy) * 0.48;
+      c1 = { x: sx, y: sy + dy };
+      c2 = { x: tx, y: ty - dy };
+    } else {
+      const dx = (tx - sx) * 0.46;
+      c1 = { x: sx + dx, y: sy };
+      c2 = { x: tx - dx, y: ty };
+    }
     const d = `M ${sx.toFixed(1)} ${sy.toFixed(1)} C ${c1.x.toFixed(1)} ${c1.y.toFixed(1)} ${c2.x.toFixed(1)} ${c2.y.toFixed(1)} ${tx.toFixed(1)} ${ty.toFixed(1)}`;
     const label = e.label || '';
     const lw = Math.min(g.labelMaxW, textWidth(label) + 14);
     const lh = g.labelH;
-    // 北向线从调用方（左侧）进入边界，标签靠近调用方一侧并按序号错开，避免所有标签
-    // 堆在同一列、难以看出属于哪条线；东西向/出站线仍放在中间走廊。
-    const baseTs = e.kind === 'north'
-      ? [0.34, 0.46, 0.26, 0.54, 0.18, 0.62, 0.1, 0.7]
-      : [0.5, 0.42, 0.58, 0.34, 0.66, 0.27, 0.73, 0.2, 0.8];
+    const baseTs = e.layoutAxis === 'north'
+      ? [0.48, 0.36, 0.6, 0.28, 0.68]
+      : [0.5, 0.42, 0.58, 0.34, 0.66, 0.27, 0.73];
     const rot = ord % baseTs.length;
     const ts = [...baseTs.slice(rot), ...baseTs.slice(0, rot)];
-    const shifts = [11, -11, 17, -17, 24, -24, 31, -31, 0];
+    const shifts = e.layoutAxis === 'north'
+      ? [0, 14, -14, 28, -28]
+      : [11, -11, 18, -18, 26, -26, 0];
     let best = null;
     for (const t of ts) {
       const p0 = { x: sx, y: sy };
@@ -679,7 +774,6 @@ export function layoutPbcArch(model) {
       if (best) break;
     }
     if (!best) {
-      // 都挤时取重叠面积最小的位置。
       let minScore = Infinity;
       for (const t of ts) {
         const p0 = { x: sx, y: sy };
@@ -702,11 +796,15 @@ export function layoutPbcArch(model) {
   return {
     width: totalW,
     height,
-    leftX, rightX, boundX,
-    leftW, rightW, boundW,
+    leftX: westX, rightX: eastX, boundX,
+    leftW: westW, rightW: eastW, boundW,
     boundary,
-    leftNodes,
-    rightNodes,
+    northNodes,
+    westNodes,
+    eastNodes,
+    // 保留旧字段名供兼容引用：leftNodes 对应调用端，rightNodes 对应全部东西向 PBC。
+    leftNodes: northNodes,
+    rightNodes: [...westNodes, ...eastNodes],
     services: svcNodes,
     resources: resNodes,
     resourcesTopY: boundY + resHeadingRel,

@@ -122,6 +122,7 @@ B–F 阶段提示词附带「输出字段契约」：逐块列出允许块的�
 | `STAGE_CARRIED_BLOCK_MISSING` | block | 更早阶段的块被后一阶段抹掉了（只能增量追加） |
 | `SUBDOMAIN_DOMAIN_MISSING` / `PBC_CONTEXT_MISSING` | block | 子域没归属领域 / PBC 没归属上下文 |
 | `CONCEPT_ORPHAN` | warn | 概念既无领域也无上下文归属 |
+| `CONCEPT_COLOR_MISSING` / `CONCEPT_COLOR_UNKNOWN` | block（B）/ warn（结构层仅非法值） | B 阶段要求每个领域概念明确标注四色原型语义（`moment_interval`/`role`/`party_place_thing`/`description`），缺色或写颜色词阻断并触发修正轮；结构层保持对存量空 `color` 兼容 |
 | `DOMAIN_TECHNICAL_COMPONENT` | warn | 子域/PBC 名称看起来是技术组件 |
 | `AGGREGATE_PBC_MISSING` / `INVARIANT_RULE_MISSING` / `STATE_TRANSITION_RULE_MISSING` | block | 战术模型没有归属或规则来源 |
 | `API_DIRECTION_MISSING` / `TABLE_PBC_MISMATCH` | block | 接口没有方向 / 表的 PBC 与聚合不一致 |
@@ -129,6 +130,7 @@ B–F 阶段提示词附带「输出字段契约」：逐块列出允许块的�
 | `API_DTO_MISSING` | block（D） | 接口入参与出参都为空，无法生成 DTO（E/F 与生成闸同口径） |
 | `API_SPEC_MISSING` | block（D） | 接口没有同接口键的 apiSpecs 归属记录 |
 | `TABLE_PBC_MISSING` | block（D） | 拥有聚合或数据存储的 PBC 没有任何物理表 |
+| `TABLE_FK_MISSING` | block（D） | 同 PBC 关联物理表存在 `<目标表>_id` 列但未写外键约束，或外键约束缺少 `columns`/`refTable`/`cardinality`（1:1/N:1/1:N） |
 | `SEQUENCE_REF_UNKNOWN` | block（D）/ warn（结构层） | D 阶段时序消息 `ref` 对不上任何接口键或事件主题，修正轮必须改对 |
 | `DECISION_*` 覆盖/结构缺口 | block（F）/ warn（确认与授权闸） | F 阶段把 `ValidateADDecisions` 与 `ADDecisionCoverageOf` 的缺口提升为 block，由有界修正轮补齐四类决策 |
 
