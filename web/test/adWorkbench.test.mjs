@@ -245,3 +245,16 @@ test('无 consumers 的南北向接口保留在 PBC 北向列表，未登记端�
   assert.equal(g.entryEdges[0].providerName, '报修受理');
   assert.equal(g.entryEdges[0].unregisteredConsumer, true);
 });
+
+test('apiDetailRows 支持映射调用方与实现方名称，避免只展示原始 ID（#IL5BHL）', () => {
+  const rows = apiDetailRows(
+    {
+      name: '维护空间台账', method: 'POST', path: '/api/v1/spaces',
+      direction: 'north_south', consumers: ['ACT-012'],
+      providerPbcId: 'PBC-001', providerComponentId: 'CMP-001',
+    },
+    (id) => ({ 'ACT-012': '管理工作台', 'PBC-001': '设备与物联域', 'CMP-001': '设备与物联服务' }[id] || id),
+  );
+  assert.equal(rows.find((r) => r.label === '调用方 / 消费方').value, '管理工作台（ACT-012）');
+  assert.equal(rows.find((r) => r.label === '实现方').value, '设备与物联域（PBC-001） / 设备与物联服务（CMP-001）');
+});

@@ -738,7 +738,7 @@ func adStageRelevantContracts(stage string, issues []DesignIssue) []ADStageField
 			for _, b := range []string{"contextMappings", "conceptRelations", "apiSpecs", "eventSpecs", "systemSequences", "pbcSequences", "traceLinks"} {
 				add(b, code)
 			}
-		case CodeAPIDirectionMissing, CodeAPIDirectionConflict, CodeAPIDirectionMismatch, CodeAPIDTOMissing:
+		case CodeAPIDirectionMissing, CodeAPIDirectionConflict, CodeAPIDirectionMismatch, CodeAPINorthSouthCoverageLow, CodeAPIDTOMissing:
 			add("apis", code)
 			add("apiSpecs", code)
 		case CodeEventNoProducer:

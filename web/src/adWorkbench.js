@@ -369,15 +369,26 @@ export function apiList(view, pbcId, direction) {
   return { items: own, unlabeled, pbc, known: !!view && !!(apis.northSouth || apis.eastWest) };
 }
 
-export function apiDetailRows(api) {
+export function apiDetailRows(api, resolveName = null) {
   if (!api) return [];
   const directionText = api.direction === 'north_south' ? '南北向'
     : api.direction === 'east_west' ? '东西向' : '未标方向';
+  const fmt = (id) => {
+    const raw = String(id || '').trim();
+    if (!raw) return '';
+    if (typeof resolveName === 'function') {
+      const name = String(resolveName(raw) || '').trim();
+      if (name && name !== raw) return `${name}（${raw}）`;
+    }
+    return raw;
+  };
+  const consumers = listOf(api.consumers).map(fmt).filter(Boolean).join('、');
+  const providers = [api.providerPbcId, api.providerComponentId].map(fmt).filter(Boolean).join(' / ');
   return [
     { label: '名称', value: api.name || '未登记' },
     { label: '方法与路径', value: `${api.method || '—'} ${api.path || ''}`.trim() },
-    { label: '调用方 / 消费方', value: listOf(api.consumers).join('、') || '未登记' },
-    { label: '实现方', value: [api.providerPbcId, api.providerComponentId].filter(Boolean).join(' / ') || '未登记' },
+    { label: '调用方 / 消费方', value: consumers || '未登记' },
+    { label: '实现方', value: providers || '未登记' },
     { label: '方向', value: directionText },
     { label: '请求 Schema', value: api.request || api.schema || '未登记' },
     { label: '响应 Schema', value: api.response || '未登记' },
