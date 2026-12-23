@@ -832,7 +832,7 @@ function resolveEntityName(id) {
   if (!key) return '';
   const an = actorName(key);
   if (an && an !== key) return an;
-  const names = objectNames();
+  const names = seqNameMap();
   return names[key] || key;
 }
 function consumerText(api) {
