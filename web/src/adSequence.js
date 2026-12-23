@@ -179,34 +179,55 @@ function buildModel(messages, names, kinds, design) {
     name: names.get(id) || id,
     kind: (kinds && kinds.get(id)) || guessKind(id),
   }));
-  const width = Math.max(560, participants.length * 132 + 60);
-  const rowH = 46;
+  const boxW = 122;
+  const boxH = 36;
   const top = 12;
-  const boxH = 34;
-  const firstY = top + boxH + 34;
-  const height = firstY + Math.max(1, messages.length) * rowH + 22;
+  const padLeft = 82;
+  const lastParticipant = participants.length ? participants[participants.length - 1].id : '';
+  const hasSelfOnLast = messages.some((m) => m.from && m.from === m.to && m.from === lastParticipant);
+  // 末列存在自调用时，为右侧回环箭头与标注留足空间，杜绝右边缘裁剪（#IL5685）。
+  const padRight = hasSelfOnLast ? 228 : 82;
+  const colStep = participants.length <= 2 ? 230 : Math.max(168, Math.min(200, Math.round(760 / Math.max(1, participants.length))));
+  const spanW = Math.max(0, participants.length - 1) * colStep;
+  const width = Math.max(540, padLeft + spanW + padRight);
   const pos = new Map();
   participants.forEach((p, i) => {
-    const x = 40 + i * ((width - 80) / Math.max(1, participants.length - 1 || 1));
-    p.cx = participants.length === 1 ? width / 2 : Math.round(x);
-    p.x = Math.round(p.cx - 56);
+    const cx = participants.length === 1 ? Math.round((width - (hasSelfOnLast ? 140 : 0)) / 2) : Math.round(padLeft + i * colStep);
+    p.cx = cx;
+    p.x = Math.round(cx - boxW / 2);
     p.y = top;
-    p.w = 112;
+    p.w = boxW;
     p.h = boxH;
     pos.set(p.id, p);
   });
-  const rows = messages.map((m, i) => {
-    const y = firstY + i * rowH;
+
+  // 按每条消息实际信息行数（接口引用 / 分支 / 契约对象 / AT / 自调用环）动态分配行高，避免文字叠行。
+  let curY = top + boxH + 34;
+  const rows = messages.map((m) => {
     const a = pos.get(m.from);
     const b = pos.get(m.to);
+    const self = !!(m.from && m.from === m.to);
+    const y = curY;
+    let step = self ? 60 : 48;
+    if (m.branch) step += 14;
+    if (m.objectName || m.missing) step += 14;
+    if (m.ats && m.ats.length) step += 13;
+    curY += step;
+    const x1 = a ? a.cx : padLeft;
+    const x2 = b ? b.cx : width - padRight;
+    const path = self
+      ? `M ${x1} ${y} H ${x1 + 42} Q ${x1 + 48} ${y} ${x1 + 48} ${y + 6} V ${y + 14} Q ${x1 + 48} ${y + 20} ${x1 + 42} ${y + 20} H ${x1 + 3}`
+      : `M ${x1} ${y} L ${x2} ${y}`;
     return {
       ...m,
       y,
-      x1: a ? a.cx : 40,
-      x2: b ? b.cx : width - 40,
-      self: m.from && m.from === m.to,
+      x1,
+      x2,
+      self,
+      path,
     };
   });
+  const height = Math.max(top + boxH + 74, curY + 14);
   const missingCount = rows.filter((r) => r.missing).length;
   return {
     design,
@@ -214,7 +235,7 @@ function buildModel(messages, names, kinds, design) {
     messages: rows,
     width,
     height,
-    lifelineBottom: height - 12,
+    lifelineBottom: height - 10,
     missingCount,
     hasFailureBranch: rows.some((r) => r.failureBranch),
     hasAsync: rows.some((r) => r.kind === 'async'),

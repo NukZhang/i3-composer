@@ -32,6 +32,8 @@ type designRunRequest struct {
 	Scope string `json:"scope"`
 	// ResumeFrom 是重试的起点阶段（blocked 时给失败的那个阶段）；空从 A 开始。
 	ResumeFrom string `json:"resumeFrom"`
+	// ForceRegenerate=true 时跳过输入指纹复用缓存，强制重新调用模型（仍固定 temperature=0 与 seed，#IL5685）。
+	ForceRegenerate bool `json:"forceRegenerate,omitempty"`
 }
 
 // startDesignRun 受理一次分阶段设计运行。
@@ -90,6 +92,11 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		return fmt.Errorf("%w：BRD 版本 %s 没有正文，无法设计", errBadRequest, version)
 	}
 
+	brdDigest := domain.ADBRDDigest(v.Text)
+	modelName := s.designModelName()
+	fingerprint := domain.ADDesignInputFingerprint(
+		brdDigest, in.Scope, domain.ADDesignSpecVersion, domain.ArchitectSkillDigest, modelName)
+
 	runID := designRunID(proj, version, in.Scope)
 	// 幂等：同一项目同一 BRD 版本同一范围只跑一次。
 	// Dapr 对同一实例号重复 start 返回 409，这里先读账本给出更清楚的回执。
@@ -135,12 +142,19 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 			})
 			return nil
 		default:
-			// done / failed / canceled：已经结束，续跑没有意义。
-			writeJSON(w, http.StatusOK, map[string]any{
-				"runId": runID, "proj": proj, "started": false, "run": existing,
-				"detail": fmt.Sprintf("这次设计运行已经结束（%s）；要改设计请换 BRD 或范围重新发起", existing.State),
-			})
-			return nil
+			if in.ForceRegenerate && in.ResumeFrom == "" {
+				// 显式要求强制重新推导：为同一项目的同一 BRD 版本分配新运行号并跳过指纹复用，
+				// 不改写既有已完成运行的历史事实（#IL5685）。
+				runID = designForceRunID(proj, version, in.Scope, len(runs.Runs)+1)
+				instance = runID
+			} else {
+				// done / failed / canceled：已经结束，续跑没有意义。
+				writeJSON(w, http.StatusOK, map[string]any{
+					"runId": runID, "proj": proj, "started": false, "run": existing,
+					"detail": fmt.Sprintf("这次设计运行已经结束（%s）；要改设计请换 BRD 或范围重新发起", existing.State),
+				})
+				return nil
+			}
 		}
 	} else if in.ResumeFrom != "" {
 		// 运行不存在却带了 resumeFrom：这是想从中间阶段起一次全新运行。
@@ -148,6 +162,69 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		// 所以在受理处直接拒掉，别让它跑到半路才失败。
 		return fmt.Errorf("%w：resumeFrom 只能用于续跑停在 blocked 的运行；这次运行还不存在，请去掉 resumeFrom 从 A 阶段开始",
 			errBadRequest)
+	}
+
+	// 跨项目确定性指纹复用（#IL5685）：同一份 BRD 正文 + 范围 + 规范版本 + 技能摘要 + 模型，
+	// 未传 forceRegenerate 时直接复用账本中已验证完成的各阶段快照并按新运行号落账，
+	// 保证多次输入同一材料产出 100% 一致，同时保留完整的审计与差异预览事实。
+	if !resume && !in.ForceRegenerate {
+		reusable, rerr := store.FindReusableADDesignRun(facts, fingerprint)
+		if rerr == nil && reusable != nil && reusable.Run.RunID != runID && reusable.Design != nil {
+			if snaps, serr := store.ADDesignStageSnapshots(facts, reusable.Run.RunID); serr == nil && len(snaps.Stages) > 0 {
+				agentID := domain.WorkerForArtifact(domain.AD)
+				stamp := nowStamp()
+				if _, err := s.sharedLog().AppendOp(r.Context(), store.ADDesignLedger, runID+"/started",
+					store.FactADDesignRunStarted, agentID, domain.ADDesignRun{
+						RunID: runID, ProjectID: proj, Scope: in.Scope,
+						BRDVersion: version, BRDDigest: brdDigest,
+						SpecVersion: domain.ADDesignSpecVersion, SchemaVersion: domain.ADContractSchemaVersion,
+						AgentID: agentID, Model: modelName,
+						SkillVersion: domain.ArchitectSkillVersion, SkillDigest: domain.ArchitectSkillDigest,
+						InputFingerprint: fingerprint, ReusedFromRunID: reusable.Run.RunID,
+						Stage: domain.ADDesignStageA, State: domain.ADDesignStateRunning, At: stamp,
+					}); err != nil {
+					return fmt.Errorf("记录确定性复用设计运行失败：%w", err)
+				}
+				reuseDetail := fmt.Sprintf("命中输入指纹，确定性复用自 %s（0 次模型调用）", reusable.Run.RunID)
+				for _, st := range snaps.Stages {
+					spec, _ := domain.ADDesignStageSpecOf(st.Stage)
+					if _, err := s.sharedLog().AppendOp(r.Context(), store.ADDesignLedger,
+						runID+"/reuse/stage/"+st.Stage+"/finished",
+						store.FactADDesignStageFinished, agentID, domain.ADDesignStageFact{
+							RunID: runID, ProjectID: proj, Stage: st.Stage, State: "finished", At: stamp,
+							PromptVersion: spec.PromptVersion, SchemaID: spec.OutputSchema,
+							SkillVersion: domain.ArchitectSkillVersion, SkillDigest: domain.ArchitectSkillDigest,
+							Model: modelName, Tokens: 0, ModelAttempts: 0,
+							Issues: st.Issues, Design: st.Design, Detail: reuseDetail,
+						}); err != nil {
+						return fmt.Errorf("写入确定性复用阶段 %s 快照失败：%w", st.Stage, err)
+					}
+				}
+				if _, err := s.sharedLog().AppendOp(r.Context(), store.ADDesignLedger, runID+"/finished",
+					store.FactADDesignRunFinished, agentID, domain.ADDesignRunResult{
+						RunID: runID, ProjectID: proj, State: domain.ADDesignStateDone,
+						Stage: domain.ADDesignStageF, At: stamp, Detail: reuseDetail,
+					}); err != nil {
+					return fmt.Errorf("记录确定性复用收口失败：%w", err)
+				}
+				s.publish(store.ADDesignLedger, store.FactADDesignRunStarted, map[string]any{
+					"runId": runID, "proj": proj, "brdVersion": version, "scope": in.Scope,
+					"reusedFromRunId": reusable.Run.RunID,
+				})
+				s.publish(store.ADDesignLedger, store.FactADDesignRunFinished, map[string]any{
+					"runId": runID, "proj": proj, "state": domain.ADDesignStateDone,
+					"reusedFromRunId": reusable.Run.RunID,
+				})
+				writeJSON(w, http.StatusAccepted, map[string]any{
+					"runId": runID, "proj": proj, "started": true, "reused": true,
+					"reusedFromRunId": reusable.Run.RunID, "inputFingerprint": fingerprint,
+					"brdVersion": version, "scope": in.Scope, "instance": instance,
+					"skillVersion": domain.ArchitectSkillVersion, "skillDigest": domain.ArchitectSkillDigest,
+					"detail": reuseDetail,
+				})
+				return nil
+			}
+		}
 	}
 
 	in2 := wf.DesignRunInput{
@@ -175,11 +252,12 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		if _, err := s.sharedLog().AppendOp(r.Context(), store.ADDesignLedger, runID+"/started",
 			store.FactADDesignRunStarted, in2.AgentID, domain.ADDesignRun{
 				RunID: runID, ProjectID: proj, Scope: in.Scope,
-				BRDVersion: version, BRDDigest: domain.ADBRDDigest(v.Text),
+				BRDVersion: version, BRDDigest: brdDigest,
 				SpecVersion: domain.ADDesignSpecVersion, SchemaVersion: domain.ADContractSchemaVersion,
-				AgentID: in2.AgentID, Model: s.designModelName(),
+				AgentID: in2.AgentID, Model: modelName,
 				SkillVersion: domain.ArchitectSkillVersion, SkillDigest: domain.ArchitectSkillDigest,
-				Stage: domain.ADDesignStageA, State: domain.ADDesignStateRunning, At: nowStamp(),
+				InputFingerprint: fingerprint,
+				Stage:            domain.ADDesignStageA, State: domain.ADDesignStateRunning, At: nowStamp(),
 			}); err != nil {
 			// 事实没写进去：实例已经在跑，它自己的第一个 Activity 还会再写一次。
 			// 这里如实回报，不把「没写进去」当成受理成功。
@@ -256,6 +334,12 @@ func designRetryInstance(runID string, attempts int) string {
 // 因为 Dapr 实例号只允许字母数字与下划线。
 func designRunID(proj, brdVersion, scope string) string {
 	key := fmt.Sprintf("%s|%s|%s", strings.TrimSpace(proj), strings.TrimSpace(brdVersion), strings.TrimSpace(scope))
+	return "adrun-" + shortHash(key)
+}
+
+// designForceRunID 在用户显式触发 forceRegenerate 时给出独立运行号，不与历史已完成运行冲突。
+func designForceRunID(proj, brdVersion, scope string, seq int) string {
+	key := fmt.Sprintf("%s|%s|%s|force|%d", strings.TrimSpace(proj), strings.TrimSpace(brdVersion), strings.TrimSpace(scope), seq)
 	return "adrun-" + shortHash(key)
 }
 

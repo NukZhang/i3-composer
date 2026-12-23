@@ -16,6 +16,15 @@ func TestBuildADDesignRunSummaryStatesAndSuggestions(t *testing.T) {
 		t.Fatalf("未开始不应有错误摘要且应提示发起：%+v", empty)
 	}
 
+	reusedDone := BuildADDesignRunSummary(ADDesignRunStatusInput{
+		RunID: "adrun-b", ProjectID: "p2", Scope: "system", State: ADDesignStateDone, Stage: ADDesignStageF,
+		InputFingerprint: "sha256:abc", ReusedFromRunID: "adrun-a",
+		Detail: "命中输入指纹，确定性复用自 adrun-a（0 次模型调用）",
+	})
+	if !reusedDone.DeterministicReuse || reusedDone.ErrorSummary != "" {
+		t.Fatalf("确定性复用完成时不应展示错误摘要：%+v", reusedDone)
+	}
+
 	blocked := BuildADDesignRunSummary(ADDesignRunStatusInput{
 		RunID: "adrun-1", ProjectID: "p1", Scope: "system",
 		State: ADDesignStateBlocked, Stage: ADDesignStageB,

@@ -287,3 +287,27 @@ test('概念图：域数量超过 5 时按 3 列网格顺延，分组不重叠�
   assert.equal(panelHit, false, '跨域事件面板不应压住任何域分组');
   assert.ok(flowPanel.y > Math.max(...groups.map((g) => g.y)), '多域时事件面板排在分组下方');
 });
+
+test('时序图末列自调用不裁剪右边缘且参与者框完全落在画布内', () => {
+  const design = {
+    components: [{ id: 'CMP-1', name: '空间租户服务' }],
+    actors: [{ id: 'ACT-1', name: '使用方' }],
+    apis: [{ id: 'API-1', name: '创建空间', method: 'POST', path: '/api/space' }],
+  };
+  const seq = {
+    id: 'SSEQ-1', name: '空间登记',
+    messages: [
+      { id: 'm1', from: 'ACT-1', to: 'CMP-1', kind: 'sync', ref: 'POST /api/space' },
+      { id: 'm2', from: 'CMP-1', to: 'CMP-1', kind: 'async', ref: 'POST /api/space', branch: '登记租赁合同' },
+    ],
+  };
+  const model = pbcSequenceModel(seq, { design });
+  for (const p of model.participants) {
+    assert.ok(p.x >= 0, `参与者 ${p.name} 左边界不应越界：${p.x}`);
+    assert.ok(p.x + p.w <= model.width, `参与者 ${p.name} 右边界不应越界：${p.x + p.w} > ${model.width}`);
+  }
+  const selfMsg = model.messages[1];
+  assert.equal(selfMsg.self, true);
+  assert.ok(selfMsg.x1 + 160 <= model.width, `末列自调用右侧应留足标注宽度：x1=${selfMsg.x1} width=${model.width}`);
+  assert.ok(selfMsg.y - model.messages[0].y >= 55, '带映射标注的消息应动态拉高行距避免叠行');
+});

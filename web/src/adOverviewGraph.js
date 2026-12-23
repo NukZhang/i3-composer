@@ -146,29 +146,33 @@ export function buildSystemGraph(data, options = {}) {
     return a.localeCompare(b);
   });
 
-  const cardW = 224;
-  const gap = 12;
-  const padding = 16;
+  // 紧凑卡片尺寸（#IL5685）：多 PBC 时减少横向膨胀与空洞留白，同时保持节点不相交、边锚定边界。
+  const cardW = pbcs.length >= 6 ? 184 : 204;
+  const gap = 10;
+  const padding = 14;
   const columns = Math.max(1, Math.min(5, pbcs.length || endpoints.length || 1));
   const contentW = pbcs.length
     ? pbcs.length * cardW + Math.max(0, pbcs.length - 1) * gap
     : columns * cardW + Math.max(0, columns - 1) * gap;
-  const worldW = Math.max(760, padding * 2 + contentW);
+  const worldW = Math.max(680, padding * 2 + contentW);
   const offsetX = padding + Math.max(0, (worldW - padding * 2 - contentW) / 2);
   const colCenter = (col) => offsetX + col * (cardW + gap) + cardW / 2;
 
-  const perRow = Math.max(1, columns);
+  const perRow = Math.max(1, pbcs.length || columns);
   const rows = Math.max(1, Math.ceil(endpoints.length / perRow));
-  const epW = Math.min(180, cardW - 16);
-  const epH = 36;
-  const epGap = 10;
-  const epTop = 14;
+  const epW = Math.min(168, cardW - 14);
+  const epH = 32;
+  const epGap = 8;
+  const epTop = 12;
   const endpointNodes = [];
   const endpointByName = new Map();
   endpoints.forEach((name, i) => {
     const row = Math.floor(i / perRow);
     const col = i % perRow;
-    const cx = colCenter(col);
+    const rowCount = Math.min(perRow, endpoints.length - row * perRow);
+    const rowSpan = rowCount * epW + Math.max(0, rowCount - 1) * 14;
+    const rowStart = (worldW - rowSpan) / 2;
+    const cx = rowCount <= perRow && pbcs.length ? rowStart + col * (epW + 14) + epW / 2 : colCenter(col);
     const x = Math.round(cx - epW / 2);
     const y = epTop + row * (epH + epGap);
     const node = {
@@ -179,22 +183,22 @@ export function buildSystemGraph(data, options = {}) {
     endpointByName.set(name, node);
   });
 
-  // PBC 卡片高度按域内服务/资源数量统一取最大值，保证一行卡片顶边/底边对齐、互不相交。
-  const svcStart = 64;
-  const svcH = 28;
-  const svcStep = 32;
+  // PBC 卡片高度按域内服务/资源数量紧凑计算并统一样高，避免单服务卡片大片空白。
+  const svcStart = 50;
+  const svcH = 24;
+  const svcStep = 27;
   const resStartPad = 4;
-  const resH = 26;
-  const resStep = 26;
-  let cardH = 180;
+  const resH = 22;
+  const resStep = 23;
+  let cardH = 132;
   for (const p of pbcs) {
     const svcs = listOf(p.components);
     const ress = [...listOf(p.datastores), ...listOf(p.middleware)];
-    const h = svcStart + svcs.length * svcStep + resStartPad + ress.length * resStep + 32;
+    const h = svcStart + svcs.length * svcStep + resStartPad + ress.length * resStep + 28;
     cardH = Math.max(cardH, h);
   }
   const topArea = epTop + rows * epH + (rows - 1) * epGap;
-  const pbcY = topArea + 44;
+  const pbcY = topArea + 36;
   const pbcNodes = [];
   const pbcByKey = new Map();
   pbcs.forEach((p, i) => {
@@ -206,7 +210,7 @@ export function buildSystemGraph(data, options = {}) {
       type: 'service',
       name: c.name || c.id || '未登记服务',
       record: c,
-      x: 12, y: svcStart + j * svcStep, w: cardW - 24, h: svcH,
+      x: 10, y: svcStart + j * svcStep, w: cardW - 20, h: svcH,
     }));
     const resources = [
       ...listOf(p.datastores).map((d) => ({ kind: 'datastore', record: d })),
@@ -218,8 +222,8 @@ export function buildSystemGraph(data, options = {}) {
       resKind: r.kind,
       name: r.record.name || r.record.id || '未登记资源',
       record: r.record,
-      x: 12, y: svcStart + services.length * svcStep + resStartPad + j * resStep,
-      w: cardW - 24, h: resH,
+      x: 10, y: svcStart + services.length * svcStep + resStartPad + j * resStep,
+      w: cardW - 20, h: resH,
     }));
     const node = {
       id: 'pbc:' + p.key, key: p.key, type: 'pbc', name: names.get(p.key) || p.key,
@@ -285,9 +289,9 @@ export function buildSystemGraph(data, options = {}) {
     });
   }
   const laneCount = assignLanes(pbcEdges);
-  const laneStep = 11;
-  const firstLane = 18;
-  const worldH = bottomY + firstLane + Math.max(1, laneCount) * laneStep + 12;
+  const laneStep = 9;
+  const firstLane = 15;
+  const worldH = bottomY + firstLane + Math.max(1, laneCount) * laneStep + 14;
 
   const graphEdges = [];
   for (const g of entryGroupsByTarget) {

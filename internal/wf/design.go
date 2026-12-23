@@ -219,6 +219,8 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 		}
 		if brd != nil {
 			r.BRDVersion, r.BRDDigest = brd.V, domain.ADBRDDigest(brd.Text)
+			r.InputFingerprint = domain.ADDesignInputFingerprint(
+				r.BRDDigest, r.Scope, r.SpecVersion, r.SkillDigest, r.Model)
 		}
 		if _, err := log.AppendOp(ctx, store.ADDesignLedger, in.RunID+"/started",
 			store.FactADDesignRunStarted, designAgentID(in.AgentID), r); err != nil {
@@ -299,6 +301,9 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 		merged := base
 		merged.Requirements, merged.Actors = factContract.Requirements, factContract.Actors
 		merged.Scenarios, merged.BusinessRules, merged.OpenQuestions = factContract.Scenarios, factContract.BusinessRules, factContract.OpenQuestions
+		if len(factContract.PBCs) > 0 {
+			merged.PBCs = factContract.PBCs
+		}
 		merged = domain.StampADSchemaVersion(merged)
 		issues = append(parseIssues, domain.ValidateADDesignStage(stage, merged)...)
 		if len(domain.BlockingDesignIssues(issues)) > 0 {

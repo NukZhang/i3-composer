@@ -2,6 +2,8 @@ package bff
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +34,14 @@ const (
 	designStageMaxTokens      = 16384
 	designStageRetryMaxTokens = 24576
 )
+
+func designStageSeed(brdDigest, scope, stage string, fixRound, formatAttempt int, promptVersion string) int64 {
+	key := fmt.Sprintf("i3-design-seed-v1|%s|%s|%s|%d|%d|%s",
+		strings.TrimSpace(brdDigest), strings.TrimSpace(scope), strings.TrimSpace(stage),
+		fixRound, formatAttempt, strings.TrimSpace(promptVersion))
+	sum := sha256.Sum256([]byte(key))
+	return int64(binary.BigEndian.Uint32(sum[:4]) & 0x7fffffff)
+}
 
 func designStageTokenBudget(truncatedBefore bool) int {
 	base := designStageMaxTokens
@@ -110,10 +120,21 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 	modelName := ""
 	truncatedBefore := false
 	var lastErr error
+	spec, _ := domain.ADDesignStageSpecOf(in.Stage)
 	for attempt := 1; attempt <= designStageMaxAttempts; attempt++ {
 		attempts = attempt
 		budget := designStageTokenBudget(truncatedBefore)
-		comp, callErr := callModel.CompleteWithMaxTokens(ctx, systemPrompt, task, budget)
+		// 固定确定性采样参数（temperature=0, top_p=1, 按输入确定性派生的 seed），
+		// 显著降低相同 BRD 在强制重跑时的结构漂移（#IL5685）。
+		temp := 0.0
+		topP := 1.0
+		seed := designStageSeed(in.Run.BRDDigest, in.Run.Scope, in.Stage, in.Attempt, attempt, spec.PromptVersion)
+		comp, callErr := callModel.CompleteWithOptions(ctx, systemPrompt, task, agentexec.CompletionOptions{
+			MaxTokens:   budget,
+			Temperature: &temp,
+			TopP:        &topP,
+			Seed:        &seed,
+		})
 		if callErr != nil {
 			if errors.Is(callErr, agentexec.ErrOutputTruncated) {
 				truncatedBefore = true

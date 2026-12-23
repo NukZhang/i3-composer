@@ -182,14 +182,21 @@ watch(() => runStatus.value.status, (st) => {
 }, { immediate: true });
 onBeforeUnmount(stopRunPoll);
 
-async function startDesignRun(resume) {
+async function startDesignRun(resume, forceRegenerate = false) {
   if (runBusy.value) return;
-  const body = designRunStartBody(designRun.value, runActions.value, { resume });
+  if (forceRegenerate && !window.confirm('确定跳过输入指纹复用缓存、强制重新调用架构师模型推导？既有已完成快照仍保留在历史记录中。')) {
+    return;
+  }
+  const body = designRunStartBody(designRun.value, runActions.value, { resume, forceRegenerate });
   runBusy.value = true;
   try {
     const res = await api.startDesignRun(S.projId, body);
     if (res && res.started) {
-      toast(res.resumed ? `已从阶段 ${res.resumeFrom} 继续，复用已完成阶段` : '已发起设计运行', 'ok');
+      if (res.reused) {
+        toast(`命中输入指纹，已确定性复用 ${res.reusedFromRunId || ''} 的设计快照（100% 一致）`, 'ok');
+      } else {
+        toast(res.resumed ? `已从阶段 ${res.resumeFrom} 继续，复用已完成阶段` : (forceRegenerate ? '已发起强制重新推导' : '已发起设计运行'), 'ok');
+      }
     } else if (res && res.detail) {
       toast(res.detail, '');
     }
@@ -317,6 +324,12 @@ function kindLabel(kind) {
       <h3>分阶段系统设计运行</h3>
       <span class="tag" :class="runStatus.tone" data-testid="ad-design-run-status">{{ runStatus.label }}</span>
       <span v-if="runStatus.stage" class="tag t-gray" data-testid="ad-design-run-stage-name">{{ runStatus.stageText || designRunStageLabel(runStatus.stage) }}</span>
+      <span
+        v-if="designRun && designRun.deterministicReuse"
+        class="tag t-info"
+        :title="'命中输入指纹，确定性复用自 ' + (designRun.reusedFromRunId || '')"
+        data-testid="ad-design-run-reused"
+      >确定性复用 · {{ designRun.reusedFromRunId }}</span>
       <span class="spacer" />
       <button
         v-if="runActions.canStart"
@@ -324,15 +337,24 @@ function kindLabel(kind) {
         class="btn small primary"
         :disabled="runBusy"
         data-testid="ad-design-run-start"
-        @click="startDesignRun(false)"
+        @click="startDesignRun(false, false)"
       >{{ designRun && designRun.status === 'blocked' ? '按新 BRD 重新发起' : '发起设计运行' }}</button>
+      <button
+        v-if="runActions.writable && (runStatus.status === 'done' || runActions.canStart) && runStatus.status !== 'running'"
+        type="button"
+        class="btn small"
+        :disabled="runBusy"
+        title="跳过输入指纹复用缓存，固定 temperature=0 与 seed 强制重新调用模型推导"
+        data-testid="ad-design-run-force-regenerate"
+        @click="startDesignRun(false, true)"
+      >强制重新推导</button>
       <button
         v-if="runActions.canResume"
         type="button"
         class="btn small primary"
         :disabled="runBusy"
         data-testid="ad-design-run-resume"
-        @click="startDesignRun(true)"
+        @click="startDesignRun(true, false)"
       >从阶段 {{ runActions.resumeStage || runStatus.stage }} 继续</button>
       <button
         v-if="runActions.canCancel"
@@ -453,11 +475,19 @@ function kindLabel(kind) {
       <h3>系统上下文 · AD</h3>
       <span v-if="overview && overview.available" class="small muted ov-summary" data-testid="ad-overview-summary">{{ stats.text }}</span>
       <span class="spacer" />
-      <span v-if="sources.length" class="ov-sources">
+      <span v-if="sources.length && sources.length <= 2" class="ov-sources">
         <span v-for="s in sources" :key="'src-' + (s.unit || s.version)" class="ov-source" :title="s.reason || ''" data-testid="ad-overview-source">
           {{ s.unitName || s.unit || '系统' }} / {{ sourceText(s.source) }} / {{ s.version || '—' }}
         </span>
       </span>
+      <details v-else-if="sources.length > 2" class="ov-sources-fold">
+        <summary class="small muted">数据来源（{{ sources.length }} 个单元）</summary>
+        <div class="ov-sources">
+          <span v-for="s in sources" :key="'src-' + (s.unit || s.version)" class="ov-source" :title="s.reason || ''" data-testid="ad-overview-source">
+            {{ s.unitName || s.unit || '系统' }} / {{ sourceText(s.source) }} / {{ s.version || '—' }}
+          </span>
+        </div>
+      </details>
     </div>
 
     <div v-if="error" class="small ov-warn" data-testid="ad-overview-error">
@@ -828,6 +858,10 @@ function kindLabel(kind) {
 }
 .ad-run-stage:first-of-type { border-top: 0; }
 .ad-run-issue { flex-basis: 100%; padding-left: 4px; }
+.ov-sources-fold { position: relative; }
+.ov-sources-fold summary { cursor: pointer; list-style: none; padding: 2px 8px; border: 1px solid var(--ad-line, #e1e6ee); border-radius: 999px; background: var(--ad-wash, #f7f8fa); }
+.ov-sources-fold summary::-webkit-details-marker { display: none; }
+.ov-sources-fold[open] .ov-sources { margin-top: 4px; }
 .ad-preview {
   margin-bottom: 8px;
   background: var(--ad-paper, #fff);

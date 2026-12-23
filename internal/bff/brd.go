@@ -58,19 +58,77 @@ func (s *Server) brd(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	// review / reviewStale 是「当前这一版的结论、还作不作数」——stale 是读时判断，
 	// 评审的 v 不是当前最新版就算失效，账本里那条事实一个字不改。
 	review, stale := v.ReviewState()
+	// 模板解析与缺失检查（Gitee #IL5685）：只要当前有正文，立即按标准模板检查缺失项并回传页面。
+	var templateCheck *domain.BRDTemplateReport
+	if strings.TrimSpace(v.Text) != "" {
+		file := v.V
+		if latest := v.Latest(); latest != nil && strings.TrimSpace(latest.File) != "" {
+			file = latest.File
+		}
+		rep := domain.AnalyzeBRDTemplate(v.Text, domain.BRDParseOptions{File: file})
+		templateCheck = &rep
+	}
 	writeJSON(w, http.StatusOK, struct {
 		*store.BRDView
-		Review        *store.BRDReview `json:"review"`
-		ReviewStale   bool             `json:"reviewStale"`
-		KnowledgeBase bool             `json:"knowledgeBase"`
-		KnowledgeNote string           `json:"knowledgeNote"`
-		ReviewScope   string           `json:"reviewScope"`
-		ReviewStatus  *brdReviewRun    `json:"reviewStatus,omitempty"`
+		Review        *store.BRDReview          `json:"review"`
+		ReviewStale   bool                      `json:"reviewStale"`
+		KnowledgeBase bool                      `json:"knowledgeBase"`
+		KnowledgeNote string                    `json:"knowledgeNote"`
+		ReviewScope   string                    `json:"reviewScope"`
+		ReviewStatus  *brdReviewRun             `json:"reviewStatus,omitempty"`
+		TemplateCheck *domain.BRDTemplateReport `json:"templateCheck,omitempty"`
 	}{
 		BRDView: v, Review: review, ReviewStale: stale,
 		KnowledgeBase: brdReviewKnowledgeBaseIntegrated, KnowledgeNote: brdReviewKBNote,
 		ReviewScope: brdReviewScope(), ReviewStatus: s.getBRDReviewRun(brdProj(r)),
+		TemplateCheck: templateCheck,
 	})
+	return nil
+}
+
+// brdTemplate 提供标准 BRD 模板下载（默认 .md 附件，?format=json 返回结构化定义与正文，#IL5685）。
+func (s *Server) brdTemplate(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	projectName := strings.TrimSpace(r.URL.Query().Get("projectName"))
+	md := domain.BRDStandardTemplateMarkdown(projectName)
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "json") {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"version":  domain.BRDStandardTemplateVersion,
+			"filename": domain.BRDStandardTemplateFilename,
+			"markdown": md,
+			"sections": domain.BRDStandardTemplateSections(),
+		})
+		return nil
+	}
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{
+		"filename": domain.BRDStandardTemplateFilename,
+	}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.WriteString(w, md)
+	return nil
+}
+
+// checkBRDTemplate 按标准模板实时解析草稿正文，返回缺失章节、识别统计与修复提醒（不落账，#IL5685）。
+func (s *Server) checkBRDTemplate(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, brdJSONLimit))
+	if err != nil {
+		return brdBodyError(err)
+	}
+	if !utf8.Valid(body) {
+		return fmt.Errorf("%w：BRD 必须使用 UTF-8", errBadRequest)
+	}
+	var in struct {
+		Text string `json:"text"`
+		File string `json:"file"`
+	}
+	if err := json.Unmarshal(body, &in); err != nil {
+		return fmt.Errorf("%w：%v", errBadRequest, err)
+	}
+	if len(in.Text) > brdTextLimit {
+		return fmt.Errorf("%w：BRD 正文不能超过 1 MiB", errTooLarge)
+	}
+	report := domain.AnalyzeBRDTemplate(in.Text, domain.BRDParseOptions{File: strings.TrimSpace(in.File)})
+	writeJSON(w, http.StatusOK, report)
 	return nil
 }
 

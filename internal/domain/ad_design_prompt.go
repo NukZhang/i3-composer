@@ -117,7 +117,8 @@ func adDesignStageInstruction(stage string) string {
 2. 为每个子域给出限界上下文（boundedContexts），并写上下文映射（contextMappings，端点写上下文 ID）。
 3. 由业务能力推导 PBC 候选（pbcs）：职责、边界、所属上下文；PBC 是部署边界，不要求与子域一一对应。
 4. 给出领域概念（concepts，四色语义可空表示待确认）与概念关系（conceptRelations）。
-5. 不得把数据库、缓存、消息队列、网关这类技术组件当领域或子域。`
+5. 不得把数据库、缓存、消息队列、网关这类技术组件当领域或子域。
+6. 若「已有设计快照」的 pbcs 中已包含来源为 source_fact（来自 BRD「PBC 边界」章节）的既定 PBC，必须严格保持这些 PBC 的数量、ID 与名称完全不变，只补全它们的 contextId、boundary、dependsOnPbcIds（必要时细化 responsibility），严禁新增、删减、拆分或改名 PBC；所有业务子域与限界上下文必须归入这些既定 PBC 之中。`
 	case ADDesignStageC:
 		return `本阶段任务：
 1. 逐一核对「已有设计快照」里的每一个 PBC（pbcs），每个 PBC 必须至少划分 1 个聚合（aggregates，写清 pbcId、聚合根、实体、值对象），
@@ -130,6 +131,7 @@ func adDesignStageInstruction(stage string) string {
 1. 为每个 PBC 给出独立服务组件（components，必须写 ownerPbcId）与数据存储/中间件（datastores / middleware，必须有主）；
    每个 PBC 至少有一条 north_south 对外接口或事件，外部集成（如主数据同步）也要有对应接口或事件。
 2. 接口（apis）必须有方向：南北向（north_south）是端/外部系统对 PBC 的契约，东西向（east_west）是 PBC 之间的协作契约；
+   接口路径保持稳定一致：优先遵循 BRD 中已给出的路径或术语约定，未指定时统一按「/api/v1/{小写复数资源名}」命名，并按 PBC ID 顺序（PBC-001 → PBC-002 → …）稳定排列 components / datastores / deployments / apis / tables；
    每条接口必须写 request 与 response 摘要（不能都留空），有业务拒绝时写 errors 错误码；providerPbcId 与 providerComponentId
    必须一致（组件必须归属于该 providerPbcId 的 PBC）；consumers 必须按方向区分——north_south 写调用该接口的端/角色 ID（actors 中的 ACT-xxx，不要把内部 PBC ID 写进 north_south 的 consumers），east_west 写消费方 PBC ID（pbcs 中的 PBC-xxx）。apiSpecs 必须与 apis 同接口键、同方向，
    ownerPbcId/ownerComponentId 一致，east_west 的 consumerPbcIds 列全消费方 PBC ID，north_south 的 consumerPbcIds 留空或写对应 ACT-xxx。

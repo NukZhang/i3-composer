@@ -230,6 +230,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/units/{id}/svcverify", s.wrap(s.svcVerify))
 	m.HandleFunc("GET /api/brd", s.wrap(s.brd))
 	m.HandleFunc("POST /api/brd", s.wrap(s.saveBRD))
+	// 标准 BRD 模板下载与实时模板解析检查（Gitee #IL5685）。
+	m.HandleFunc("GET /api/brd/template", s.wrap(s.brdTemplate))
+	m.HandleFunc("POST /api/brd/check", s.wrap(s.checkBRDTemplate))
 	// v2.7：工作空间 → 项目。项目是承接容器，新建 / 加入已有都进账本。
 	m.HandleFunc("GET /api/projects", s.wrap(s.projects))
 	m.HandleFunc("POST /api/projects", s.wrap(s.createProject))

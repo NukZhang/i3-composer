@@ -44,6 +44,7 @@ const (
 	brdSectionRequirement  = "requirement"
 	brdSectionActor        = "actor"
 	brdSectionExternal     = "external_system"
+	brdSectionPBCBoundary  = "pbc_boundary"
 	brdSectionScenario     = "scenario"
 	brdSectionRule         = "rule"
 	brdSectionOpenQuestion = "open_question"
@@ -105,9 +106,12 @@ type BRDFacts struct {
 	Requirements    []ADRequirement  `json:"requirements,omitempty"`
 	Actors          []ADActor        `json:"actors,omitempty"`
 	ExternalSystems []ADActor        `json:"externalSystems,omitempty"`
-	Scenarios       []ADScenario     `json:"scenarios,omitempty"`
-	BusinessRules   []ADBusinessRule `json:"businessRules,omitempty"`
-	OpenQuestions   []ADOpenQuestion `json:"openQuestions,omitempty"`
+	// PBCBoundaries 记录 BRD「PBC 边界」章节里显式声明的既定 PBC 清单（#IL5685）。
+	// 为空时不写入 ADContract.PBCs，保持历史 BRD 行为逐字节一致；非空时由阶段 A 写入并供阶段 B 锁定。
+	PBCBoundaries []ADPBC          `json:"pbcBoundaries,omitempty"`
+	Scenarios     []ADScenario     `json:"scenarios,omitempty"`
+	BusinessRules []ADBusinessRule `json:"businessRules,omitempty"`
+	OpenQuestions []ADOpenQuestion `json:"openQuestions,omitempty"`
 }
 
 // ---------- 脱敏 ----------
@@ -228,7 +232,9 @@ func ParseBRDFacts(md string, opts BRDParseOptions) (BRDFacts, []DesignIssue) {
 	}
 
 	actorIndex := map[string]string{} // 角色名 → ACT ID，供场景与动作句回指
-	reqSeq, actSeq, scnSeq, rulSeq := 0, 0, 0, 0
+	pbcSeen := map[string]bool{}      // 已登记的锁定 PBC 名称（小写去空白），避免重复
+	pbcIDTaken := map[string]bool{}   // 已占用的 PBC ID，确保规范化后唯一
+	reqSeq, actSeq, scnSeq, rulSeq, pbcSeq := 0, 0, 0, 0, 0
 
 	for si := range doc.Sections {
 		sec := &doc.Sections[si]
@@ -287,8 +293,47 @@ func ParseBRDFacts(md string, opts BRDParseOptions) (BRDFacts, []DesignIssue) {
 					},
 				})
 			case sec.Kind == brdSectionActor:
+				// 表格行若首列是「类别/分类/序号」而另有一列是「角色/参与方」，按表头取角色列并拆解同格并列角色；
+				// 列表项与标准单角色行仍严格走 brdActorNameWithReason，保持歧义拦截口径不变（#IL5685）。
+				if rawNames, ok := brdActorTableNames(b); ok {
+					for _, rawName := range rawNames {
+						cleanName, why := brdValidateActorCandidate(rawName)
+						if cleanName != "" {
+							if _, dup := actorIndex[cleanName]; dup {
+								continue
+							}
+							actSeq++
+							id := ADStableID(ADPrefixActor, actSeq)
+							actorIndex[cleanName] = id
+							facts.Actors = append(facts.Actors, ADActor{
+								ID: id, Name: cleanName,
+								ADMeta: ADMeta{
+									Provenance:     ADProvenanceSourceFact,
+									DecisionStatus: ADDecisionProposed,
+									Source:         sourceOf(sec, *b),
+								},
+							})
+						} else {
+							src := sourceOf(sec, *b)
+							issues.add(ADSeverityConfirm, CodeBRDRoleAmbiguous,
+								fmt.Sprintf("sections[%d].actors", si),
+								fmt.Sprintf("章节《%s》%s的角色格「%s」无法确定为单一角色：%s",
+									sec.Title, brdLineRange(src), brdSnippet(rawName, 40), why),
+								"建议按模板每行只写一个角色名称；存在斜杠并列的角色请拆成独立行")
+							facts.OpenQuestions = append(facts.OpenQuestions, brdOpenQuestion(
+								len(facts.OpenQuestions)+1,
+								fmt.Sprintf("材料《%s》%s的角色格「%s」无法确定为单一业务角色（%s）。请确认它是不是角色、名称是什么、拥有什么权限范围；未确认前系统不把它当作角色。",
+									sec.Title, brdLineRange(src), brdSnippet(rawName, 80), why),
+								src, nil, false))
+						}
+					}
+					continue
+				}
 				name, why := brdActorNameWithReason(b, text)
 				if name != "" {
+					if _, dup := actorIndex[name]; dup {
+						continue
+					}
 					actSeq++
 					id := ADStableID(ADPrefixActor, actSeq)
 					actorIndex[name] = id
@@ -336,6 +381,40 @@ func ParseBRDFacts(md string, opts BRDParseOptions) (BRDFacts, []DesignIssue) {
 							sec.Title, brdLineRange(src), brdSnippet(text, 40), why),
 						"请确认外部系统名称后重跑；外部系统单列，不登记为业务角色")
 				}
+			case sec.Kind == brdSectionPBCBoundary:
+				// 显式 PBC 边界章节：支持表格行与列表项，规范化为 PBC-001 稳定 ID 并保留来源定位，
+				// 供阶段 B 锁定 PBC 数量、ID 与名称（#IL5685）。段落说明不误抽成 PBC。
+				if isParagraph {
+					continue
+				}
+				pbc, ok := brdParsePBCBoundary(b, text)
+				if !ok {
+					continue
+				}
+				nameKey := strings.ToLower(strings.TrimSpace(pbc.Name))
+				if pbcSeen[nameKey] {
+					continue
+				}
+				pbcSeen[nameKey] = true
+				id := pbc.ID
+				if id == "" || !ADIDWellFormed(id) || pbcIDTaken[id] {
+					for {
+						pbcSeq++
+						cand := ADStableID(ADPrefixPBC, pbcSeq)
+						if !pbcIDTaken[cand] {
+							id = cand
+							break
+						}
+					}
+				}
+				pbcIDTaken[id] = true
+				pbc.ID = id
+				pbc.ADMeta = ADMeta{
+					Provenance:     ADProvenanceSourceFact,
+					DecisionStatus: ADDecisionProposed,
+					Source:         sourceOf(sec, *b),
+				}
+				facts.PBCBoundaries = append(facts.PBCBoundaries, pbc)
 			case sec.Kind == brdSectionScenario:
 				scnSeq++
 				facts.Scenarios = append(facts.Scenarios, ADScenario{
@@ -546,6 +625,14 @@ func brdActorNameWithReason(b *brdBlock, text string) (string, string) {
 	if !fromPrefix && b.Kind == "para" {
 		return "", "段落没有「角色：职责」的边界，无法区分角色名与说明句"
 	}
+	return brdValidateActorCandidate(candidate)
+}
+
+func brdValidateActorCandidate(candidate string) (string, string) {
+	candidate = strings.TrimSpace(candidate)
+	if candidate == "" {
+		return "", "条目没有可识别的角色名称"
+	}
 	for _, sep := range []string{"、", "，", ",", "/", "／"} {
 		if strings.Contains(candidate, sep) {
 			return "", "条目列出多个主体，无法确定是一个角色还是多个"
@@ -560,12 +647,98 @@ func brdActorNameWithReason(b *brdBlock, text string) (string, string) {
 	return candidate, ""
 }
 
+// brdHeaderIsIndexOrCategory 判断表头是否为序号/类别这类分组列而非主体名列。
+func brdHeaderIsIndexOrCategory(h string) bool {
+	h = strings.ToLower(strings.TrimSpace(h))
+	if h == "" {
+		return false
+	}
+	for _, kw := range []string{"序号", "编号", "类别", "分类", "类型", "分组", "id", "#"} {
+		if h == kw || strings.Contains(h, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// brdFindTableCol 按表头关键词找列下标，找不到返回 -1。
+func brdFindTableCol(headers []string, keywords ...string) int {
+	for i, h := range headers {
+		lh := strings.ToLower(strings.TrimSpace(h))
+		if lh == "" {
+			continue
+		}
+		for _, kw := range keywords {
+			if strings.Contains(lh, kw) {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// brdActorTableNames 当角色表格首列是「类别/分类/序号」且存在显式「角色/参与方」列时，
+// 从角色列取出角色名（支持按「、」「，」「,」「 / 」拆出并列条目），避免把「买方/使用方」等类别当角色名。
+func brdActorTableNames(b *brdBlock) ([]string, bool) {
+	if b == nil || b.Kind != "table_row" || len(b.Headers) < 2 || len(b.Cells) == 0 {
+		return nil, false
+	}
+	if !brdHeaderIsIndexOrCategory(b.Headers[0]) {
+		return nil, false
+	}
+	col := brdFindTableCol(b.Headers[1:], "角色", "参与方", "参与者", "干系人", "岗位", "名称", "用户")
+	if col < 0 {
+		return nil, false
+	}
+	col++ // 补回偏移 1
+	if col >= len(b.Cells) {
+		return nil, false
+	}
+	raw := strings.TrimSpace(b.Cells[col])
+	if raw == "" {
+		return nil, true
+	}
+	// 先按带空格的 " / " 拆，再按中文顿号/逗号/分号拆；保留紧贴斜杠（如「维修/巡检员」）交给歧义提醒，不强行截断词组。
+	spaced := strings.ReplaceAll(raw, " / ", "、")
+	spaced = strings.ReplaceAll(spaced, " ／ ", "、")
+	parts := strings.FieldsFunc(spaced, func(r rune) bool {
+		return r == '、' || r == '，' || r == ',' || r == '；' || r == ';'
+	})
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if prefix, ok := brdCutSubjectPrefix(p); ok && prefix != "" {
+			p = prefix
+		}
+		out = append(out, p)
+	}
+	return out, true
+}
+
 // brdExternalNameWithReason 从「外部系统」章节条目里取出系统名。
 //
 // 外部系统与业务角色分开登记：它们是系统边界外的参与方，不是内部权限主体，
 // 因此不套用角色后缀/实体后缀判据，只取冒号或括号前的名称。
+// 表格首列为序号/编号/类别时，按表头自动取外部系统/接入端名称列（#IL5685）。
 func brdExternalNameWithReason(b *brdBlock, text string) (string, string) {
-	candidate, _ := brdSubjectCandidate(b, text)
+	candidate := ""
+	if b != nil && b.Kind == "table_row" && len(b.Headers) >= 2 && brdHeaderIsIndexOrCategory(b.Headers[0]) {
+		col := brdFindTableCol(b.Headers[1:], "外部系统", "接入端", "系统", "终端", "端", "名称", "平台", "入口")
+		if col >= 0 && col+1 < len(b.Cells) {
+			cell := strings.TrimSpace(b.Cells[col+1])
+			if prefix, ok := brdCutSubjectPrefix(cell); ok && prefix != "" {
+				candidate = prefix
+			} else {
+				candidate = cell
+			}
+		}
+	}
+	if candidate == "" {
+		candidate, _ = brdSubjectCandidate(b, text)
+	}
 	if candidate == "" {
 		return "", "条目没有可识别的系统名称"
 	}
@@ -578,6 +751,127 @@ func brdExternalNameWithReason(b *brdBlock, text string) (string, string) {
 		return "", "名称过长，不像单一系统名"
 	}
 	return candidate, ""
+}
+
+// brdPBCIDRe 识别条目开头的 PBC 编号（支持 PBC-001 / PBC-01 / PBC01）。
+var brdPBCIDRe = regexp.MustCompile(`(?i)^PBC[-_ ]?0*(\d{1,4})(?:\b|[ \t：:·—-]+)(.*)$`)
+
+func brdNormalizePBCID(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	re := regexp.MustCompile(`(?i)^PBC[-_ ]?0*(\d{1,4})$`)
+	m := re.FindStringSubmatch(raw)
+	if m == nil {
+		return ""
+	}
+	seq := 0
+	for _, r := range m[1] {
+		seq = seq*10 + int(r-'0')
+	}
+	if seq <= 0 {
+		return ""
+	}
+	return ADStableID(ADPrefixPBC, seq)
+}
+
+// brdParsePBCBoundary 从「PBC 边界」章节的一条表格行或列表项解析出既定 PBC 骨架。
+func brdParsePBCBoundary(b *brdBlock, text string) (ADPBC, bool) {
+	if b != nil && b.Kind == "table_row" && len(b.Cells) > 0 {
+		idCol := brdFindTableCol(b.Headers, "编号", "id", "序号")
+		nameCol := brdFindTableCol(b.Headers, "pbc名称", "pbc 名称", "名称", "领域", "模块", "pbc")
+		if nameCol == idCol {
+			nameCol = -1
+			for i, h := range b.Headers {
+				if i == idCol {
+					continue
+				}
+				lh := strings.ToLower(strings.TrimSpace(h))
+				if strings.Contains(lh, "名称") || strings.Contains(lh, "pbc") || strings.Contains(lh, "域") {
+					nameCol = i
+					break
+				}
+			}
+		}
+		respCol := brdFindTableCol(b.Headers, "核心职责", "职责", "能力", "说明", "描述")
+		boundCol := brdFindTableCol(b.Headers, "边界", "范围", "包含", "不负责")
+
+		cellAt := func(i int) string {
+			if i >= 0 && i < len(b.Cells) {
+				return strings.TrimSpace(b.Cells[i])
+			}
+			return ""
+		}
+		var explicitID, name, resp, bound string
+		if idCol >= 0 {
+			explicitID = brdNormalizePBCID(cellAt(idCol))
+		}
+		if nameCol >= 0 {
+			name = cellAt(nameCol)
+		} else {
+			// 无表头匹配时：若首列是 PBC 编号则第二列为名称，否则首列为名称。
+			if nid := brdNormalizePBCID(cellAt(0)); nid != "" && len(b.Cells) >= 2 {
+				explicitID = nid
+				name = cellAt(1)
+				if respCol < 0 && len(b.Cells) >= 3 {
+					resp = cellAt(2)
+				}
+				if boundCol < 0 && len(b.Cells) >= 4 {
+					bound = cellAt(3)
+				}
+			} else {
+				name = cellAt(0)
+				if respCol < 0 && len(b.Cells) >= 2 {
+					resp = cellAt(1)
+				}
+				if boundCol < 0 && len(b.Cells) >= 3 {
+					bound = cellAt(2)
+				}
+			}
+		}
+		if resp == "" && respCol >= 0 {
+			resp = cellAt(respCol)
+		}
+		if bound == "" && boundCol >= 0 {
+			bound = cellAt(boundCol)
+		}
+		// 名称列本身写成「PBC-001 设备与物联域」时拆出编号与名称。
+		if m := brdPBCIDRe.FindStringSubmatch(name); m != nil {
+			if explicitID == "" {
+				explicitID = brdNormalizePBCID("PBC-" + m[1])
+			}
+			name = strings.TrimSpace(m[2])
+		}
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return ADPBC{}, false
+		}
+		return ADPBC{ID: explicitID, Name: name, Responsibility: resp, Boundary: bound}, true
+	}
+
+	// 列表项：「PBC-001 设备与物联域：负责设备台账、物模型与运行告警」或「设备与物联域：负责…」
+	line := strings.TrimSpace(text)
+	if line == "" {
+		return ADPBC{}, false
+	}
+	explicitID := ""
+	if m := brdPBCIDRe.FindStringSubmatch(line); m != nil {
+		explicitID = brdNormalizePBCID("PBC-" + m[1])
+		line = strings.TrimSpace(m[2])
+	}
+	name, resp := line, ""
+	for _, sep := range []string{"：", ":"} {
+		if idx := strings.Index(line, sep); idx > 0 {
+			name = strings.TrimSpace(line[:idx])
+			resp = strings.TrimSpace(line[idx+len(sep):])
+			break
+		}
+	}
+	if name == "" {
+		return ADPBC{}, false
+	}
+	return ADPBC{ID: explicitID, Name: name, Responsibility: resp}, true
 }
 
 // brdSubjectCandidate 取条目里冒号/括号之前的主体名。fromPrefix 表示真的遇到
@@ -1032,6 +1326,9 @@ func ValidateBRDSources(md string, facts BRDFacts) []DesignIssue {
 	for i, r := range facts.ExternalSystems {
 		all = append(all, item{fmt.Sprintf("externalSystems[%d]", i), r.ID, r.Source, r.Provenance == ADProvenanceSourceFact})
 	}
+	for i, r := range facts.PBCBoundaries {
+		all = append(all, item{fmt.Sprintf("pbcBoundaries[%d]", i), r.ID, r.Source, r.Provenance == ADProvenanceSourceFact})
+	}
 	for i, r := range facts.Scenarios {
 		all = append(all, item{fmt.Sprintf("scenarios[%d]", i), r.ID, r.Source, r.Provenance == ADProvenanceSourceFact})
 	}
@@ -1102,6 +1399,9 @@ func BRDFactsADContract(f BRDFacts) ADContract {
 		Scenarios:     f.Scenarios,
 		BusinessRules: f.BusinessRules,
 		OpenQuestions: f.OpenQuestions,
+	}
+	if len(f.PBCBoundaries) > 0 {
+		c.PBCs = append([]ADPBC(nil), f.PBCBoundaries...)
 	}
 	return StampADSchemaVersion(c)
 }

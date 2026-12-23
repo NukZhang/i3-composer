@@ -477,3 +477,33 @@ func (v *ADDesignRunsView) RetryAttempts(runID string) int {
 	}
 	return n
 }
+
+// FindReusableADDesignRun 在整本设计运行账本中查找与给定输入指纹完全一致、
+// 已完成（done）且未作废（!Voided）的最新设计运行，供跨项目确定性复用（#IL5685）。
+// 历史运行若未记录 InputFingerprint，则按同一算法由 BRDDigest/Scope/SpecVersion/SkillDigest/Model 现算比对。
+func FindReusableADDesignRun(facts []Fact, fingerprint string) (*ADDesignRunView, error) {
+	fingerprint = strings.TrimSpace(fingerprint)
+	if fingerprint == "" {
+		return nil, nil
+	}
+	all, err := ProjectADDesignRuns(facts, "")
+	if err != nil {
+		return nil, err
+	}
+	for i := len(all.Runs) - 1; i >= 0; i-- {
+		r := all.Runs[i]
+		if r.State != domain.ADDesignStateDone || r.Voided || r.Design == nil {
+			continue
+		}
+		fp := strings.TrimSpace(r.Run.InputFingerprint)
+		if fp == "" {
+			fp = domain.ADDesignInputFingerprint(
+				r.Run.BRDDigest, r.Run.Scope, r.Run.SpecVersion, r.Run.SkillDigest, r.Run.Model)
+		}
+		if fp == fingerprint {
+			cp := r
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
