@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { S } from '../store.js';
 import {
   decisionChanges, decisionListBottomSpacing, decisionResolutionError,
-  decisionOptions, optionTestId, resolvePayload,
+  decisionOptions, optionTestId, pendingDecisionJumpItems, resolvePayload,
 } from '../decision.js';
 import { icon } from '../icons.js';
 
@@ -41,6 +41,9 @@ const execResults = reactive(Object.create(null));
 // listStyle 只下发「列表底部的留白」：内边距与 scroll-padding-block-end 取同一个常量，
 // 保证「滚到底时最后一张卡不漏边」这件事只有一处定义（Gitee #IL46B8）。
 const listStyle = computed(() => decisionListBottomSpacing());
+const listRef = ref(null);
+const activeJumpId = ref('');
+const pendingJumpItems = computed(() => pendingDecisionJumpItems(decisions.value, actionKindLabel));
 let read;
 let poll;
 let closed = false;
@@ -151,6 +154,33 @@ watch(
   },
   { immediate: true },
 );
+
+watch(
+  pendingJumpItems,
+  (items) => {
+    if (!items.length) {
+      activeJumpId.value = '';
+      return;
+    }
+    if (!items.some((item) => item.id === activeJumpId.value)) {
+      activeJumpId.value = items[0].id;
+    }
+  },
+  { immediate: true },
+);
+
+// scrollToDecision 只滚动 .decisions-list 自身到目标卡片顶部（Gitee #IL4914），
+// 不调用会牵动外层页面的 scrollIntoView，避免把下方转录区和输入框带偏。
+function scrollToDecision(id) {
+  activeJumpId.value = id;
+  const listEl = listRef.value;
+  if (!listEl) return;
+  const card = [...listEl.querySelectorAll('.decision-card')]
+    .find((el) => el.getAttribute('data-decision') === id);
+  if (!card) return;
+  const delta = card.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
+  listEl.scrollTo({ top: Math.max(0, listEl.scrollTop + delta), behavior: 'smooth' });
+}
 
 async function refresh() {
   if (closed || !effectiveDispatchId.value) {
@@ -267,12 +297,33 @@ onUnmounted(() => {
         L2 拍板确认
         <span v-if="pendingCount" class="tag t-warn">{{ pendingCount }} 待处理</span>
       </h3>
+      <div
+        v-if="pendingJumpItems.length > 1"
+        class="decisions-jump-bar"
+        role="navigation"
+        aria-label="待拍板快速切换"
+        data-testid="decisions-jump-bar"
+      >
+        <button
+          v-for="item in pendingJumpItems"
+          :key="item.id"
+          type="button"
+          class="btn tiny ghost decisions-jump-pill"
+          :class="{ active: activeJumpId === item.id }"
+          :data-testid="'decision-jump-' + item.id"
+          :title="item.title"
+          @click="scrollToDecision(item.id)"
+        >
+          #{{ item.index }} {{ item.label }}
+        </button>
+      </div>
     </div>
 
     <p v-if="readError" class="small t-warn" role="status">{{ readError }}</p>
 
     <ul
       v-if="decisions.length"
+      ref="listRef"
       class="decisions-list"
       data-testid="decisions-list"
       :style="listStyle"
@@ -348,25 +399,28 @@ onUnmounted(() => {
               :disabled="!!resolving"
               :aria-label="'拍板备注 ' + decision.id"
             />
-            <div v-if="hasOptions(decision)" class="decision-options" role="group" :aria-label="'拍板选项 ' + decision.id">
-              <p class="small muted decision-options-hint">这项决定要在下列选项中选一个，点哪一项就按哪一项执行。</p>
-              <div class="decision-option-btns">
-                <button
-                  v-for="option in decisionOptions(decision)"
-                  :key="option.key"
-                  type="button"
-                  class="btn small primary decision-option-btn"
-                  :data-testid="optionTestId(option.key)"
-                  :title="option.description || option.label"
-                  :disabled="!!resolving"
-                  @click="resolve(decision, 'approved', option.key)"
-                >
-                  <span v-if="resolving === decision.id && resolvingAction === optionTestId(option.key)">提交中…</span>
-                  <span v-else>{{ option.label }}</span>
-                </button>
-              </div>
-            </div>
-            <div class="decision-btns">
+            <!-- 主要动作栏（Gitee #IL4914）：多选项卡把选项按钮与「驳回」放进同一 flex-wrap 动作栏
+                 （右侧分色隔离防误触），不再把「驳回」单独挤到下一行；同时在卡内吸底（sticky bottom: 0），
+                 确保即便遇到长题干/多行长选项，1280×800 下所有主按钮与「驳回」仍无需滚动即可点击。 -->
+            <div
+              class="decision-action-bar"
+              :class="{ 'has-options': hasOptions(decision) }"
+              :role="hasOptions(decision) ? 'group' : undefined"
+              :aria-label="hasOptions(decision) ? '拍板选项 ' + decision.id : undefined"
+            >
+              <button
+                v-for="option in decisionOptions(decision)"
+                :key="option.key"
+                type="button"
+                class="btn small primary decision-option-btn"
+                :data-testid="optionTestId(option.key)"
+                :title="option.description || option.label"
+                :disabled="!!resolving"
+                @click="resolve(decision, 'approved', option.key)"
+              >
+                <span v-if="resolving === decision.id && resolvingAction === optionTestId(option.key)">提交中…</span>
+                <span v-else>{{ option.label }}</span>
+              </button>
               <button
                 v-if="!hasOptions(decision)"
                 type="submit"
@@ -379,7 +433,7 @@ onUnmounted(() => {
               </button>
               <button
                 type="button"
-                class="btn small danger"
+                class="btn small danger decision-reject-btn"
                 data-testid="decision-reject-btn"
                 :disabled="!!resolving"
                 @click="resolve(decision, 'rejected')"
@@ -388,10 +442,11 @@ onUnmounted(() => {
                 <span v-else>驳回</span>
               </button>
             </div>
-            <!-- 选项说明排在动作行之后（Gitee #IL46B8）：说明是补充信息，按钮是必须能点到的操作。
-                 列表高度封顶 34dvh，卡片比它高时被切掉的应该是说明，不该是「驳回」。
+            <!-- 选项引导与说明排在动作栏之后（Gitee #IL46B8 / #IL4914）：说明是补充信息，按钮是必须
+                 能点到的操作。列表高度封顶 34dvh，卡片比它高时被切掉的应该是说明，不该是「驳回」。
                  说明仍完整保留，滚动列表即可读到，选项按钮的 title 里也各有一份。 -->
             <div v-if="hasOptions(decision)" class="decision-option-descs">
+              <p class="small muted decision-options-hint">这项决定要在下列选项中选一个，点哪一项就按哪一项执行。</p>
               <p
                 v-for="option in decisionOptions(decision)"
                 v-show="option.description"
@@ -464,6 +519,13 @@ onUnmounted(() => {
   padding: 9px 12px;
 }
 
+.decisions-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .decisions-head h3 {
   margin: 0;
   font-size: 12.5px;
@@ -471,15 +533,48 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   color: var(--tx-1);
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
-/* 列表高度维持改版前的 34dvh（Gitee #IL46B8）：把列表撑到装下整张高卡，
+/* 多张待拍板卡快速定位胶囊（Gitee #IL4914）：与标题同行排布不增高度，超宽横向滚动。 */
+.decisions-jump-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.decisions-jump-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.decisions-jump-pill {
+  flex: 0 0 auto;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-color: var(--line-g);
+  color: var(--tx-4);
+}
+
+.decisions-jump-pill.active {
+  border-color: var(--line-warn2);
+  background: var(--bg-warn-soft);
+  color: var(--warn-2);
+}
+
+/* 列表高度维持改版前的 34dvh（Gitee #IL46B8 / #IL4914）：把列表撑到装下整张高卡，
    会把转录区压到 min-height 以下、再把输入框顶出视口，等于换一个键看不见。
-   卡片比列表高时的兜底是「底部内边距 + scroll-padding-block-end」，
-   两者由组件按 DECISION_LIST_BOTTOM_PAD 一起下发，滚到底动作行必完整露出。 */
+   卡片比列表高时的兜底是「动作栏同行收敛 + 卡内吸底 + 底部留白与 scroll-padding-block-end」，
+   底部留白两者由组件按 DECISION_LIST_BOTTOM_PAD 一起下发，滚到底动作行必完整露出。 */
 .decisions-list {
   list-style: none;
-  margin: 8px 0 0;
+  margin: 7px 0 0;
   padding: 0;
   max-height: 34dvh;
   overflow: auto;
@@ -489,13 +584,13 @@ onUnmounted(() => {
 }
 
 .decision-card {
-  padding: 9px 10px;
+  padding: 7px 10px;
   border-radius: 8px;
   border: 1px solid var(--line-c);
   background: var(--bg-card);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .decision-card.blocking {
@@ -516,22 +611,22 @@ onUnmounted(() => {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--tx-1);
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
 .decision-action-box {
   background: var(--bg-inset);
   border: 1px solid var(--line-e);
   border-radius: 7px;
-  padding: 7px 9px;
+  padding: 5px 8px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .decision-confirm {
   color: var(--tx-3);
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
 .decision-targets {
@@ -585,13 +680,13 @@ onUnmounted(() => {
 .decision-form {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 2px;
+  gap: 5px;
+  margin-top: 0;
 }
 
 .decision-note {
   width: 100%;
-  padding: 6px 9px;
+  padding: 4px 8px;
   border-radius: 6px;
   border: 1px solid var(--line-h);
   background: var(--bg-editor);
@@ -604,45 +699,45 @@ onUnmounted(() => {
   border-color: var(--accent);
 }
 
-.decision-btns {
+/* 统一动作栏（Gitee #IL4914）：选项按钮 / 批准 / 驳回共用同一 flex-wrap 行，
+   并在卡内按 sticky bottom: 0 兜底——自然能放下时不触发遮挡，长选项或高卡时
+   贴齐 .decisions-list 底边且严格局限在所属卡片内，绝不盖住相邻卡片。 */
+.decision-action-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--bg-warn-soft2);
+  padding: 3px 0 2px;
 }
 
-/* 多选项决策卡（Gitee #IL41ZX）：选项按钮一行排开，窄屏自动换行。 */
-.decision-options {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+.decision-option-btn {
+  min-width: 60px;
+  justify-content: center;
+}
+
+.decision-action-bar.has-options .decision-reject-btn {
+  margin-left: auto;
 }
 
 .decision-options-hint {
   margin: 0;
 }
 
-.decision-option-btns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.decision-option-btn {
-  min-width: 72px;
-}
-
-/* 选项说明（Gitee #IL46B8）：从选项按钮下面移到动作行之后，仍按原来的间距排。
-   放在单独容器里而不是塞回 .decision-options，是为了让动作行「紧跟着选项按钮」，
-   中间不再夹一段会被列表底边切掉的说明。 */
+/* 选项说明（Gitee #IL46B8 / #IL4914）：紧跟在动作栏之后，仍按原来间距排。
+   说明是补充信息，列表封顶时先被切掉的是说明，不该是选项或「驳回」。 */
 .decision-option-descs {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .decision-option-desc {
   margin: 0;
-  line-height: 1.45;
+  line-height: 1.4;
 }
 
 .decision-resolved-line {
