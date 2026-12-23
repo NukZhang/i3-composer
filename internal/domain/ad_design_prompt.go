@@ -129,12 +129,13 @@ func adDesignStageInstruction(stage string) string {
 	case ADDesignStageD:
 		return `本阶段任务：
 1. 为每个 PBC 给出独立服务组件（components，必须写 ownerPbcId）与数据存储/中间件（datastores / middleware，必须有主）；
-   每个 PBC 至少有一条 north_south 对外接口或事件，外部集成（如主数据同步）也要有对应接口或事件。
-2. 接口（apis）必须有方向：南北向（north_south）是端/外部系统对 PBC 的契约，东西向（east_west）是 PBC 之间的协作契约；
+   每个 PBC 至少有一条对外接口或事件；外部后端系统集成（如主数据同步、网关上报）也要有对应的东西向接口或事件。
+2. 接口（apis）必须严格区分方向：南北向（north_south）仅限用户端 / 门户 / 工作台 / 移动端 / 角色访问 PBC 服务端的契约；
+   东西向（east_west）覆盖服务端之间的交互与系统集成，包括 PBC 间调用及外部后端系统集成（如 SAP/ERP/OA/财务系统主数据同步、边缘采集网关推送与回调等），严禁将主数据同步或外部后端系统集成接口标为 north_south；
    接口路径保持稳定一致：优先遵循 BRD 中已给出的路径或术语约定，未指定时统一按「/api/v1/{小写复数资源名}」命名，并按 PBC ID 顺序（PBC-001 → PBC-002 → …）稳定排列 components / datastores / deployments / apis / tables；
    每条接口必须写 request 与 response 摘要（不能都留空），有业务拒绝时写 errors 错误码；providerPbcId 与 providerComponentId
-   必须一致（组件必须归属于该 providerPbcId 的 PBC）；consumers 必须按方向区分——north_south 写调用该接口的端/角色 ID（actors 中的 ACT-xxx，不要把内部 PBC ID 写进 north_south 的 consumers），east_west 写消费方 PBC ID（pbcs 中的 PBC-xxx）。apiSpecs 必须与 apis 同接口键、同方向，
-   ownerPbcId/ownerComponentId 一致，east_west 的 consumerPbcIds 列全消费方 PBC ID，north_south 的 consumerPbcIds 留空或写对应 ACT-xxx。
+   必须一致（组件必须归属于该 providerPbcId 的 PBC）；consumers 必须按方向区分——north_south 仅写调用该接口的用户端/角色 ID（actors 中对应客户端或角色的 ACT-xxx，不要把内部 PBC ID 或外部后端集成系统写进 north_south 的 consumers），east_west 写消费方 PBC ID（pbcs 中的 PBC-xxx）或外部后端集成系统 ID（actors 中对应系统的 ACT-xxx）。apiSpecs 必须与 apis 同接口键、同方向，
+   ownerPbcId/ownerComponentId 一致，east_west 的 consumerPbcIds 列全消费方 PBC ID（外部后端系统集成可写对应 ACT-xxx），north_south 的 consumerPbcIds 留空或写对应端/角色 ACT-xxx。
 3. 事件（events / eventSpecs）：每个订阅主题必须有发布方，写生产者、消费者、方向与载荷摘要；pub 记录的
    producerPbcId/producerComponentId 必须归属一致，consumers 列出全部订阅 PBC；跨 PBC 协作必须落到某条接口或事件。
 4. 物理表（tables）必须关联聚合（aggregateId）与所属 PBC（pbcId），表的 PBC 必须与聚合的 PBC 相同；每张表写主键与必要的
@@ -150,7 +151,7 @@ func adDesignStageInstruction(stage string) string {
    目标整个紧凑 JSON ≤ 28,000 字符（超出时优先精简说明、列、次要事件/时序，但必须保留全部 PBC 的表、接口与 apiSpecs）：
    - 不写 meta/provenance/confidence/source/confirmedBy/confirmedAt 等可选元数据与长说明；responsibility/branch 等可选说明只写短语；
    - components/datastores/deployments 每个 PBC 1 条（只写 id/name/type/ownerPbcId/pbcId 等必要字段）；middleware 只写跨 PBC 共享的（≤6 条）；
-   - apis 每 PBC 1 条关键 north_south 接口，跨 PBC 只写必要 east_west（总计 ≤24 条）；request/response 各写一句不超过 20 字的短摘要；
+   - apis 每 PBC 至少 1 条关键 north_south（端/角色 → 服务）接口，跨 PBC 调用及外部后端系统集成（如主数据同步、网关上报）统一写 east_west（总计 ≤24 条）；request/response 各写一句不超过 20 字的短摘要；
      errors 只给关键拒绝接口写 1–2 个码；apiSpecs 必须与 apis 一一对应（每个接口一条、同接口键同方向，总计与 apis 同数量）；
    - events/eventSpecs 写 8–12 条关键跨 PBC 事件（每个领域至少 1 条，订阅主题必须有同主题 pub 记录），写清生产者、消费者、方向与短载荷摘要；
    - tables 为每个拥有聚合的 PBC 至少写 1 张（aggregateId 必须指向同 PBC 的聚合，不得把表挂到其他 PBC 的聚合上；若历史快照中某 PBC 无聚合则不为其建表），每张列数 4–6（主键 id、租户/归属键、同 PBC 父表外键列如 <父表>_id、业务键与关键状态字段）；表内 constraints 写主键 +

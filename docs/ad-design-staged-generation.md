@@ -43,7 +43,7 @@ BRD 只摘要正文，不掺版本号：同一份稿子换标签不算输入变�
 | A BRD 归一 | 否 | `a-2026-12-1` | `requirements` | — | 0 |
 | B 战略模型 | 是 | `b-2026-12-23-1` | `subdomains` `boundedContexts` `pbcs` | `requirements` | 2 |
 | C 战术模型 | 是 | `c-2026-12-22-1` | `aggregates` | `requirements` `pbcs` | 2 |
-| D 技术投影 | 是 | `d-2026-12-22-1` | `tables` `apis` | `requirements` `pbcs` `aggregates` | 2 |
+| D 技术投影 | 是 | `d-2026-12-23-3` | `tables` `apis` | `requirements` `pbcs` `aggregates` | 2 |
 | E AT 推导 | 是 | `e-2026-12-20-4` | `useCases` `acceptanceScenarios` | `requirements` `pbcs` `aggregates` `tables` | 2 |
 | F 整体收敛 | 是 | `f-2026-12-20-5` | `decisions`（四类关键决策覆盖无缺口） | `requirements` `pbcs` `aggregates` `tables` `useCases` | 2 |
 
@@ -125,7 +125,7 @@ B–F 阶段提示词附带「输出字段契约」：逐块列出允许块的�
 | `CONCEPT_COLOR_MISSING` / `CONCEPT_COLOR_UNKNOWN` | block（B）/ warn（结构层仅非法值） | B 阶段要求每个领域概念明确标注四色原型语义（`moment_interval`/`role`/`party_place_thing`/`description`），缺色或写颜色词阻断并触发修正轮；结构层保持对存量空 `color` 兼容 |
 | `DOMAIN_TECHNICAL_COMPONENT` | warn | 子域/PBC 名称看起来是技术组件 |
 | `AGGREGATE_PBC_MISSING` / `INVARIANT_RULE_MISSING` / `STATE_TRANSITION_RULE_MISSING` | block | 战术模型没有归属或规则来源 |
-| `API_DIRECTION_MISSING` / `TABLE_PBC_MISMATCH` | block | 接口没有方向 / 表的 PBC 与聚合不一致 |
+| `API_DIRECTION_MISSING` / `API_DIRECTION_MISMATCH` / `TABLE_PBC_MISMATCH` | block | 接口没有方向 / 南北向与东西向消费方语义错配（主数据同步等外部后端系统须归东西向，端/角色须归南北向） / 表的 PBC 与聚合不一致 |
 | `AT_REQUIREMENT_UNCOVERED` | block | 有需求没有被用例或验收场景覆盖 |
 | `API_DTO_MISSING` | block（D） | 接口入参与出参都为空，无法生成 DTO（E/F 与生成闸同口径） |
 | `API_SPEC_MISSING` | block（D） | 接口没有同接口键的 apiSpecs 归属记录 |

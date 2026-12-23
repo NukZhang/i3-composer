@@ -435,3 +435,58 @@ func TestADBRDDigest(t *testing.T) {
 		t.Fatal("正文改一个字摘要就要变")
 	}
 }
+
+// TestValidateADDesignStageDBackendSystemMustBeEastWest 验证南北向仅限端/角色访问服务，
+// 主数据同步等外部后端系统集成必须归属东西向（#IL58CT）。
+func TestValidateADDesignStageDBackendSystemMustBeEastWest(t *testing.T) {
+	makeBase := func(apiDir string, consumer string, path, name string) ADContract {
+		c := cleanDesign()
+		c.Actors = append(c.Actors,
+			ADActor{ID: "ACT-010", Name: "边缘采集网关", Kind: "system"},
+			ADActor{ID: "ACT-011", Name: "SAP PM 主数据系统", Kind: "system"},
+			ADActor{ID: "ACT-012", Name: "管理工作台", Kind: "system"},
+		)
+		c.APIs = []ADAPI{{
+			ID: "API-001", Name: name, Method: "POST", Path: path,
+			Direction: apiDir, ProviderPBCID: "PBC-001", ProviderComponentID: "CMP-001",
+			Request: "载荷", Response: "结果", Consumers: []string{consumer},
+		}}
+		c.APISpecs = []ADAPISpec{{
+			ID: "ASPC-001", APIID: "POST " + path, Direction: apiDir,
+			OwnerPBCID: "PBC-001", OwnerComponentID: "CMP-001", ConsumerPBCIDs: []string{consumer},
+		}}
+		return c
+	}
+	hasMismatch := func(issues []DesignIssue) bool {
+		for _, is := range issues {
+			if is.Code == CodeAPIDirectionMismatch {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. SAP 主数据同步标 north_south 必须阻断；改标 east_west 通过。
+	if !hasMismatch(ValidateADDesignStage(ADDesignStageD, makeBase(ADAPIDirectionNorthSouth, "ACT-011", "/api/v1/devices/sync", "同步设备主数据"))) {
+		t.Fatal("SAP 主数据同步标为 north_south 应报 API_DIRECTION_MISMATCH")
+	}
+	if hasMismatch(ValidateADDesignStage(ADDesignStageD, makeBase(ADAPIDirectionEastWest, "ACT-011", "/api/v1/devices/sync", "同步设备主数据"))) {
+		t.Fatal("SAP 主数据同步标为 east_west 不应报方向错配")
+	}
+
+	// 2. 边缘采集网关上报标 north_south 必须阻断；改标 east_west 通过。
+	if !hasMismatch(ValidateADDesignStage(ADDesignStageD, makeBase(ADAPIDirectionNorthSouth, "ACT-010", "/api/v1/telemetry", "上报遥测数据"))) {
+		t.Fatal("边缘采集网关上报标为 north_south 应报 API_DIRECTION_MISMATCH")
+	}
+	if hasMismatch(ValidateADDesignStage(ADDesignStageD, makeBase(ADAPIDirectionEastWest, "ACT-010", "/api/v1/telemetry", "上报遥测数据"))) {
+		t.Fatal("边缘采集网关上报标为 east_west 不应报方向错配")
+	}
+
+	// 3. 用户端「管理工作台」标 north_south 通过；误标 east_west 必须阻断。
+	if hasMismatch(ValidateADDesignStage(ADDesignStageD, makeBase(ADAPIDirectionNorthSouth, "ACT-012", "/api/v1/spaces", "维护空间台账"))) {
+		t.Fatal("管理工作台标为 north_south 不应报方向错配")
+	}
+	if !hasMismatch(ValidateADDesignStage(ADDesignStageD, makeBase(ADAPIDirectionEastWest, "ACT-012", "/api/v1/spaces", "维护空间台账"))) {
+		t.Fatal("管理工作台误标为 east_west 应报 API_DIRECTION_MISMATCH")
+	}
+}

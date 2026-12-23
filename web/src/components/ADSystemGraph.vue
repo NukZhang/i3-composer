@@ -12,9 +12,9 @@ const props = defineProps({
 const emit = defineEmits(['enter-pbc']);
 
 const layout = computed(() => buildSystemGraph(props.graph, { endpoints: props.endpoints }));
-const selectedNode = ref(null); // { type: 'pbc'|'endpoint', key }
+const selectedNode = ref(null); // { type: 'pbc'|'endpoint'|'external', key }
 const selectedEdge = ref(''); // edge id
-const hoveredNode = ref(null); // { type: 'pbc'|'endpoint', key }
+const hoveredNode = ref(null); // { type: 'pbc'|'endpoint'|'external', key }
 const hoveredEdge = ref(''); // edge id
 const animateFlow = ref(true);
 const visibleKinds = reactive({ entry: true, api: true, event: true });
@@ -36,6 +36,9 @@ const selectedNodeData = computed(() => {
   if (n.type === 'pbc') {
     return layout.value.pbcNodes.find((x) => x.key === n.key) || null;
   }
+  if (n.type === 'external') {
+    return (layout.value.externalNodes || []).find((x) => x.key === n.key) || null;
+  }
   return layout.value.endpointNodes.find((x) => x.name === n.key) || null;
 });
 const selectedEdgeData = computed(() => visibleEdges.value.find((e) => e.id === activeEdgeId.value) || null);
@@ -47,7 +50,7 @@ function edgeConnected(edge) {
   const n = activeNode.value;
   if (!n) return true;
   if (n.type === 'pbc') return edge.from === n.key || edge.to === n.key;
-  if (n.type === 'endpoint') return edge.from === n.key;
+  if (n.type === 'endpoint' || n.type === 'external') return edge.from === n.key;
   return true;
 }
 function edgeHighlighted(edge) {
@@ -152,8 +155,13 @@ function pbcSourceText(record) {
   if (source === 'design_draft') return '设计快照';
   return '限界上下文';
 }
-function entryItemsOfEndpoint(name) {
-  return (props.graph.entryEdges || []).filter((e) => e.endpoint === name);
+function entryItemsOfEndpoint(name, direction = '') {
+  return (props.graph.entryEdges || []).filter((e) => {
+    if (e.endpoint !== name) return false;
+    if (direction === 'east_west') return e.direction === 'east_west';
+    if (direction === 'north_south') return e.direction !== 'east_west';
+    return true;
+  });
 }
 function edgeCountByKind(kind) {
   return layout.value.edges.filter((e) => e.kind === kind).length;
@@ -179,7 +187,9 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
   if (selectedNode.value) {
     const still = selectedNode.value.type === 'pbc'
       ? layout.value.pbcNodes.some((n) => n.key === selectedNode.value.key)
-      : layout.value.endpointNodes.some((n) => n.name === selectedNode.value.key);
+      : selectedNode.value.type === 'external'
+        ? (layout.value.externalNodes || []).some((n) => n.key === selectedNode.value.key)
+        : layout.value.endpointNodes.some((n) => n.name === selectedNode.value.key);
     if (!still) selectedNode.value = null;
   }
   fit();
@@ -196,18 +206,18 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
           :class="{ off: !visibleKinds.entry }"
           :aria-pressed="visibleKinds.entry"
           data-testid="ad-graph-filter-entry"
-          title="点击切换显示/隐藏入口调用连线"
+          title="点击切换显示/隐藏南北向入口调用连线"
           @click="toggleKind('entry')"
-        ><i /> 入口调用 <b>{{ edgeCountByKind('entry') }}</b></button>
+        ><i /> 南北向入口 <b>{{ edgeCountByKind('entry') }}</b></button>
         <button
           type="button"
           class="lg-btn api"
           :class="{ off: !visibleKinds.api }"
           :aria-pressed="visibleKinds.api"
           data-testid="ad-graph-filter-api"
-          title="点击切换显示/隐藏 PBC 间调用连线"
+          title="点击切换显示/隐藏东西向（PBC 间及外部系统集成）调用连线"
           @click="toggleKind('api')"
-        ><i /> PBC 调用 <b>{{ edgeCountByKind('api') }}</b></button>
+        ><i /> 东西向调用 <b>{{ edgeCountByKind('api') }}</b></button>
         <button
           type="button"
           class="lg-btn event"
@@ -331,7 +341,7 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
           </g>
         </svg>
 
-        <!-- 端节点（北） -->
+        <!-- 端节点（北：南北向端 / 角色） -->
         <button
           v-for="n in layout.endpointNodes"
           :key="n.id"
@@ -347,6 +357,26 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
           @click.stop="selectNode(n)"
         >
           <b>{{ n.name }}</b>
+        </button>
+
+        <!-- 外部后端系统节点（西：东西向系统集成，如主数据同步/网关上报） -->
+        <button
+          v-for="n in layout.externalNodes || []"
+          :key="n.id"
+          type="button"
+          class="ad-graph-node ext-sys"
+          :class="{ selected: nodeActive(n), dim: nodeDim(n) }"
+          :style="{ left: n.x + 'px', top: n.y + 'px', width: n.w + 'px', height: n.h + 'px' }"
+          data-testid="ad-graph-external"
+          :data-external="n.name"
+          data-graph-node
+          :title="n.name + '（外部系统 · 东西向集成）'"
+          @mouseenter="hoveredNode = { type: 'external', key: n.key }"
+          @mouseleave="hoveredNode && hoveredNode.key === n.key && (hoveredNode = null)"
+          @click.stop="selectNode(n)"
+        >
+          <b>{{ n.name }}</b>
+          <small>外部系统 · 东西向</small>
         </button>
 
         <!-- PBC 域卡片（南），域内服务与数据/中间件是独立节点 -->
@@ -424,12 +454,21 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
         </template>
         <template v-else-if="selectedNodeData && selectedNodeData.type === 'endpoint'">
           <div class="row wrap" style="gap: 6px">
-            <b class="small">端：{{ selectedNodeData.name }}</b>
-            <span class="small muted">{{ entryItemsOfEndpoint(selectedNodeData.name).length }} 条入口接口</span>
+            <b class="small">端（南北向）：{{ selectedNodeData.name }}</b>
+            <span class="small muted">{{ entryItemsOfEndpoint(selectedNodeData.name, 'north_south').length }} 条南北向接口</span>
           </div>
-          <div v-for="(e, i) in entryItemsOfEndpoint(selectedNodeData.name)" :key="'epd-' + i" class="small mono">
+          <div v-for="(e, i) in entryItemsOfEndpoint(selectedNodeData.name, 'north_south')" :key="'epd-' + i" class="small mono">
             {{ e.method }} {{ e.path }} → {{ e.providerName }}
             <span v-if="e.unregisteredConsumer" class="tag t-warn" style="font-size: 9px">未登记消费方</span>
+          </div>
+        </template>
+        <template v-else-if="selectedNodeData && selectedNodeData.type === 'external'">
+          <div class="row wrap" style="gap: 6px">
+            <b class="small">外部系统（东西向集成）：{{ selectedNodeData.name }}</b>
+            <span class="small muted">{{ entryItemsOfEndpoint(selectedNodeData.name, 'east_west').length }} 条东西向集成接口</span>
+          </div>
+          <div v-for="(e, i) in entryItemsOfEndpoint(selectedNodeData.name, 'east_west')" :key="'exd-' + i" class="small mono">
+            {{ e.method }} {{ e.path }} → {{ e.providerName }}
           </div>
         </template>
         <template v-else>
@@ -441,6 +480,7 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
         <summary class="small">入口接口明细（{{ (graph.entryEdges || []).length }}）</summary>
         <div class="ad-entry-list">
           <div v-for="(e, i) in graph.entryEdges || []" :key="'entry-' + i" class="ov-entry" data-testid="ad-overview-entry-edge">
+            <span class="tag" :class="e.direction === 'east_west' ? 't-info' : 't-warn'" style="font-size: 9px">{{ e.direction === 'east_west' ? '东西向集成' : '南北向' }}</span>
             <span class="ov-end small" :class="{ 'ov-end-unregistered': e.unregisteredConsumer }">{{ e.endpoint }}</span>
             <span v-if="e.unregisteredConsumer" class="tag t-warn" style="font-size: 9px">未登记消费方</span>
             <span class="ov-arrow">→</span>
@@ -524,6 +564,15 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
 .ad-graph-node.endpoint:last-of-type { border-style: dashed; }
 .ad-graph-node.endpoint b { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ad-graph-node.endpoint:hover { border-color: var(--ad-accent, #c45120); color: var(--ad-accent, #c45120); transform: translateY(-2px); box-shadow: 0 4px 10px rgba(217, 103, 56, .14); }
+.ad-graph-node.ext-sys {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding: 4px 10px;
+  border: 1px solid var(--ad-line, #e1e6ee); border-left: 3px solid var(--ad-blue, #236da8); border-radius: 8px;
+  background: color-mix(in srgb, var(--ad-paper, #fff) 93%, var(--ad-ice, #edf5fc));
+  box-shadow: 0 1px 4px rgba(25, 40, 62, .05); cursor: pointer; text-align: left; overflow: hidden;
+}
+.ad-graph-node.ext-sys b { font-size: 12px; font-weight: 600; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-graph-node.ext-sys small { font-size: 9.5px; color: var(--ad-blue, #236da8); white-space: nowrap; }
+.ad-graph-node.ext-sys:hover { border-color: var(--ad-blue, #236da8); transform: translateY(-2px); box-shadow: 0 4px 10px rgba(35, 109, 168, .15); }
 .ad-graph-node.pbc {
   border: 1px solid var(--ad-line, #e1e6ee); border-top: 3px solid var(--ad-accent, #d96738);
   border-radius: 9px; background: var(--ad-paper, #fff);

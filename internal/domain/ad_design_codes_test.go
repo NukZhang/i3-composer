@@ -100,6 +100,23 @@ func TestStageAndConceptCodesHaveNegativeCases(t *testing.T) {
 				return ValidateADDesignStage(ADDesignStageB, c)
 			}(),
 		},
+		{
+			name: "主数据同步外部系统误标为南北向", code: CodeAPIDirectionMismatch, path: "apis[0].direction",
+			issues: func() []DesignIssue {
+				c := cleanDesign()
+				c.Actors = append(c.Actors, ADActor{ID: "ACT-011", Name: "SAP PM 主数据系统", Kind: "system"})
+				c.APIs[0] = ADAPI{
+					ID: "API-001", Name: "同步设备主数据", Method: "POST", Path: "/api/v1/devices/sync",
+					Direction: ADAPIDirectionNorthSouth, ProviderPBCID: "PBC-001", ProviderComponentID: "CMP-001",
+					Request: "设备主数据批次", Response: "同步结果", Consumers: []string{"ACT-011"},
+				}
+				c.APISpecs[0] = ADAPISpec{
+					ID: "ASPC-001", APIID: "POST /api/v1/devices/sync", Direction: ADAPIDirectionNorthSouth,
+					OwnerPBCID: "PBC-001", OwnerComponentID: "CMP-001", ConsumerPBCIDs: []string{"ACT-011"},
+				}
+				return ValidateADDesignStage(ADDesignStageD, c)
+			}(),
+		},
 	})
 }
 

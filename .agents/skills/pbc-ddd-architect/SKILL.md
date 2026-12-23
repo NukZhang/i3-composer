@@ -22,7 +22,7 @@ description: 把已确认的业务 BRD 翻译成结构化 PBC + DDD 架构设计
 
 | 项 | 值 | 权威来源 |
 |---|---|---|
-| Skill 版本 | `1.0.8` | 本目录 `VERSION` |
+| Skill 版本 | `1.0.9` | 本目录 `VERSION` |
 | 设计规范版本 | `ad-spec-2026-12-1` | `internal/domain/ad_design_run.go` 的 `ADDesignSpecVersion` |
 | 设计 Schema 版本 | `2` | `ADContractSchemaVersion`；文件 `docs/ad-design-model-v2.schema.json` |
 
@@ -62,7 +62,7 @@ description: 把已确认的业务 BRD 翻译成结构化 PBC + DDD 架构设计
 | A | BRD 归一 | 否 | `a-2026-12-1` | `ad-stage-a-input/v1` | `ad-stage-a-output/v1` | `requirements` | — | 0 |
 | B | 业务本体与 DDD 战略模型 | 是 | `b-2026-12-23-2` | `ad-stage-b-input/v1` | `ad-stage-b-output/v1` | `subdomains`、`boundedContexts`、`pbcs` | `requirements` | 2 |
 | C | 战术模型 | 是 | `c-2026-12-22-1` | `ad-stage-c-input/v1` | `ad-stage-c-output/v1` | `aggregates` | `requirements`、`pbcs` | 2 |
-| D | 技术投影 | 是 | `d-2026-12-23-2` | `ad-stage-d-input/v1` | `ad-stage-d-output/v1` | `tables`、`apis` | `requirements`、`pbcs`、`aggregates` | 2 |
+| D | 技术投影 | 是 | `d-2026-12-23-3` | `ad-stage-d-input/v1` | `ad-stage-d-output/v1` | `tables`、`apis` | `requirements`、`pbcs`、`aggregates` | 2 |
 | E | AT 推导 | 是 | `e-2026-12-20-4` | `ad-stage-e-input/v1` | `ad-stage-e-output/v1` | `useCases`、`acceptanceScenarios` | `requirements`、`pbcs`、`aggregates`、`tables` | 2 |
 | F | 整体收敛 | 是 | `f-2026-12-20-5` | `ad-stage-f-input/v1` | `ad-stage-f-output/v1` | `decisions` | `requirements`、`pbcs`、`aggregates`、`tables`、`useCases` | 2 |
 

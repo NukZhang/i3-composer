@@ -238,3 +238,34 @@ func TestBuildADProjectOverviewNorthSouthWithoutConsumersUsesUnregisteredEndpoin
 		}
 	}
 }
+
+func TestBuildADProjectOverviewEastWestExternalSystemExcludedFromNorthEndpoints(t *testing.T) {
+	c := overviewTestDesign("PBC-001", "设备与物联域", "管理空间与设备")
+	c.Actors = []ADActor{
+		{ID: "ACT-011", Name: "SAP PM 主数据系统", Kind: "system"},
+		{ID: "ACT-012", Name: "管理工作台", Kind: "system"},
+	}
+	c.APIs = []ADAPI{
+		{ID: "API-001", Name: "维护空间台账", Method: "POST", Path: "/api/v1/spaces", Direction: ADAPIDirectionNorthSouth, ProviderPBCID: "PBC-001", Consumers: []string{"ACT-012"}},
+		{ID: "API-002", Name: "同步设备主数据", Method: "POST", Path: "/api/v1/devices/sync", Direction: ADAPIDirectionEastWest, ProviderPBCID: "PBC-001", Consumers: []string{"ACT-011"}},
+	}
+	out := BuildADProjectOverview([]ADProjectUnitInput{{
+		Unit: "u1", UnitName: "设备与物联域", View: overviewView(t, "u1", c),
+		Source: ADProjectSourceDraft, Version: "1.0.1",
+	}})
+	if len(out.Endpoints) != 1 || out.Endpoints[0] != "管理工作台" {
+		t.Fatalf("南北向端列表仅应含用户端，不应混入东西向外部系统：%+v", out.Endpoints)
+	}
+	var gotNS, gotEW bool
+	for _, e := range out.EntryEdges {
+		if e.Endpoint == "管理工作台" && e.Direction == ADAPIDirectionNorthSouth {
+			gotNS = true
+		}
+		if e.Endpoint == "SAP PM 主数据系统" && e.Direction == ADAPIDirectionEastWest {
+			gotEW = true
+		}
+	}
+	if !gotNS || !gotEW {
+		t.Fatalf("EntryEdges 应保留方向以区分南北向端与东西向外部系统集成：%+v", out.EntryEdges)
+	}
+}
