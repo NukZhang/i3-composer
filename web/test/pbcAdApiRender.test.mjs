@@ -14,6 +14,7 @@ import { icon } from '../src/icons.js';
 import * as adSequence from '../src/adSequence.js';
 import * as adErRouter from '../src/adErRouter.js';
 import * as adDesign from '../src/adDesign.js';
+import * as adDomainFlow from '../src/adDomainFlow.js';
 import * as adWorkbench from '../src/adWorkbench.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -288,6 +289,7 @@ test('PBCADPanel 切换到 api-ns 与 api-ew 正确渲染 apiDetailRows 且无�
     '../adSequence.js': adSequence,
     '../adErRouter.js': adErRouter,
     '../adDesign.js': adDesign,
+    '../adDomainFlow.js': adDomainFlow,
     '../adWorkbench.js': adWorkbench,
   });
 

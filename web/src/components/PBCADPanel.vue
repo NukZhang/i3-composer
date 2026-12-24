@@ -21,16 +21,22 @@ import {
   sourceNote,
 } from '../adDesign.js';
 import {
+  DOMAIN_FOUR_COLORS,
+  buildDomainFlowModel,
+  buildNodeDetailStory,
+  computeAggregateFlowPaths,
+  filterAggregateFlow,
+  resolveCausalHighlight,
+} from '../adDomainFlow.js';
+import {
   activePBCGroup,
   aggregateTrace,
   apiDetailRows,
   apiList,
   checkSeverityText,
   designCheckRows,
-  domainModel,
   eventDetailRows,
   eventList,
-  filterDomainEdges,
   listOf,
   pbcArchitecture,
   pbcGroupsOf,
@@ -81,6 +87,9 @@ watch(() => props.initialTab, (t) => {
   emit('tab-applied');
 }, { immediate: true });
 const relationFilter = ref('all');
+const colorFilter = ref('');
+const hoveredDomainFocus = ref(null);
+const pinnedDomainFocus = ref(null);
 const selApiId = ref('');
 const selEventId = ref('');
 const selSeqId = ref('');
@@ -96,9 +105,165 @@ const activeGroup = computed(() => activePBCGroup(view.value, pbcId.value));
 const currentPBC = computed(() => (activeGroup.value && activeGroup.value.pbc) || {});
 const currentPbcID = computed(() => currentPBC.value.id || pbcId.value || '');
 const arch = computed(() => pbcArchitecture(view.value, pbcId.value));
-const domainGraph = computed(() => domainModel(view.value, pbcId.value));
-const filteredDomainEdges = computed(() => filterDomainEdges(domainGraph.value.edges, relationFilter.value));
-const board = computed(() => buildDomainBoard(domainGraph.value.groups, filteredDomainEdges.value));
+const domainFlow = computed(() => buildDomainFlowModel(view.value, pbcId.value));
+const domainFlowMetrics = reactive({});
+const domainStageEls = new Map();
+const domainCoreEls = new Map();
+const domainCmdEls = new Map();
+const domainEvEls = new Map();
+let domainResizeObs = null;
+let domainMeasureTimer = null;
+
+function setDomainStageRef(aggKey, el) {
+  if (!aggKey) return;
+  if (el) domainStageEls.set(aggKey, el);
+  else domainStageEls.delete(aggKey);
+}
+function setDomainCoreRef(aggKey, el) {
+  if (!aggKey) return;
+  if (el) domainCoreEls.set(aggKey, el);
+  else domainCoreEls.delete(aggKey);
+}
+function setDomainCmdRef(aggKey, idx, el) {
+  if (!aggKey) return;
+  let arr = domainCmdEls.get(aggKey);
+  if (!arr) { arr = []; domainCmdEls.set(aggKey, arr); }
+  arr[idx] = el || null;
+}
+function setDomainEvRef(aggKey, idx, el) {
+  if (!aggKey) return;
+  let arr = domainEvEls.get(aggKey);
+  if (!arr) { arr = []; domainEvEls.set(aggKey, arr); }
+  arr[idx] = el || null;
+}
+function measureDomainFlows() {
+  if (tab.value !== 'aggregate') return;
+  for (const agg of domainFlow.value.aggregates) {
+    const stageEl = domainStageEls.get(agg.key);
+    const coreEl = domainCoreEls.get(agg.key);
+    if (!stageEl) continue;
+    const sr = stageEl.getBoundingClientRect();
+    const cs = typeof window !== 'undefined' && window.getComputedStyle ? window.getComputedStyle(stageEl) : null;
+    const padTop = cs ? (parseFloat(cs.paddingTop) || 0) : 0;
+    const padBottom = cs ? (parseFloat(cs.paddingBottom) || 0) : 0;
+    const innerTop = sr.top + padTop;
+    const innerH = Math.max(80, Math.round(sr.height - padTop - padBottom));
+    if (!sr.height) continue;
+    const cr = coreEl ? coreEl.getBoundingClientRect() : null;
+    const cmdEls = (domainCmdEls.get(agg.key) || []).slice(0, agg.commands.length);
+    const evEls = (domainEvEls.get(agg.key) || []).slice(0, agg.events.length);
+    const leftCenters = cmdEls.length === agg.commands.length && cmdEls.every(Boolean)
+      ? cmdEls.map((el) => {
+        const r = el.getBoundingClientRect();
+        return Math.round((r.top - innerTop + r.height / 2) * 10) / 10;
+      })
+      : null;
+    const rightCenters = evEls.length === agg.events.length && evEls.every(Boolean)
+      ? evEls.map((el) => {
+        const r = el.getBoundingClientRect();
+        return Math.round((r.top - innerTop + r.height / 2) * 10) / 10;
+      })
+      : null;
+    const next = {
+      stageHeight: innerH,
+      centerTop: cr ? Math.max(0, Math.round(cr.top - innerTop)) : 12,
+      centerHeight: cr && cr.height ? Math.round(cr.height) : Math.max(80, innerH - 24),
+      leftCenters,
+      rightCenters,
+      gutterW: 56,
+    };
+    const prev = domainFlowMetrics[agg.key];
+    if (prev && JSON.stringify(prev) === JSON.stringify(next)) continue;
+    domainFlowMetrics[agg.key] = next;
+  }
+}
+function scheduleDomainFlowMeasure() {
+  if (domainMeasureTimer) clearTimeout(domainMeasureTimer);
+  nextTick(() => {
+    measureDomainFlows();
+    if (domainResizeObs) {
+      domainResizeObs.disconnect();
+      for (const el of domainStageEls.values()) {
+        if (el) domainResizeObs.observe(el);
+      }
+    }
+    domainMeasureTimer = setTimeout(() => {
+      domainMeasureTimer = null;
+      measureDomainFlows();
+    }, 80);
+  });
+}
+if (typeof ResizeObserver !== 'undefined') {
+  domainResizeObs = new ResizeObserver(() => measureDomainFlows());
+}
+function toggleDomainColorFilter(colorKey) {
+  colorFilter.value = colorFilter.value === colorKey ? '' : colorKey;
+}
+function domainFilterState(agg) {
+  return filterAggregateFlow(agg, { relationFilter: relationFilter.value, colorFilter: colorFilter.value });
+}
+function domainFlowPaths(agg) {
+  return computeAggregateFlowPaths(agg, domainFlowMetrics[agg.key] || {});
+}
+function domainHighlight(agg) {
+  const focus = (hoveredDomainFocus.value && hoveredDomainFocus.value.aggKey === agg.key)
+    ? hoveredDomainFocus.value
+    : (pinnedDomainFocus.value && pinnedDomainFocus.value.aggKey === agg.key ? pinnedDomainFocus.value : null);
+  return resolveCausalHighlight(agg, focus ? focus.key : '');
+}
+function setDomainHover(aggKey, key) {
+  hoveredDomainFocus.value = key ? { aggKey, key } : null;
+}
+function clearDomainHover() {
+  hoveredDomainFocus.value = null;
+}
+function isDomainItemHot(agg, key) {
+  const hl = domainHighlight(agg);
+  return !!hl.activeKey && hl.highlightedKeys.has(key);
+}
+function isDomainItemPrimary(agg, key) {
+  const hl = domainHighlight(agg);
+  return !!hl.activeKey && hl.activeKey === key;
+}
+function isDomainItemDim(agg, key) {
+  const hl = domainHighlight(agg);
+  if (hl.activeKey) return !hl.highlightedKeys.has(key);
+  const fl = domainFilterState(agg);
+  if (fl.colorActive) return !fl.colorMatchedKeys.has(key);
+  return false;
+}
+function isDomainEdgeHot(agg, edgeId) {
+  const hl = domainHighlight(agg);
+  return !!hl.activeKey && hl.highlightedEdgeIds.has(edgeId);
+}
+function isDomainEdgeDim(agg, edgeId) {
+  const hl = domainHighlight(agg);
+  return !!hl.activeKey && !hl.highlightedEdgeIds.has(edgeId);
+}
+function domainEdgeMarkerId(agg, kind, hot) {
+  const safe = String(agg.key || 'agg').replace(/[^A-Za-z0-9_-]/g, '_');
+  return `dm-tip-${kind}${hot ? '-hot' : ''}-${safe}`;
+}
+const visibleDomainEdgeCount = computed(() => {
+  let count = 0;
+  for (const agg of domainFlow.value.aggregates) {
+    const fl = domainFilterState(agg);
+    if (fl.showCommands) count += agg.commands.length;
+    if (fl.showEvents) count += agg.events.length;
+    if (fl.showReferences) count += agg.references.length;
+  }
+  return count;
+});
+const totalDomainEdgeCount = computed(() => (
+  domainFlow.value.totalCounts.commands
+  + domainFlow.value.totalCounts.events
+  + domainFlow.value.totalCounts.references
+));
+const colorMatchedTotal = computed(() => {
+  if (!colorFilter.value) return 0;
+  return domainFlow.value.colorCounts[colorFilter.value] || 0;
+});
+const activeColorMeta = computed(() => DOMAIN_FOUR_COLORS.find((c) => c.key === colorFilter.value) || null);
 const physical = computed(() => physicalModel(view.value, pbcId.value));
 const nsApis = computed(() => apiList(view.value, pbcId.value, 'northSouth'));
 const ewApis = computed(() => apiList(view.value, pbcId.value, 'eastWest'));
@@ -226,12 +391,16 @@ watch(() => [tab.value, nsApis.value.items.length, ewApis.value.items.length], (
     selApiId.value = apiKey(list[0]);
   }
 });
-watch(domainGraph, () => {
+watch(domainFlow, () => {
   if (domainDetail.value) {
-    const found = domainGraph.value.groups.find((g) => g.key === domainDetail.value.aggregateKey);
+    const found = domainFlow.value.aggregates.find((g) => g.key === domainDetail.value.aggregateKey);
     if (!found) domainDetail.value = null;
   }
+  if (tab.value === 'aggregate') scheduleDomainFlowMeasure();
 });
+watch(() => [tab.value, relationFilter.value, colorFilter.value, domainFlow.value.aggregates.length], () => {
+  if (tab.value === 'aggregate') scheduleDomainFlowMeasure();
+}, { immediate: true });
 
 let erTimer = null;
 function scheduleErEdges() {
@@ -372,43 +541,34 @@ function focusArchEvent(payload) {
 }
 
 // ---------- 抽屉：详情 ----------
-function openAggregateDetail(group, item, kind) {
-  if (!group) return;
+function openDomainFlowDetail(aggFlow, kind, item, focusKey = '') {
+  if (!aggFlow) return;
+  const targetKey = focusKey || (kind === 'aggregate' || kind === 'root' ? aggFlow.root.key : '');
+  pinnedDomainFocus.value = targetKey ? { aggKey: aggFlow.key, key: targetKey } : null;
   domainDetail.value = {
-    aggregateKey: group.key,
+    aggregateKey: aggFlow.key,
     kind: kind || 'aggregate',
-    item: item || group.aggregate,
-    aggregate: group.aggregate,
+    item: item || aggFlow.raw,
+    aggregate: aggFlow.raw,
+    aggFlow,
   };
-}
-function openDomainDetail(edge) {
-  if (!edge || !edge.record) return;
-  const rec = edge.record;
-  if (rec.aggregate) {
-    domainDetail.value = {
-      aggregateKey: rec.aggregate.id || '', kind: rec.kind || 'object',
-      item: rec.item || null, aggregate: rec.aggregate,
-    };
-  }
-}
-function selectNode(node) {
-  if (!node) return;
-  const g = domainGraph.value.groups.find((x) => x.key === node.aggregateKey)
-    || domainGraph.value.groups.find((x) => x.objects.some((o) => o.key === node.key));
-  if (!g) return;
-  if (node.type === 'root') {
-    domainDetail.value = { aggregateKey: g.key, kind: 'aggregate', item: g.aggregate, aggregate: g.aggregate };
-    return;
-  }
-  domainDetail.value = { aggregateKey: g.key, kind: node.type, item: node.record, aggregate: g.aggregate };
 }
 const detailTrace = computed(() => {
   if (!domainDetail.value) return { tables: [], apis: [], events: [], at: [], missing: [] };
   return aggregateTrace(view.value, pbcId.value, domainDetail.value.aggregate);
 });
 const detailAggregate = computed(() => domainDetail.value && domainDetail.value.aggregate);
+const detailAggFlow = computed(() => {
+  if (!domainDetail.value) return null;
+  return domainFlow.value.aggregates.find((a) => a.key === domainDetail.value.aggregateKey) || domainDetail.value.aggFlow || null;
+});
+const detailStory = computed(() => {
+  if (!domainDetail.value || !detailAggFlow.value) return null;
+  return buildNodeDetailStory(detailAggFlow.value, domainDetail.value.kind, domainDetail.value.item);
+});
 function closeDetail() {
   domainDetail.value = null;
+  pinnedDomainFocus.value = null;
 }
 
 // ---------- 抽屉：新增 / 编辑 ----------
@@ -581,9 +741,21 @@ onBeforeUnmount(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', onKey);
     window.removeEventListener('resize', onErResize);
+    window.removeEventListener('resize', measureDomainFlows);
+  }
+  if (domainResizeObs) {
+    domainResizeObs.disconnect();
+    domainResizeObs = null;
+  }
+  if (domainMeasureTimer) {
+    clearTimeout(domainMeasureTimer);
+    domainMeasureTimer = null;
   }
 });
-if (typeof window !== 'undefined') window.addEventListener('resize', onErResize);
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', onErResize);
+  window.addEventListener('resize', measureDomainFlows);
+}
 
 function normalizeBody(kind, body) {
   const form = FORMS[kind];
@@ -744,66 +916,7 @@ function editFromCheck(row) {
   if (item) openEdit(kind, item);
 }
 
-// Board 布局：聚合分组 + 根/成员节点 + 过滤后的边（实线聚合内 / 虚线跨聚合 / 事件）。
-function buildDomainBoard(groups, edges) {
-  const width = 960;
-  const nodeMap = new Map();
-  const boxes = [];
-  const nodes = [];
-  let y = 12;
-  for (const g of groups) {
-    const members = g.objects.slice(1);
-    const h = 58 + Math.max(1, members.length) * 46 + 8;
-    const box = { key: g.key, title: g.label, sub: g.sub, x: 12, y, w: 936, h };
-    boxes.push(box);
-    const rootNode = {
-      ...g.root, x: box.x + 20, y: y + 62, w: 156, h: 36,
-      style: { left: box.x + 20 + 'px', top: y + 62 + 'px', width: 156 + 'px', height: 36 + 'px' },
-      groupKey: g.key,
-    };
-    nodes.push(rootNode);
-    nodeMap.set(rootNode.key, rootNode);
-    members.forEach((o, j) => {
-      const n = {
-        ...o, x: box.x + 468, y: y + 46 + j * 46, w: 300, h: 36,
-        style: { left: box.x + 468 + 'px', top: y + 46 + j * 46 + 'px', width: 300 + 'px', height: 36 + 'px' },
-        groupKey: g.key,
-      };
-      nodes.push(n);
-      nodeMap.set(n.key, n);
-    });
-    y += h + 14;
-  }
-  const paths = [];
-  for (const e of edges) {
-    const a = nodeMap.get(e.from);
-    let b = nodeMap.get(e.to);
-    if (e.kind === 'reference' && b && b.key.endsWith('#root')) {
-      // 跨聚合引用从源根节点右侧走一道弧线到目标根节点左侧。
-    }
-    if (!a || !b) continue;
-    const ax = a.x + a.w;
-    const ay = a.y + a.h / 2;
-    const bx = b.x;
-    const by = b.y + b.h / 2;
-    let d;
-    if (Math.abs(by - ay) < 4) {
-      d = `M${ax} ${ay} H${bx}`;
-    } else if (e.kind === 'reference') {
-      const lane = width - 12;
-      d = `M${ax} ${ay} C${lane} ${ay} ${lane} ${by} ${bx + 60} ${by}`;
-    } else {
-      const cx = ax + 80;
-      d = `M${ax} ${ay} C${cx} ${ay} ${bx - 90} ${by} ${bx} ${by}`;
-    }
-    paths.push({
-      ...e, d, dashed: e.kind !== 'internal',
-      className: e.kind === 'internal' ? 'solid' : e.kind === 'reference' ? 'dashed' : 'event',
-      labelX: (ax + bx) / 2, labelY: (ay + by) / 2 - 5,
-    });
-  }
-  return { width, height: Math.max(y, 80), boxes, nodes, paths };
-}
+// 领域模型三段式布局几何与因果联动已抽至 web/src/adDomainFlow.js。
 
 function togglePhysical(id) {
   const cur = openPhysical.value[id] !== false;
@@ -1186,13 +1299,33 @@ function onErResize() { nextTick(computeErEdges); }
         </div>
       </section>
 
-      <!-- 2. 领域模型 -->
+      <!-- 2. 领域模型：人类直觉三段式过程化视图（输入动作 → 聚合核心与中间过程 → 输出事件） -->
       <section v-else-if="tab === 'aggregate'" class="ad-sec" data-testid="ad-sec-aggregate">
-        <div class="row wrap legend4">
-          <span class="tone0">时标与凭证</span>
-          <span class="tone1">角色</span>
-          <span class="tone2">参与方、地点与物品</span>
-          <span class="tone3">描述</span>
+        <div class="row wrap dm-toolbar">
+          <div class="row wrap legend4 dm-color-filters" role="group" aria-label="四色模型筛选">
+            <button
+              v-for="c in DOMAIN_FOUR_COLORS"
+              :key="c.key"
+              type="button"
+              class="dm-color-btn"
+              :class="[c.toneClass, { on: colorFilter === c.key, zero: !domainFlow.colorCounts[c.key] }]"
+              :aria-pressed="colorFilter === c.key"
+              data-testid="ad-domain-color-filter"
+              :data-color="c.key"
+              @click="toggleDomainColorFilter(c.key)"
+            >
+              <i class="dm-color-bar" />
+              <span>{{ c.label }}</span>
+              <small class="dm-color-cnt">{{ domainFlow.colorCounts[c.key] || 0 }}</small>
+            </button>
+            <button
+              v-if="colorFilter"
+              type="button"
+              class="btn tiny dm-color-clear"
+              data-testid="ad-domain-color-clear"
+              @click="colorFilter = ''"
+            >清除筛选（命中 {{ colorMatchedTotal }}）</button>
+          </div>
           <span class="spacer" style="flex: 1" />
           <select v-model="relationFilter" class="ad-select" aria-label="领域关系筛选" data-testid="ad-domain-relation-filter">
             <option value="all">全部关系</option>
@@ -1202,50 +1335,459 @@ function onErResize() { nextTick(computeErEdges); }
           </select>
           <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-add-aggregate" @click="openEdit('aggregate', null)">＋ 新增聚合</button>
         </div>
-        <div class="small muted" style="margin-bottom: 4px">
-          实线 聚合内对象 · 虚线 ID 引用（非外键） · 橙色 领域事件 · 点击对象查看规则与追溯
+
+        <div class="dm-guide small muted" data-testid="ad-domain-guide">
+          <span class="dm-guide-step"><i class="dm-dot cmd" />左：输入动作（命令 ──▶）</span>
+          <span class="dm-guide-sep">·</span>
+          <span class="dm-guide-step"><i class="dm-dot core" />中：聚合核心（聚合根 / 状态流转 / 核心规则 / 内部对象）</span>
+          <span class="dm-guide-sep">·</span>
+          <span class="dm-guide-step"><i class="dm-dot ev" />右：输出结果（--▶ 领域事件）</span>
+          <span class="dm-guide-sep">·</span>
+          <span class="dm-guide-step"><i class="dm-dot ref" />虚线：跨聚合 ID 引用（非外键）</span>
         </div>
-        <div v-if="!domainGraph.groups.length" class="small muted" data-testid="ad-domain-empty">未登记聚合（判不了）</div>
+
+        <div v-if="!domainFlow.aggregates.length" class="small muted" data-testid="ad-domain-empty">未登记聚合（判不了）</div>
         <div
           v-else
-          class="ad-model-board"
-          :style="{ width: board.width + 'px', height: board.height + 'px' }"
+          class="dm-board"
           data-testid="ad-domain-board"
+          @mouseleave="clearDomainHover"
         >
-          <div v-for="b in board.boxes" :key="'box-' + b.key" class="model-group" :style="{ left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' }">
-            <button type="button" class="group-title" data-testid="ad-domain-aggregate-title" @click="openAggregateDetail(domainGraph.groups.find((g) => g.key === b.key), null, 'aggregate')">
-              <strong>{{ b.title }}</strong>　<small>{{ b.sub }}</small>
-            </button>
-          </div>
-          <svg class="ad-model-edges" :viewBox="`0 0 ${board.width} ${board.height}`" :width="board.width" :height="board.height">
-            <defs>
-              <marker id="ad-tip" markerWidth="6" markerHeight="6" refX="5.8" refY="3" orient="auto">
-                <path fill="currentColor" d="M0 0L6 3L0 6Z" />
-              </marker>
-            </defs>
-            <g v-for="(e, i) in board.paths" :key="'edge-' + i" :class="'ad-edge ' + e.className" :data-kind="e.kind">
-              <path :d="e.d" fill="none" :stroke-dasharray="e.dashed ? '6 4' : null" marker-end="url(#ad-tip)" />
-              <text :x="e.labelX" :y="e.labelY">{{ e.label }}</text>
-            </g>
-          </svg>
-          <button
-            v-for="n in board.nodes"
-            :key="'node-' + n.key"
-            type="button"
-            class="ad-node"
-            :class="'kind-' + n.type"
-            :style="n.style"
-            :title="(n.label || '') + ' · ' + (n.sub || '')"
-            :data-testid="'ad-domain-node-' + n.type"
-            @click="selectNode(n)"
+          <article
+            v-for="agg in domainFlow.aggregates"
+            :key="'agg-' + agg.key"
+            class="dm-agg-card"
+            :class="[agg.root.toneClass, {
+              'color-dim': !domainFilterState(agg).aggregateMatchesColor,
+              'has-causal': !!domainHighlight(agg).activeKey,
+              'ref-focus': domainFilterState(agg).emphasizeReferences,
+            }]"
+            data-testid="ad-domain-agg-card"
+            :data-agg="agg.id || agg.key"
           >
-            <b>{{ n.label }}</b>
-            <span>{{ n.sub }}</span>
-          </button>
+            <!-- 聚合头部：一句话看懂聚合是干什么的 -->
+            <header class="dm-agg-head">
+              <div class="dm-agg-head-main">
+                <button
+                  type="button"
+                  class="dm-agg-title-btn"
+                  data-testid="ad-domain-aggregate-title"
+                  @click="openDomainFlowDetail(agg, 'aggregate', agg.raw, agg.root.key)"
+                >
+                  <strong>{{ agg.name }}</strong>
+                  <span class="dm-root-pill">核心：{{ agg.rootName }}</span>
+                  <span v-if="agg.root.colorLabel" class="dm-color-tag" :class="agg.root.toneClass">{{ agg.root.colorLabel }}</span>
+                </button>
+                <div class="dm-agg-counts small muted">
+                  <span>{{ agg.counts.commands }} 个动作</span>
+                  <span v-if="agg.counts.internalObjects">· {{ agg.counts.internalObjects }} 内部对象</span>
+                  <span v-if="agg.counts.invariants">· {{ agg.counts.invariants }} 条规则</span>
+                  <span>· {{ agg.counts.events }} 个事件</span>
+                </div>
+              </div>
+              <div v-if="agg.responsibility || agg.lifecycle" class="dm-agg-sub small">
+                <span v-if="agg.responsibility" class="dm-agg-resp">{{ agg.responsibility }}</span>
+                <span v-if="agg.lifecycle" class="dm-agg-life">生命周期：{{ agg.lifecycle }}</span>
+              </div>
+            </header>
+
+            <!-- 三段式主流程区：左（输入动作） → 中（聚合核心与中间过程） → 右（输出结果） -->
+            <div
+              :ref="(el) => setDomainStageRef(agg.key, el)"
+              class="dm-flow-stage"
+            >
+              <!-- 左栏：输入动作（命令） -->
+              <div class="dm-col dm-col-left" :class="{ dim: domainFilterState(agg).dimLeftColumn }">
+                <div class="dm-col-head">
+                  <span class="dm-step-num">1</span>
+                  <b>输入动作（命令）</b>
+                  <small>{{ agg.commands.length }}</small>
+                </div>
+                <div class="dm-col-list">
+                  <button
+                    v-for="(cmd, ci) in agg.commands"
+                    :key="'cmd-' + cmd.key"
+                    :ref="(el) => setDomainCmdRef(agg.key, ci, el)"
+                    type="button"
+                    class="dm-card dm-cmd-card"
+                    :class="{
+                      hot: isDomainItemHot(agg, cmd.key),
+                      primary: isDomainItemPrimary(agg, cmd.key),
+                      dim: isDomainItemDim(agg, cmd.key),
+                    }"
+                    data-testid="ad-domain-node-command"
+                    :data-node-key="cmd.key"
+                    :title="cmd.label + (cmd.actors.length ? ' · 调用方：' + cmd.actors.join('、') : '') + ' · 点击查看中间处理过程与规则'"
+                    @mouseenter="setDomainHover(agg.key, cmd.key)"
+                    @mouseleave="clearDomainHover"
+                    @click="openDomainFlowDetail(agg, 'command', cmd.record, cmd.key)"
+                  >
+                    <span class="dm-cmd-seq">{{ cmd.seq }}</span>
+                    <span class="dm-cmd-body">
+                      <b class="dm-cmd-name">{{ cmd.label }}</b>
+                      <span v-if="cmd.actors.length || cmd.linkedTransitions.length || cmd.linkedInvariants.length" class="dm-cmd-meta">
+                        <em v-if="cmd.actors.length" class="dm-meta-actor">{{ cmd.actors[0] }}</em>
+                        <em v-if="cmd.linkedTransitions.length" class="dm-meta-tr">{{ cmd.linkedTransitions[0].label }}</em>
+                        <em v-else-if="cmd.linkedInvariants.length" class="dm-meta-rule">守 {{ cmd.linkedInvariants.length }} 条规则</em>
+                      </span>
+                    </span>
+                  </button>
+                  <div v-if="!agg.commands.length" class="dm-empty-slot small muted">未登记输入动作</div>
+                </div>
+              </div>
+
+              <!-- 左连接槽 SVG：命令 ──▶ 聚合核心（箭头明确向右指入聚合） -->
+              <div class="dm-gutter-wrap">
+                <svg
+                  class="dm-gutter dm-gutter-left"
+                  data-testid="ad-domain-gutter-left"
+                  :viewBox="`0 0 ${domainFlowPaths(agg).width} ${domainFlowPaths(agg).height}`"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <marker :id="domainEdgeMarkerId(agg, 'cmd', false)" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                      <path class="dm-tip-cmd" d="M0 0.5 L6.5 3.5 L0 6.5 Z" />
+                    </marker>
+                    <marker :id="domainEdgeMarkerId(agg, 'cmd', true)" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto">
+                      <path class="dm-tip-hot" d="M0 0.5 L7.5 4 L0 7.5 Z" />
+                    </marker>
+                  </defs>
+                  <template v-if="domainFilterState(agg).showCommands">
+                    <g
+                      v-for="e in domainFlowPaths(agg).leftEdges"
+                      :key="e.id"
+                      class="ad-edge solid command"
+                      :class="{ hot: isDomainEdgeHot(agg, e.id), dim: isDomainEdgeDim(agg, e.id) }"
+                      data-kind="internal"
+                      :data-direction="'left-to-center'"
+                      :data-from-x="e.fromX"
+                      :data-to-x="e.toX"
+                    >
+                      <path
+                        :d="e.d"
+                        fill="none"
+                        :marker-end="`url(#${domainEdgeMarkerId(agg, 'cmd', isDomainEdgeHot(agg, e.id))})`"
+                      />
+                    </g>
+                  </template>
+                </svg>
+              </div>
+
+              <!-- 中栏：聚合核心与中间过程 -->
+              <div class="dm-col dm-col-center">
+                <div class="dm-col-head">
+                  <span class="dm-step-num">2</span>
+                  <b>聚合核心与中间过程</b>
+                  <small>管什么 &amp; 守什么规则</small>
+                </div>
+                <div
+                  :ref="(el) => setDomainCoreRef(agg.key, el)"
+                  class="dm-core-box"
+                  :class="[agg.root.toneClass, { 'color-hit': domainFilterState(agg).colorActive && domainFilterState(agg).colorMatchedKeys.has(agg.root.key) }]"
+                >
+                  <!-- 聚合根主体 -->
+                  <button
+                    type="button"
+                    class="dm-root-card"
+                    :class="[agg.root.toneClass, {
+                      hot: isDomainItemHot(agg, agg.root.key),
+                      primary: isDomainItemPrimary(agg, agg.root.key),
+                      dim: isDomainItemDim(agg, agg.root.key),
+                      'color-hit': domainFilterState(agg).colorActive && domainFilterState(agg).colorMatchedKeys.has(agg.root.key),
+                    }]"
+                    data-testid="ad-domain-node-root"
+                    :data-node-key="agg.root.key"
+                    @mouseenter="setDomainHover(agg.key, agg.root.key)"
+                    @mouseleave="clearDomainHover"
+                    @click="openDomainFlowDetail(agg, 'root', agg.raw, agg.root.key)"
+                  >
+                    <div class="dm-root-top">
+                      <b>{{ agg.root.label }}</b>
+                      <span class="dm-kind-badge root">聚合根</span>
+                      <span v-if="agg.identity" class="dm-id-chip">标识：{{ agg.identity }}</span>
+                      <span class="spacer" style="flex: 1" />
+                      <span v-if="agg.root.fields.length" class="small muted">{{ agg.root.fields.length }} 字段</span>
+                    </div>
+                    <div v-if="agg.root.entityRecord && agg.root.entityRecord.responsibility" class="dm-root-desc small muted">
+                      {{ agg.root.entityRecord.responsibility }}
+                    </div>
+                  </button>
+
+                  <!-- 中间过程 A：状态流转 -->
+                  <div v-if="agg.stateTransitions.length || agg.lifecycleSteps.length" class="dm-core-section">
+                    <div class="dm-sec-label">状态流转（中间怎么变）</div>
+                    <div v-if="agg.stateTransitions.length" class="dm-sm-list">
+                      <button
+                        v-for="sm in agg.stateTransitions"
+                        :key="'sm-' + sm.key"
+                        type="button"
+                        class="dm-sm-pill"
+                        :class="{
+                          hot: isDomainItemHot(agg, sm.key),
+                          primary: isDomainItemPrimary(agg, sm.key),
+                          dim: isDomainItemDim(agg, sm.key),
+                        }"
+                        data-testid="ad-domain-state-step"
+                        :title="sm.from + ' → ' + sm.to + (sm.event ? '（触发：' + sm.event + '）' : '')"
+                        @mouseenter="setDomainHover(agg.key, sm.key)"
+                        @mouseleave="clearDomainHover"
+                        @click="openDomainFlowDetail(agg, 'stateTransition', sm.record, sm.key)"
+                      >
+                        <span class="dm-st-node">{{ sm.from }}</span>
+                        <span class="dm-st-arrow">{{ sm.event ? '─ ' + sm.event + ' →' : '→' }}</span>
+                        <span class="dm-st-node to">{{ sm.to }}</span>
+                      </button>
+                    </div>
+                    <div v-else class="dm-life-steps">
+                      <template v-for="(step, si) in agg.lifecycleSteps" :key="'ls-' + si">
+                        <span class="dm-st-node">{{ step }}</span>
+                        <span v-if="si < agg.lifecycleSteps.length - 1" class="dm-st-sep">›</span>
+                      </template>
+                    </div>
+                  </div>
+
+                  <!-- 中间过程 B：核心规则 / 不变量 -->
+                  <div v-if="agg.invariants.length" class="dm-core-section">
+                    <div class="dm-sec-label">核心规则与约束（守什么规矩）</div>
+                    <div class="dm-inv-list">
+                      <button
+                        v-for="inv in agg.invariants"
+                        :key="'inv-' + inv.key"
+                        type="button"
+                        class="dm-inv-item"
+                        :class="{
+                          hot: isDomainItemHot(agg, inv.key),
+                          primary: isDomainItemPrimary(agg, inv.key),
+                          dim: isDomainItemDim(agg, inv.key),
+                        }"
+                        data-testid="ad-domain-invariant"
+                        :title="(inv.rules[0] && inv.rules[0].statement) || inv.statement"
+                        @mouseenter="setDomainHover(agg.key, inv.key)"
+                        @mouseleave="clearDomainHover"
+                        @click="openDomainFlowDetail(agg, 'invariant', inv.record, inv.key)"
+                      >
+                        <span class="dm-inv-mark">✓</span>
+                        <span class="dm-inv-text">{{ inv.statement }}</span>
+                        <span v-if="inv.ruleIds.length" class="dm-inv-rid mono">{{ inv.ruleIds[0] }}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- 若模型未登记状态机与不变量，诚实说明核心处理职责 -->
+                  <div v-if="!agg.stateTransitions.length && !agg.lifecycleSteps.length && !agg.invariants.length" class="dm-core-section dm-process-fallback small muted">
+                    聚合核心接收输入动作，统一校验一致性并更新内部对象 → 产生领域事件（契约暂未登记细化不变量与状态机）
+                  </div>
+
+                  <!-- 中间过程 C：聚合内数据对象（实体 / 值对象） -->
+                  <div v-if="agg.entities.length || agg.valueObjects.length" class="dm-core-section">
+                    <div class="dm-sec-label">内部数据对象（聚合边界内管什么）</div>
+                    <div class="dm-obj-grid">
+                      <button
+                        v-for="ent in agg.entities"
+                        :key="'ent-' + ent.key"
+                        type="button"
+                        class="dm-obj-card kind-entity"
+                        :class="[ent.toneClass, {
+                          hot: isDomainItemHot(agg, ent.key),
+                          primary: isDomainItemPrimary(agg, ent.key),
+                          dim: isDomainItemDim(agg, ent.key),
+                          'color-hit': domainFilterState(agg).colorActive && domainFilterState(agg).colorMatchedKeys.has(ent.key),
+                        }]"
+                        data-testid="ad-domain-node-entity"
+                        :data-node-key="ent.key"
+                        :title="ent.label + ' · 聚合内实体（包含）'"
+                        @mouseenter="setDomainHover(agg.key, ent.key)"
+                        @mouseleave="clearDomainHover"
+                        @click="openDomainFlowDetail(agg, 'entity', ent.record, ent.key)"
+                      >
+                        <div class="dm-obj-top">
+                          <b>{{ ent.label }}</b>
+                          <span class="dm-kind-badge entity">包含 · 实体</span>
+                        </div>
+                        <div class="dm-obj-meta small muted">
+                          <span v-if="ent.colorLabel" class="dm-obj-color" :class="ent.toneClass">{{ ent.colorLabel }}</span>
+                          <span v-else-if="ent.responsibility" class="dm-obj-resp">{{ ent.responsibility }}</span>
+                          <span v-if="ent.fields.length" class="dm-obj-fcount">{{ ent.fields.length }} 字段</span>
+                        </div>
+                      </button>
+                      <button
+                        v-for="vo in agg.valueObjects"
+                        :key="'vo-' + vo.key"
+                        type="button"
+                        class="dm-obj-card kind-value"
+                        :class="[vo.toneClass, {
+                          hot: isDomainItemHot(agg, vo.key),
+                          primary: isDomainItemPrimary(agg, vo.key),
+                          dim: isDomainItemDim(agg, vo.key),
+                          'color-hit': domainFilterState(agg).colorActive && domainFilterState(agg).colorMatchedKeys.has(vo.key),
+                        }]"
+                        data-testid="ad-domain-node-value"
+                        :data-node-key="vo.key"
+                        :title="vo.label + ' · 值对象（持有）'"
+                        @mouseenter="setDomainHover(agg.key, vo.key)"
+                        @mouseleave="clearDomainHover"
+                        @click="openDomainFlowDetail(agg, 'value', vo.record, vo.key)"
+                      >
+                        <div class="dm-obj-top">
+                          <b>{{ vo.label }}</b>
+                          <span class="dm-kind-badge value">持有 · 值对象</span>
+                        </div>
+                        <div class="dm-obj-meta small muted">
+                          <span v-if="vo.colorLabel" class="dm-obj-color" :class="vo.toneClass">{{ vo.colorLabel }}</span>
+                          <span v-else-if="vo.responsibility" class="dm-obj-resp">{{ vo.responsibility }}</span>
+                          <span v-if="vo.fields.length" class="dm-obj-fcount">{{ vo.fields.length }} 字段</span>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- 协同领域服务 -->
+                  <div v-if="agg.domainServices.length" class="dm-core-section dm-svc-strip">
+                    <span class="dm-sec-inline-label">协同服务</span>
+                    <button
+                      v-for="dsv in agg.domainServices"
+                      :key="'dsv-' + dsv.key"
+                      type="button"
+                      class="dm-svc-chip"
+                      :class="{
+                        hot: isDomainItemHot(agg, dsv.key),
+                        primary: isDomainItemPrimary(agg, dsv.key),
+                        dim: isDomainItemDim(agg, dsv.key),
+                      }"
+                      data-testid="ad-domain-service"
+                      @mouseenter="setDomainHover(agg.key, dsv.key)"
+                      @mouseleave="clearDomainHover"
+                      @click="openDomainFlowDetail(agg, 'domainService', dsv.record, dsv.key)"
+                    >{{ dsv.label }}</button>
+                  </div>
+
+                  <!-- 跨聚合 ID 引用（非外键，与内部实体清晰区隔） -->
+                  <div v-if="agg.references.length" class="dm-core-section dm-ref-strip" :class="{ focus: domainFilterState(agg).emphasizeReferences }">
+                    <span class="dm-sec-inline-label">外部 ID 引用（非外键）</span>
+                    <div class="dm-ref-list">
+                      <span
+                        v-for="r in agg.references"
+                        :key="r.id"
+                        class="dm-ref-chip"
+                        data-testid="ad-domain-ref"
+                      >
+                        <code class="mono">{{ r.field }}</code>
+                        <svg v-if="domainFilterState(agg).showReferences" class="dm-ref-svg" viewBox="0 0 28 12" width="28" height="12" aria-hidden="true">
+                          <defs>
+                            <marker :id="domainEdgeMarkerId(agg, 'ref-' + r.id, false)" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+                              <path class="dm-tip-ref" d="M0 0.5 L5.5 3 L0 5.5 Z" />
+                            </marker>
+                          </defs>
+                          <g class="ad-edge dashed reference" data-kind="reference">
+                            <path
+                              d="M 1 6 L 24 6"
+                              fill="none"
+                              stroke-dasharray="4 3"
+                              :marker-end="`url(#${domainEdgeMarkerId(agg, 'ref-' + r.id, false)})`"
+                            />
+                          </g>
+                        </svg>
+                        <span v-else class="dm-ref-arrow-txt">⇢</span>
+                        <b>{{ r.toLabel }}</b>
+                        <small v-if="r.external && r.targetPbcName" class="muted">（{{ r.targetPbcName }}）</small>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 右连接槽 SVG：聚合核心 ──发布──▶ 领域事件（橙色虚线箭头向右） -->
+              <div class="dm-gutter-wrap">
+                <svg
+                  class="dm-gutter dm-gutter-right"
+                  data-testid="ad-domain-gutter-right"
+                  :viewBox="`0 0 ${domainFlowPaths(agg).width} ${domainFlowPaths(agg).height}`"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <marker :id="domainEdgeMarkerId(agg, 'ev', false)" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                      <path class="dm-tip-ev" d="M0 0.5 L6.5 3.5 L0 6.5 Z" />
+                    </marker>
+                    <marker :id="domainEdgeMarkerId(agg, 'ev', true)" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto">
+                      <path class="dm-tip-hot" d="M0 0.5 L7.5 4 L0 7.5 Z" />
+                    </marker>
+                  </defs>
+                  <template v-if="domainFilterState(agg).showEvents">
+                    <g
+                      v-for="e in domainFlowPaths(agg).rightEdges"
+                      :key="e.id"
+                      class="ad-edge event"
+                      :class="{ hot: isDomainEdgeHot(agg, e.id), dim: isDomainEdgeDim(agg, e.id) }"
+                      data-kind="event"
+                      :data-direction="'center-to-right'"
+                      :data-from-x="e.fromX"
+                      :data-to-x="e.toX"
+                    >
+                      <path
+                        :d="e.d"
+                        fill="none"
+                        stroke-dasharray="5 4"
+                        :marker-end="`url(#${domainEdgeMarkerId(agg, 'ev', isDomainEdgeHot(agg, e.id))})`"
+                      />
+                    </g>
+                  </template>
+                </svg>
+              </div>
+
+              <!-- 右栏：输出结果（领域事件） -->
+              <div class="dm-col dm-col-right" :class="{ dim: domainFilterState(agg).dimRightColumn }">
+                <div class="dm-col-head">
+                  <span class="dm-step-num ev">3</span>
+                  <b>输出结果（领域事件）</b>
+                  <small>{{ agg.events.length }}</small>
+                </div>
+                <div class="dm-col-list">
+                  <button
+                    v-for="(ev, ei) in agg.events"
+                    :key="'ev-' + ev.key"
+                    :ref="(el) => setDomainEvRef(agg.key, ei, el)"
+                    type="button"
+                    class="dm-card dm-ev-card"
+                    :class="{
+                      hot: isDomainItemHot(agg, ev.key),
+                      primary: isDomainItemPrimary(agg, ev.key),
+                      dim: isDomainItemDim(agg, ev.key),
+                    }"
+                    data-testid="ad-domain-node-event"
+                    :data-node-key="ev.key"
+                    :title="ev.label + (ev.topic ? ' · ' + ev.topic : '') + ' · 点击查看触发来源与订阅方'"
+                    @mouseenter="setDomainHover(agg.key, ev.key)"
+                    @mouseleave="clearDomainHover"
+                    @click="openDomainFlowDetail(agg, 'domainEvent', ev.record, ev.key)"
+                  >
+                    <b class="dm-ev-name">{{ ev.label }}</b>
+                    <span v-if="ev.topic" class="dm-ev-topic mono">{{ ev.topic }}</span>
+                    <span v-if="ev.consumers.length" class="dm-ev-sub">→ 通知 {{ ev.consumers.join('、') }}</span>
+                  </button>
+                  <div v-if="!agg.events.length" class="dm-empty-slot small muted">无对外发布事件</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 底部实时因果解读栏 -->
+            <footer class="dm-agg-foot small" :class="{ hot: !!domainHighlight(agg).narrative }" data-testid="ad-domain-narrative">
+              <template v-if="domainHighlight(agg).narrative">
+                <span class="dm-foot-dot" />
+                <span>{{ domainHighlight(agg).narrative }}</span>
+              </template>
+              <template v-else>
+                <span class="muted">悬停或点击左侧动作、中间状态/规则/对象或右侧事件，高亮端到端因果链路；点击查看完整规则与追溯</span>
+              </template>
+            </footer>
+          </article>
         </div>
+
         <div class="ad-edge-legend small muted">
-          <span>实线：聚合内关系</span> · <span>虚线：跨聚合 ID 引用</span> · <span>橙色虚线：领域事件</span>
-          · 当前显示 {{ board.paths.length }} / {{ domainGraph.edges.length }} 条边
+          <span>左栏实线箭头：输入动作 ──▶ 聚合核心</span> · <span>橙色虚线箭头：聚合核心 --▶ 领域事件</span> · <span>蓝色虚线：跨聚合 ID 引用（非外键）</span>
+          · 当前显示 {{ visibleDomainEdgeCount }} / {{ totalDomainEdgeCount }} 条链路
+          <template v-if="activeColorMeta"> · 四色筛选「{{ activeColorMeta.label }}」命中 {{ colorMatchedTotal }} 个对象</template>
         </div>
       </section>
 
@@ -1803,6 +2345,40 @@ function onErResize() { nextTick(computeErEdges); }
           <span class="spacer" style="flex: 1" />
           <button type="button" class="btn tiny" data-testid="ad-domain-drawer-close" @click="closeDetail">关闭 ×</button>
         </div>
+        <div v-if="detailStory" class="drawer-section dm-story-section" data-testid="ad-domain-detail-story">
+          <div class="dm-story-badge">{{ detailStory.roleBadge }}</div>
+          <p class="small dm-story-explain">{{ detailStory.roleExplain }}</p>
+          <div class="dm-story-flow">
+            <div class="dm-story-row">
+              <small class="muted">① 输入 / 上游</small>
+              <div class="small">
+                <div v-for="(line, i) in detailStory.upstream" :key="'up-' + i">· {{ line }}</div>
+              </div>
+            </div>
+            <div v-if="detailStory.processing.length" class="dm-story-row">
+              <small class="muted">② 中间过程与校验</small>
+              <div class="small">
+                <div v-for="(line, i) in detailStory.processing" :key="'mid-' + i">· {{ line }}</div>
+              </div>
+            </div>
+            <div class="dm-story-row">
+              <small class="muted">③ 输出 / 下游</small>
+              <div class="small">
+                <div v-for="(line, i) in detailStory.downstream" :key="'dn-' + i">· {{ line }}</div>
+              </div>
+            </div>
+          </div>
+          <div v-if="detailStory.rules && detailStory.rules.length" class="dm-story-rules">
+            <small class="muted">关联业务规则原文</small>
+            <div v-for="r in detailStory.rules" :key="'sr-' + r.id" class="small dm-story-rule-item">
+              <code class="mono">{{ r.id }}</code> {{ r.statement || '未登记规则正文' }}
+            </div>
+          </div>
+          <div v-if="detailStory.concept" class="dm-story-concept small">
+            <span class="muted">四色概念追溯</span>：<b>{{ detailStory.concept.name }}</b>
+            <span v-if="detailStory.concept.definition" class="muted"> · {{ detailStory.concept.definition }}</span>
+          </div>
+        </div>
         <div class="drawer-section">
           <h5>聚合边界</h5>
           <p class="small">
@@ -1812,10 +2388,10 @@ function onErResize() { nextTick(computeErEdges); }
           <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-domain-edit" @click="openEdit('aggregate', detailAggregate)">编辑聚合定义</button>
           <button type="button" class="btn tiny danger" :disabled="readonly" data-testid="ad-domain-delete" @click="deleteById('aggregate', detailAggregate)">删除聚合</button>
         </div>
-        <div v-if="domainDetail.kind !== 'aggregate'" class="drawer-section">
+        <div v-if="domainDetail.kind !== 'aggregate' && domainDetail.kind !== 'root'" class="drawer-section">
           <h5>领域对象定义</h5>
-          <div class="small"><span class="muted">对象类型</span>：{{ domainDetail.kind === 'entity' ? '实体' : domainDetail.kind === 'value' ? '值对象' : domainDetail.kind === 'domainEvent' ? '领域事件' : domainDetail.kind === 'command' ? '命令' : domainDetail.kind }}</div>
-          <div class="small"><span class="muted">名称 / 标识</span>：{{ (domainDetail.item && (domainDetail.item.name || domainDetail.item.id)) || '未登记' }}</div>
+          <div class="small"><span class="muted">对象类型</span>：{{ domainDetail.kind === 'entity' ? '实体' : domainDetail.kind === 'value' ? '值对象' : domainDetail.kind === 'domainEvent' ? '领域事件' : domainDetail.kind === 'command' ? '命令' : domainDetail.kind === 'invariant' ? '核心规则（不变量）' : domainDetail.kind === 'stateTransition' ? '状态流转' : domainDetail.kind === 'domainService' ? '领域服务' : domainDetail.kind }}</div>
+          <div class="small"><span class="muted">名称 / 标识</span>：{{ (domainDetail.item && (domainDetail.item.name || domainDetail.item.statement || (domainDetail.item.from ? domainDetail.item.from + ' → ' + domainDetail.item.to : '') || domainDetail.item.id)) || '未登记' }}</div>
           <div class="small"><span class="muted">领域职责</span>：{{ (domainDetail.item && domainDetail.item.responsibility) || detailAggregate.responsibility || '未登记' }}</div>
           <div class="small"><span class="muted">身份标识</span>：{{ (domainDetail.item && (domainDetail.item.identity || domainDetail.item.id)) || detailAggregate.identity || '未登记' }}</div>
           <div class="small"><span class="muted">生命周期</span>：{{ (domainDetail.item && domainDetail.item.lifecycle) || detailAggregate.lifecycle || '未登记' }}</div>
@@ -2076,57 +2652,489 @@ function onErResize() { nextTick(computeErEdges); }
 .ad-pbc-tab.on { background: transparent; color: var(--ad-accent, #c45120); border-bottom-color: var(--ad-accent, #c45120); font-weight: 600; }
 .ad-sec { min-width: 0; font-size: 13px; }
 .ad-pbc .small { font-size: 12px; }
-.legend4 { gap: 10px; align-items: center; margin: 4px 0 8px; font-size: 12px; }
-.legend4 span { border-left: 5px solid var(--tone); padding: 0 9px; }
-.legend4 .tone0 { --tone: #dc6797; }
-.legend4 .tone1 { --tone: #edab36; }
-.legend4 .tone2 { --tone: #40a473; }
-.legend4 .tone3 { --tone: #489ada; }
-.ad-model-board {
-  position: relative;
-  margin: 4px 0;
+.legend4 { gap: 8px; align-items: center; margin: 0; font-size: 12px; }
+.tone0 { --tone: #dc6797; }
+.tone1 { --tone: #edab36; }
+.tone2 { --tone: #40a473; }
+.tone3 { --tone: #489ada; }
+
+/* 领域模型三段式过程化视图（Gitee #IL5TCT） */
+.dm-toolbar { gap: 8px; align-items: center; margin: 4px 0 6px; }
+.dm-toolbar .ad-select { width: auto; min-width: 126px; flex: 0 0 auto; }
+.dm-toolbar .btn { flex: 0 0 auto; }
+.dm-color-filters { gap: 6px; }
+.dm-color-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--ad-line, var(--line-e));
+  border-radius: 999px;
+  background: var(--ad-paper, var(--bg-card));
+  color: var(--ad-ink, var(--tx-2));
+  padding: 3px 9px 3px 6px;
+  font-size: 11.5px; cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, opacity .15s ease, box-shadow .15s ease;
+}
+.dm-color-btn .dm-color-bar {
+  display: inline-block; width: 4px; height: 12px; border-radius: 2px;
+  background: var(--tone); flex: 0 0 auto;
+}
+.dm-color-btn .dm-color-cnt {
+  font-size: 10.5px; color: var(--ad-dim, var(--tx-7));
+  background: var(--ad-wash, var(--bg-inset));
+  border-radius: 999px; padding: 0 5px; line-height: 16px;
+}
+.dm-color-btn.zero { opacity: .62; }
+.dm-color-btn:hover { border-color: var(--tone); opacity: 1; }
+.dm-color-btn.on {
+  opacity: 1;
+  border-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 14%, var(--ad-paper, #fff));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tone) 36%, transparent);
+  font-weight: 600;
+}
+.dm-color-clear { font-size: 11px; }
+
+.dm-guide {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-bottom: 8px; padding: 5px 10px;
+  border: 1px solid var(--ad-line, var(--line-e));
+  border-radius: 8px;
+  background: var(--ad-wash, var(--bg-inset));
+  font-size: 11.5px;
+}
+.dm-guide-step { display: inline-flex; align-items: center; gap: 5px; }
+.dm-guide-sep { opacity: .45; }
+.dm-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: 0 0 auto; }
+.dm-dot.cmd { background: var(--ad-blue, #236da8); }
+.dm-dot.core { background: #40a473; }
+.dm-dot.ev { background: var(--ad-accent, #c45120); }
+.dm-dot.ref { border: 1.5px dashed var(--ad-blue, #236da8); background: transparent; box-sizing: border-box; }
+
+.dm-board {
+  display: flex; flex-direction: column; gap: 14px;
+  padding: 12px;
   border: 1px solid var(--ad-line, var(--line-e));
   border-radius: 10px;
-  overflow: auto;
   background:
     radial-gradient(var(--ad-canvas-dot, var(--line-e)) .8px, transparent 1px) 0 0 / 16px 16px,
     var(--ad-canvas, var(--bg-inset));
+  overflow-x: auto;
 }
-.model-group {
-  position: absolute;
+.dm-agg-card {
+  min-width: 760px;
   border: 1px solid var(--ad-line, var(--line-c));
-  border-radius: 9px;
+  border-left: 4px solid var(--tone, var(--ad-blue, #236da8));
+  border-radius: 10px;
   background: var(--ad-paper, var(--bg-card));
-  box-shadow: var(--ad-shadow-sm, none);
+  box-shadow: var(--ad-shadow-sm, 0 2px 6px rgba(15, 23, 42, .05));
   overflow: hidden;
-  z-index: 0;
+  transition: opacity .16s ease, border-color .16s ease;
 }
-.group-title {
-  width: 100%; height: 34px; border: 0; border-radius: 0;
-  background: var(--ad-ice, var(--bg-inset)); color: var(--ad-blue, var(--info)); text-align: left; padding: 0 10px; cursor: pointer;
-  font-size: 12.5px;
+.dm-agg-card.color-dim { opacity: .42; }
+.dm-agg-card.color-dim:hover { opacity: .88; }
+
+.dm-agg-head {
+  padding: 9px 14px 8px;
+  background: var(--ad-ice, var(--bg-inset));
+  border-bottom: 1px solid var(--ad-line, var(--line-e));
 }
-.group-title strong { font-size: 13.5px; }
-.ad-model-edges { position: absolute; inset: 0; pointer-events: none; z-index: 1; color: var(--ad-dim, var(--tx-7)); overflow: visible; }
-.ad-model-edges text { font-size: 10.5px; fill: var(--ad-dim, var(--tx-7)); text-anchor: middle; paint-order: stroke; stroke: var(--ad-canvas, var(--bg-inset)); stroke-width: 4px; }
-.ad-edge.solid path { stroke: var(--ad-blue, var(--info)); stroke-width: 1.4; }
-.ad-edge.dashed path { stroke: var(--ad-blue, var(--info)); stroke-width: 1.4; opacity: 0.85; }
-.ad-edge.event path { stroke: var(--ad-accent, #c45120); stroke-width: 1.4; }
-.ad-node {
-  position: absolute;
-  z-index: 2;
-  display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 1px;
-  border: 1px solid var(--ad-line, var(--line-c)); border-radius: 5px; background: var(--ad-paper, var(--bg-card));
-  color: var(--ad-ink, var(--tx-2)); padding: 3px 8px; text-align: left; cursor: pointer; overflow: hidden;
+.dm-agg-head-main {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
-.ad-node b { font-size: 12px; white-space: nowrap; }
-.ad-node span { font-size: 10.5px; color: var(--ad-dim, var(--tx-7)); white-space: nowrap; }
-.ad-node.kind-root { border-left: 3px solid var(--ad-blue, var(--info)); }
-.ad-node.kind-event { border-color: var(--ad-accent, #c45120); background: var(--ad-soft, var(--bg-warn-soft2)); color: var(--ad-accent, #c45120); }
-.ad-node.kind-event span { color: inherit; opacity: .85; }
-.ad-node.kind-value { border-style: dashed; }
-.ad-node:hover { outline: 2px solid var(--ad-accent, #c45120); outline-offset: 1px; }
-.ad-edge-legend { margin-top: 4px; color: var(--ad-dim, var(--tx-7)); }
+.dm-agg-title-btn {
+  display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  border: 0; background: transparent; padding: 0; cursor: pointer;
+  color: var(--ad-ink, var(--tx-2)); text-align: left;
+}
+.dm-agg-title-btn strong { font-size: 14.5px; color: var(--ad-blue, var(--info)); }
+.dm-agg-title-btn:hover strong { text-decoration: underline; }
+.dm-root-pill {
+  font-size: 11px; font-weight: 600;
+  padding: 1px 7px; border-radius: 999px;
+  background: color-mix(in srgb, var(--ad-blue, #236da8) 14%, var(--ad-paper, #fff));
+  color: var(--ad-blue, var(--info));
+  border: 1px solid color-mix(in srgb, var(--ad-blue, #236da8) 32%, transparent);
+}
+.dm-color-tag {
+  font-size: 10.5px; font-weight: 600;
+  padding: 1px 7px; border-radius: 999px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 14%, var(--ad-paper, #fff));
+  border: 1px solid color-mix(in srgb, var(--tone) 36%, transparent);
+}
+.dm-agg-counts { display: inline-flex; gap: 5px; align-items: center; font-size: 11.5px; }
+.dm-agg-sub {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin-top: 4px; color: var(--ad-ink, var(--tx-3)); font-size: 12px;
+}
+.dm-agg-resp { opacity: .9; }
+.dm-agg-life {
+  font-size: 11px; color: var(--ad-dim, var(--tx-7));
+  padding: 1px 7px; border-radius: 6px;
+  background: color-mix(in srgb, var(--ad-paper, #fff) 72%, transparent);
+  border: 1px solid var(--ad-line, var(--line-e));
+}
+
+.dm-flow-stage {
+  display: grid;
+  grid-template-columns: minmax(184px, 228px) 56px minmax(310px, 1fr) 56px minmax(184px, 228px);
+  align-items: stretch;
+  padding: 12px 14px;
+  position: relative;
+}
+.dm-col {
+  display: flex; flex-direction: column; min-width: 0;
+  transition: opacity .16s ease;
+}
+.dm-col.dim { opacity: .34; }
+.dm-col-head {
+  display: flex; align-items: center; gap: 6px;
+  margin-bottom: 8px; padding-bottom: 4px;
+  border-bottom: 1px dashed var(--ad-line, var(--line-e));
+  font-size: 11.5px; color: var(--ad-dim, var(--tx-7));
+}
+.dm-col-head b { color: var(--ad-ink, var(--tx-2)); font-weight: 600; font-size: 12px; }
+.dm-col-head small { margin-left: auto; font-size: 10.5px; color: var(--ad-dim, var(--tx-7)); }
+.dm-step-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 17px; height: 17px; border-radius: 50%;
+  font-size: 11px; font-weight: 700; flex: 0 0 auto;
+  background: color-mix(in srgb, var(--ad-blue, #236da8) 16%, transparent);
+  color: var(--ad-blue, var(--info));
+}
+.dm-step-num.ev {
+  background: color-mix(in srgb, var(--ad-accent, #c45120) 16%, transparent);
+  color: var(--ad-accent, #c45120);
+}
+.dm-col-list {
+  display: flex; flex-direction: column; justify-content: center; gap: 7px; flex: 1;
+}
+
+.dm-card {
+  width: 100%; box-sizing: border-box;
+  border: 1px solid var(--ad-line, var(--line-c));
+  border-radius: 7px;
+  background: var(--ad-wash, var(--bg-inset));
+  color: var(--ad-ink, var(--tx-2));
+  padding: 6px 9px; text-align: left; cursor: pointer;
+  transition: border-color .14s ease, background .14s ease, box-shadow .14s ease, opacity .14s ease;
+}
+.dm-card.dim { opacity: .34; }
+.dm-card:hover, .dm-card.hot {
+  opacity: 1;
+  border-color: var(--ad-blue, #236da8);
+  background: color-mix(in srgb, var(--ad-blue, #236da8) 10%, var(--ad-paper, #fff));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ad-blue, #236da8) 32%, transparent);
+}
+.dm-card.primary {
+  border-color: var(--ad-accent, #c45120);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ad-accent, #c45120) 45%, transparent);
+}
+
+.dm-cmd-card {
+  display: flex; align-items: flex-start; gap: 7px;
+  border-left: 3px solid var(--ad-blue, #236da8);
+}
+.dm-cmd-seq {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 18px; height: 18px; border-radius: 5px; margin-top: 1px;
+  font-size: 10.5px; font-weight: 700; flex: 0 0 auto;
+  background: color-mix(in srgb, var(--ad-blue, #236da8) 16%, var(--ad-paper, #fff));
+  color: var(--ad-blue, var(--info));
+}
+.dm-cmd-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.dm-cmd-name { font-size: 12.5px; line-height: 1.3; overflow-wrap: anywhere; }
+.dm-cmd-meta {
+  display: flex; flex-wrap: wrap; gap: 4px; font-size: 10.5px; color: var(--ad-dim, var(--tx-7));
+}
+.dm-cmd-meta em { font-style: normal; }
+.dm-meta-actor {
+  padding: 0 5px; border-radius: 4px;
+  background: color-mix(in srgb, var(--ad-ink, #232a35) 7%, transparent);
+}
+.dm-meta-tr { color: var(--ad-blue, var(--info)); }
+.dm-meta-rule { color: var(--ad-dim, var(--tx-7)); }
+
+.dm-ev-card {
+  display: flex; flex-direction: column; gap: 3px;
+  border-color: color-mix(in srgb, var(--ad-accent, #c45120) 58%, var(--ad-line, var(--line-c)));
+  border-left: 3px solid var(--ad-accent, #c45120);
+  background: var(--ad-soft, var(--bg-warn-soft2));
+  color: var(--ad-ink, var(--tx-2));
+}
+.dm-ev-card:hover, .dm-ev-card.hot {
+  border-color: var(--ad-accent, #c45120);
+  background: color-mix(in srgb, var(--ad-accent, #c45120) 16%, var(--ad-paper, #fff));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ad-accent, #c45120) 42%, transparent);
+}
+.dm-ev-name { font-size: 12.5px; color: var(--ad-accent, #c45120); line-height: 1.3; }
+.dm-ev-topic { font-size: 10.5px; color: var(--ad-dim, var(--tx-7)); overflow-wrap: anywhere; }
+.dm-ev-sub {
+  font-size: 10.5px; font-weight: 600;
+  color: var(--ad-blue, var(--info));
+  margin-top: 1px;
+}
+
+.dm-empty-slot {
+  border: 1px dashed var(--ad-line, var(--line-e));
+  border-radius: 7px; padding: 12px 10px; text-align: center;
+  background: color-mix(in srgb, var(--ad-wash, var(--bg-inset)) 60%, transparent);
+}
+
+.dm-gutter-wrap {
+  position: relative; width: 56px; align-self: stretch; min-height: 0;
+  pointer-events: none;
+}
+.dm-gutter {
+  position: absolute; inset: 0;
+  display: block; width: 56px; height: 100%;
+  pointer-events: none; overflow: visible;
+}
+.dm-gutter .dm-tip-cmd { fill: var(--ad-blue, #236da8); }
+.dm-gutter .dm-tip-ev { fill: var(--ad-accent, #c45120); }
+.dm-gutter .dm-tip-hot { fill: var(--ad-accent, #c45120); }
+.dm-gutter .ad-edge path {
+  transition: stroke-width .14s ease, opacity .14s ease, stroke .14s ease;
+}
+.dm-gutter .ad-edge.solid path { stroke: var(--ad-blue, #236da8); stroke-width: 1.5; opacity: .78; }
+.dm-gutter .ad-edge.event path { stroke: var(--ad-accent, #c45120); stroke-width: 1.5; opacity: .82; }
+.dm-gutter .ad-edge.dim path { opacity: .16; }
+.dm-gutter .ad-edge.hot path { stroke: var(--ad-accent, #c45120); stroke-width: 2.4; opacity: 1; }
+
+.dm-core-box {
+  display: flex; flex-direction: column; gap: 9px; flex: 1;
+  border: 1.5px solid color-mix(in srgb, var(--ad-blue, #236da8) 42%, var(--ad-line, var(--line-c)));
+  border-radius: 9px;
+  background: var(--ad-wash, var(--bg-inset));
+  padding: 10px;
+}
+.dm-core-box.color-hit {
+  border-color: var(--tone, var(--ad-blue, #236da8));
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--tone, #236da8) 38%, transparent);
+}
+
+.dm-root-card {
+  width: 100%; box-sizing: border-box;
+  border: 1px solid var(--ad-line, var(--line-c));
+  border-left: 4px solid var(--tone, var(--ad-blue, #236da8));
+  border-radius: 7px;
+  background: var(--ad-paper, var(--bg-card));
+  color: var(--ad-ink, var(--tx-2));
+  padding: 7px 10px; text-align: left; cursor: pointer;
+  transition: border-color .14s ease, box-shadow .14s ease, opacity .14s ease;
+}
+.dm-root-card.dim { opacity: .45; }
+.dm-root-card:hover, .dm-root-card.hot {
+  opacity: 1; border-color: var(--ad-blue, #236da8);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ad-blue, #236da8) 32%, transparent);
+}
+.dm-root-card.color-hit {
+  border-color: var(--tone, var(--ad-blue, #236da8));
+  background: color-mix(in srgb, var(--tone, #236da8) 10%, var(--ad-paper, #fff));
+}
+.dm-root-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dm-root-top b { font-size: 13.5px; }
+.dm-root-desc { margin-top: 3px; font-size: 11.5px; }
+.dm-kind-badge {
+  font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px; white-space: nowrap;
+}
+.dm-kind-badge.root {
+  background: color-mix(in srgb, var(--ad-blue, #236da8) 16%, transparent);
+  color: var(--ad-blue, var(--info));
+}
+.dm-kind-badge.entity {
+  background: color-mix(in srgb, #40a473 16%, transparent);
+  color: #40a473;
+}
+.dm-kind-badge.value {
+  background: color-mix(in srgb, #8b5cf6 16%, transparent);
+  color: #8b5cf6;
+}
+.dm-id-chip {
+  font-size: 10.5px; color: var(--ad-dim, var(--tx-7));
+  padding: 0 5px; border-radius: 4px;
+  border: 1px solid var(--ad-line, var(--line-e));
+}
+
+.dm-core-section {
+  display: flex; flex-direction: column; gap: 5px;
+  padding-top: 7px; border-top: 1px dashed var(--ad-line, var(--line-e));
+}
+.dm-sec-label {
+  font-size: 11px; font-weight: 600; color: var(--ad-dim, var(--tx-7));
+}
+.dm-sec-inline-label {
+  font-size: 11px; font-weight: 600; color: var(--ad-dim, var(--tx-7)); flex: 0 0 auto;
+}
+
+.dm-sm-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.dm-sm-pill {
+  display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap;
+  border: 1px solid var(--ad-line, var(--line-e));
+  border-radius: 6px;
+  background: var(--ad-paper, var(--bg-card));
+  color: var(--ad-ink, var(--tx-2));
+  padding: 3px 7px; font-size: 11px; cursor: pointer;
+  transition: border-color .14s ease, background .14s ease, opacity .14s ease;
+}
+.dm-sm-pill.dim { opacity: .36; }
+.dm-sm-pill:hover, .dm-sm-pill.hot {
+  opacity: 1;
+  border-color: var(--ad-accent, #c45120);
+  background: color-mix(in srgb, var(--ad-accent, #c45120) 11%, var(--ad-paper, #fff));
+}
+.dm-st-node {
+  font-weight: 600; padding: 0 4px; border-radius: 4px;
+  background: color-mix(in srgb, var(--ad-ink, #232a35) 7%, transparent);
+}
+.dm-st-node.to {
+  background: color-mix(in srgb, #40a473 16%, transparent);
+  color: #40a473;
+}
+.dm-st-arrow { font-size: 10.5px; color: var(--ad-blue, var(--info)); }
+.dm-life-steps { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 11.5px; }
+.dm-st-sep { color: var(--ad-dim, var(--tx-7)); }
+
+.dm-inv-list { display: flex; flex-direction: column; gap: 4px; }
+.dm-inv-item {
+  display: flex; align-items: flex-start; gap: 6px; width: 100%; box-sizing: border-box;
+  border: 1px solid transparent; border-radius: 6px;
+  background: var(--ad-paper, var(--bg-card));
+  color: var(--ad-ink, var(--tx-2));
+  padding: 4px 7px; font-size: 11.5px; text-align: left; cursor: pointer;
+  transition: border-color .14s ease, background .14s ease, opacity .14s ease;
+}
+.dm-inv-item.dim { opacity: .36; }
+.dm-inv-item:hover, .dm-inv-item.hot {
+  opacity: 1;
+  border-color: var(--ad-accent, #c45120);
+  background: color-mix(in srgb, var(--ad-accent, #c45120) 10%, var(--ad-paper, #fff));
+}
+.dm-inv-mark { color: #40a473; font-weight: 700; flex: 0 0 auto; }
+.dm-inv-text { flex: 1; line-height: 1.35; }
+.dm-inv-rid {
+  font-size: 10px; color: var(--ad-dim, var(--tx-7));
+  padding: 0 4px; border-radius: 4px;
+  background: var(--ad-wash, var(--bg-inset)); flex: 0 0 auto;
+}
+.dm-process-fallback { font-size: 11.5px; line-height: 1.45; }
+
+.dm-obj-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  gap: 6px;
+}
+.dm-obj-card {
+  display: flex; flex-direction: column; gap: 3px;
+  border: 1px solid var(--ad-line, var(--line-c));
+  border-left: 3.5px solid var(--tone, var(--ad-line, var(--line-c)));
+  border-radius: 6px;
+  background: var(--ad-paper, var(--bg-card));
+  color: var(--ad-ink, var(--tx-2));
+  padding: 6px 8px; text-align: left; cursor: pointer;
+  transition: border-color .14s ease, background .14s ease, box-shadow .14s ease, opacity .14s ease;
+}
+.dm-obj-card.kind-value { border-style: dashed; border-left-style: solid; }
+.dm-obj-card.dim { opacity: .36; }
+.dm-obj-card:hover, .dm-obj-card.hot {
+  opacity: 1; border-color: var(--ad-blue, #236da8);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ad-blue, #236da8) 32%, transparent);
+}
+.dm-obj-card.color-hit {
+  opacity: 1;
+  border-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, var(--ad-paper, #fff));
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--tone) 42%, transparent);
+}
+.dm-obj-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
+.dm-obj-top b { font-size: 12px; }
+.dm-obj-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 10.5px; }
+.dm-obj-color { color: var(--tone); font-weight: 600; }
+.dm-obj-resp { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-obj-fcount { flex: 0 0 auto; }
+
+.dm-svc-strip {
+  flex-direction: row; align-items: center; flex-wrap: wrap; gap: 5px;
+}
+.dm-svc-chip {
+  border: 1px solid var(--ad-line, var(--line-e));
+  border-radius: 999px;
+  background: var(--ad-paper, var(--bg-card));
+  color: var(--ad-ink, var(--tx-2));
+  padding: 2px 8px; font-size: 11px; cursor: pointer;
+  transition: border-color .14s ease, background .14s ease, opacity .14s ease;
+}
+.dm-svc-chip.dim { opacity: .36; }
+.dm-svc-chip:hover, .dm-svc-chip.hot {
+  opacity: 1;
+  border-color: var(--ad-accent, #c45120);
+  background: color-mix(in srgb, var(--ad-accent, #c45120) 11%, var(--ad-paper, #fff));
+}
+
+.dm-ref-strip {
+  gap: 5px;
+}
+.dm-ref-strip.focus {
+  border-radius: 6px; padding: 6px 8px;
+  background: color-mix(in srgb, var(--ad-blue, #236da8) 10%, var(--ad-paper, #fff));
+  border: 1px dashed var(--ad-blue, #236da8);
+}
+.dm-ref-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.dm-ref-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 7px; border-radius: 6px; font-size: 11px;
+  border: 1px dashed color-mix(in srgb, var(--ad-blue, #236da8) 52%, var(--ad-line, var(--line-c)));
+  background: var(--ad-paper, var(--bg-card));
+  color: var(--ad-ink, var(--tx-2));
+}
+.dm-ref-svg { flex: 0 0 auto; overflow: visible; }
+.dm-ref-svg .dm-tip-ref { fill: var(--ad-blue, #236da8); }
+.dm-ref-svg .ad-edge.dashed path { stroke: var(--ad-blue, #236da8); stroke-width: 1.5; }
+.dm-ref-arrow-txt { color: var(--ad-blue, #236da8); }
+
+.dm-agg-foot {
+  display: flex; align-items: center; gap: 7px;
+  padding: 6px 14px; min-height: 28px;
+  border-top: 1px solid var(--ad-line, var(--line-e));
+  background: color-mix(in srgb, var(--ad-wash, var(--bg-inset)) 72%, var(--ad-paper, #fff));
+  font-size: 11.5px; color: var(--ad-ink, var(--tx-2));
+  transition: background .14s ease;
+}
+.dm-agg-foot.hot {
+  background: color-mix(in srgb, var(--ad-accent, #c45120) 10%, var(--ad-paper, #fff));
+  color: var(--ad-ink, var(--tx-2)); font-weight: 500;
+}
+.dm-foot-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto;
+  background: var(--ad-accent, #c45120);
+}
+
+.dm-story-section {
+  background: color-mix(in srgb, var(--ad-blue, #236da8) 6%, var(--ad-paper, #fff));
+  border: 1px solid color-mix(in srgb, var(--ad-blue, #236da8) 28%, var(--ad-line, var(--line-e)));
+  border-radius: 8px; padding: 10px !important; margin-bottom: 10px;
+}
+.dm-story-badge {
+  display: inline-block; font-size: 11px; font-weight: 700;
+  padding: 2px 8px; border-radius: 999px; margin-bottom: 5px;
+  background: color-mix(in srgb, var(--ad-accent, #c45120) 14%, var(--ad-paper, #fff));
+  color: var(--ad-accent, #c45120);
+}
+.dm-story-explain { margin: 0 0 8px; line-height: 1.5; }
+.dm-story-flow { display: flex; flex-direction: column; gap: 6px; }
+.dm-story-row {
+  border-top: 1px dashed var(--ad-line, var(--line-e)); padding-top: 5px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.dm-story-rules {
+  margin-top: 7px; padding-top: 6px; border-top: 1px dashed var(--ad-line, var(--line-e));
+  display: flex; flex-direction: column; gap: 4px;
+}
+.dm-story-rule-item { line-height: 1.45; }
+.dm-story-concept {
+  margin-top: 7px; padding-top: 6px; border-top: 1px dashed var(--ad-line, var(--line-e));
+}
+
+.ad-edge-legend { margin-top: 6px; color: var(--ad-dim, var(--tx-7)); }
 .er-relations { border: 1px solid var(--ad-line, var(--line-e)); border-radius: 10px; padding: 8px 12px; background: var(--ad-wash, var(--bg-inset)); margin-top: 10px; }
 .er-relations summary { cursor: pointer; }
 .er-legend-note { display: inline-flex; align-items: center; gap: 6px; }
