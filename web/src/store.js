@@ -31,7 +31,8 @@ export const S = reactive({
   evView: 'full',
   evRow: null,
   rpTab: 'rt',
-  rpOpen: true,
+  // 右栏默认收起，首次进入工作台把主视图留宽；用户可通过顶栏「显示右栏」手动展开。
+  rpOpen: false,
   annoOn: false,
   loading: false,
   newTask: '',

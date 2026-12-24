@@ -63,6 +63,21 @@ const (
 // DefaultMCPPath 是 MCP 端点默认路径（可用 I3_MCP_PATH 覆盖）。
 const DefaultMCPPath = "/mcp"
 
+// 分环境默认 MCP 基础地址：未配置生产对外地址时，生产环境显示「待定」。
+const (
+	DefaultMCPLocalBaseURL = "http://127.0.0.1:8080"
+	DefaultMCPTestBaseURL  = "http://58.87.67.254:8080"
+)
+
+// MCPEnvironment 描述配置页可选环境及其对应的 MCP 端点。
+type MCPEnvironment struct {
+	Key        string `json:"key"`
+	Label      string `json:"label"`
+	BaseURL    string `json:"baseUrl"`
+	Endpoint   string `json:"endpoint"`
+	Configured bool   `json:"configured"`
+}
+
 // mcpDigestRecord 是反查格的载荷：只够回答「这把令牌是谁、作用域与绑定项目」，不含明文。
 // 存量 Redis 记录缺少 Scope 字段时按 Proj != "" 自动归一化为 project，零迁移兼容。
 type mcpDigestRecord struct {
@@ -843,28 +858,77 @@ func (s *Server) mcpTokensRead(w http.ResponseWriter, r *http.Request, c reqCtx)
 		rows = append(rows, mcpTokenRow(t, pv, prefPtr))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"project":      project,
-		"defaultScope": store.MCPTokenScopeAll,
-		"tokens":       rows,
-		// 端点按部署的对外地址拼；未配 I3_PUBLIC_URL 时给空串，
-		// 页面显示「未配置对外地址」并点名环境变量，不编一个地址出来。
-		"endpoint":     s.mcpEndpoint(),
-		"publicUrl":    s.PublicURL,
-		"publicUrlEnv": "I3_PUBLIC_URL",
-		"mcpPath":      s.MCPPath(),
-		"mcpPathEnv":   "I3_MCP_PATH",
-		"protocols":    mcp.SupportedProtocolVersions,
-		"integration":  mcpIntegrationNote(),
-		// 没有令牌时也给一段带占位符的片段：页面不用自己拼一份口径。
+		"project":       project,
+		"defaultScope":  store.MCPTokenScopeAll,
+		"tokens":        rows,
+		"endpoint":      s.mcpEndpoint(),
+		"publicUrl":     s.PublicURL,
+		"publicUrlEnv":  "I3_PUBLIC_URL",
+		"mcpPath":       s.MCPPath(),
+		"mcpPathEnv":    "I3_MCP_PATH",
+		"protocols":     mcp.SupportedProtocolVersions,
+		"integration":   mcpIntegrationNote(),
+		"environments":  s.mcpEnvironments(),
 		"configExample": s.mcpConfigExample("Bearer <MCP 访问令牌>"),
 	})
 	return nil
 }
 
-// mcpEndpoint 是页面展示的服务端点：按部署的对外地址拼。
-//
-// PublicURL 没配时返回空串：拼一个 host 出来只会在客户机上得到一个连不上的地址，
-// 比空着更糟。
+// isLocalOrTestPublicURL 判断 I3_PUBLIC_URL 是否指向本地回环或测试环境，
+// 避免把本地/测试地址误填到生产环境槽位。
+func isLocalOrTestPublicURL(raw string) bool {
+	base := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if base == "" {
+		return false
+	}
+	if strings.EqualFold(base, DefaultMCPLocalBaseURL) || strings.EqualFold(base, DefaultMCPTestBaseURL) {
+		return true
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "58.87.67.254"
+}
+
+// mcpEnvironments 返回本地、测试环境、生产环境三组预设端点。
+// 若服务端显式配置了非本地/非测试的 I3_PUBLIC_URL，自动填入生产环境；否则生产环境为待定（configured=false）。
+func (s *Server) mcpEnvironments() []MCPEnvironment {
+	path := s.MCPPath()
+	pubBase := strings.TrimRight(strings.TrimSpace(s.PublicURL), "/")
+	prodBase, prodEndpoint, prodConfigured := "", "", false
+	if pubBase != "" && !isLocalOrTestPublicURL(pubBase) {
+		prodBase = pubBase
+		prodEndpoint = pubBase + path
+		prodConfigured = true
+	}
+	return []MCPEnvironment{
+		{
+			Key:        "local",
+			Label:      "本地",
+			BaseURL:    DefaultMCPLocalBaseURL,
+			Endpoint:   DefaultMCPLocalBaseURL + path,
+			Configured: true,
+		},
+		{
+			Key:        "test",
+			Label:      "测试环境",
+			BaseURL:    DefaultMCPTestBaseURL,
+			Endpoint:   DefaultMCPTestBaseURL + path,
+			Configured: true,
+		},
+		{
+			Key:        "prod",
+			Label:      "生产环境",
+			BaseURL:    prodBase,
+			Endpoint:   prodEndpoint,
+			Configured: prodConfigured,
+		},
+	}
+}
+
+// mcpEndpoint 是部署方显式配置的对外端点（未配 I3_PUBLIC_URL 时返回空串）。
 func (s *Server) mcpEndpoint() string {
 	base := strings.TrimRight(strings.TrimSpace(s.PublicURL), "/")
 	if base == "" {
@@ -873,13 +937,12 @@ func (s *Server) mcpEndpoint() string {
 	return base + s.MCPPath()
 }
 
-// mcpConfigExample 给一段能直接粘进 WorkBuddy ~/.workbuddy/mcp.json（项目级/插件级为 .mcp.json）的片段。
+// mcpConfigExample 给一段能直接粘进 WorkBuddy ~/.workbuddy/mcp.json 的片段。
+// 未配对外地址时默认使用本地环境地址，不再输出占位域名。
 func (s *Server) mcpConfigExample(authHeader string) string {
 	endpoint := s.mcpEndpoint()
 	if endpoint == "" {
-		// 未配对外地址时连 scheme 都不给：给了 https:// 就会有人直接粘进 ~/.workbuddy/mcp.json，
-		// 然后在客户机上得到一个连不上的端点。页面按「未配置对外地址」显示。
-		endpoint = "<配置 I3_PUBLIC_URL 后的域名>" + s.MCPPath()
+		endpoint = DefaultMCPLocalBaseURL + s.MCPPath()
 	}
 	cfg := map[string]any{
 		"mcpServers": map[string]any{

@@ -117,3 +117,17 @@ test('Backlog 列表水平双栏结构、外层滚动与防挤压样式不变量
   assert.match(itemVue, /\.step-md-body :deep\(table\)\s*\{[^}]*overflow-x:\s*auto/s);
   assert.doesNotMatch(itemVue, /:global\([^)]+\)\s+\./);
 });
+
+test('右栏默认收起，顶栏默认显示「显示右栏」且可正常展开/收起（#IL5RGN）', () => {
+  const storeJs = readSrc('store.js');
+  const appVue = readSrc('App.vue');
+
+  assert.match(storeJs, /\brpOpen:\s*false\b/, '首次打开页面默认隐藏右栏');
+  assert.match(appVue, /S\.rpOpen \? '隐藏右栏' : '显示右栏'/);
+  assert.match(appVue, /<RightPane v-if="!focusedBacklog" v-show="S\.rpOpen" \/>/);
+
+  const opened = resolvePanelToggle({ agentDrawerOpen: false, rpOpen: false }, 'rightPane', 1440);
+  assert.deepEqual(opened, { agentDrawerOpen: false, rpOpen: true });
+  const closed = resolvePanelToggle(opened, 'rightPane', 1440);
+  assert.deepEqual(closed, { agentDrawerOpen: false, rpOpen: false });
+});

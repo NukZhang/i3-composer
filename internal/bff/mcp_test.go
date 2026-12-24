@@ -709,7 +709,8 @@ func TestMCPEndpointReflectsPublicURL(t *testing.T) {
 	h := newHarness(t)
 	seedProjects(t, h, "p-mcp-a")
 
-	// 未配 I3_PUBLIC_URL：端点为空，页面据此显示「未配置对外地址」，不编地址。
+	// 未配 I3_PUBLIC_URL：endpoint 保持空串兼容旧字段，environments 返回本地/测试/生产（待定），
+	// configExample 默认落到本地地址，不再输出占位域名。
 	_, out := h.do(t, http.MethodGet, "/api/integrations/mcp?proj=p-mcp-a", nil, RoleSA)
 	if out["endpoint"] != "" {
 		t.Fatalf("未配 PublicURL 时端点应为空，实际 %v", out["endpoint"])
@@ -717,12 +718,32 @@ func TestMCPEndpointReflectsPublicURL(t *testing.T) {
 	if out["publicUrlEnv"] != "I3_PUBLIC_URL" || out["mcpPath"] != "/mcp" {
 		t.Fatalf("应点名环境变量与路径：%v", out)
 	}
+	envs, ok := out["environments"].([]any)
+	if !ok || len(envs) != 3 {
+		t.Fatalf("应返回 3 个环境预设，实际 %v", out["environments"])
+	}
+	envLocal := envs[0].(map[string]any)
+	envTest := envs[1].(map[string]any)
+	envProd := envs[2].(map[string]any)
+	if envLocal["key"] != "local" || envLocal["endpoint"] != "http://127.0.0.1:8080/mcp" || envLocal["configured"] != true {
+		t.Fatalf("本地环境预设不对：%v", envLocal)
+	}
+	if envTest["key"] != "test" || envTest["endpoint"] != "http://58.87.67.254:8080/mcp" || envTest["configured"] != true {
+		t.Fatalf("测试环境预设不对：%v", envTest)
+	}
+	if envProd["key"] != "prod" || envProd["endpoint"] != "" || envProd["configured"] != false {
+		t.Fatalf("未配生产地址时生产环境应为待定：%v", envProd)
+	}
+
 	cfgRaw, _ := out["configExample"].(string)
 	var cfg map[string]any
 	if err := json.Unmarshal([]byte(cfgRaw), &cfg); err != nil {
 		t.Fatalf(".mcp.json 片段不是合法 JSON：%v\n%s", err, cfgRaw)
 	}
 	jincheng := cfg["mcpServers"].(map[string]any)["jincheng"].(map[string]any)
+	if jincheng["url"] != "http://127.0.0.1:8080/mcp" {
+		t.Fatalf("未配 PublicURL 时 configExample url 应默认本地地址，实际 %v", jincheng["url"])
+	}
 	headers, ok := jincheng["headers"].(map[string]any)
 	if !ok {
 		t.Fatalf("headers 必须是普通键值对象（WorkBuddy 5.12.3 运行时要求，不能是数组），实际 %T %v", jincheng["headers"], jincheng["headers"])
@@ -731,11 +752,25 @@ func TestMCPEndpointReflectsPublicURL(t *testing.T) {
 		t.Fatalf("headers.Authorization 占位符不对：%v", headers["Authorization"])
 	}
 
-	// 配了对外地址：端点按它拼，签发令牌时 configExample 的 headers 同样是对象且含明文。
+	// I3_PUBLIC_URL 指向本地或测试地址时，生产环境仍保持待定。
+	for _, nonProd := range []string{"http://127.0.0.1:8080", "http://localhost:8080", "http://58.87.67.254:8080"} {
+		h.bff.PublicURL = nonProd
+		_, nonProdOut := h.do(t, http.MethodGet, "/api/integrations/mcp", nil, RoleSA)
+		prodRow := nonProdOut["environments"].([]any)[2].(map[string]any)
+		if prodRow["configured"] != false || prodRow["endpoint"] != "" {
+			t.Fatalf("PublicURL=%s 不应误填生产环境：%v", nonProd, prodRow)
+		}
+	}
+
+	// 配了非本地/非测试对外地址：生产环境自动填充，且遵循当前 mcpPath；签发令牌时 configExample 含明文。
 	h.bff.PublicURL = "https://i3.example.com/"
 	_, out = h.do(t, http.MethodGet, "/api/integrations/mcp?proj=p-mcp-a", nil, RoleSA)
 	if out["endpoint"] != "https://i3.example.com/mcp" {
 		t.Fatalf("端点应按 PublicURL 拼，实际 %v", out["endpoint"])
+	}
+	prodFilled := out["environments"].([]any)[2].(map[string]any)
+	if prodFilled["configured"] != true || prodFilled["baseUrl"] != "https://i3.example.com" || prodFilled["endpoint"] != "https://i3.example.com/mcp" {
+		t.Fatalf("显式生产 PublicURL 应自动填充生产环境：%v", prodFilled)
 	}
 	resp, issued := h.do(t, http.MethodPost, "/api/integrations/mcp/tokens", map[string]string{"project": "p-mcp-a"}, RoleSA)
 	if resp.StatusCode != http.StatusCreated {
@@ -751,6 +786,18 @@ func TestMCPEndpointReflectsPublicURL(t *testing.T) {
 	}
 	if issuedHeaders["Authorization"] != "Bearer "+issued["token"].(string) {
 		t.Fatalf("签发回执 headers.Authorization 应包含明文令牌")
+	}
+
+	// 自定义 mcpPath 时三套环境路径同步遵循。
+	if err := h.bff.ConfigureMCP("/api/v1/mcp"); err != nil {
+		t.Fatal(err)
+	}
+	_, customOut := h.do(t, http.MethodGet, "/api/integrations/mcp", nil, RoleSA)
+	customEnvs := customOut["environments"].([]any)
+	if customEnvs[0].(map[string]any)["endpoint"] != "http://127.0.0.1:8080/api/v1/mcp" ||
+		customEnvs[1].(map[string]any)["endpoint"] != "http://58.87.67.254:8080/api/v1/mcp" ||
+		customEnvs[2].(map[string]any)["endpoint"] != "https://i3.example.com/api/v1/mcp" {
+		t.Fatalf("自定义 mcpPath 后三套环境端点应同步更新：%v", customEnvs)
 	}
 }
 

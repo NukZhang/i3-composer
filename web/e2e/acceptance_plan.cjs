@@ -20,7 +20,10 @@ let total = 0;
     await page.goto(base, { waitUntil: 'domcontentloaded' });
     await page.locator('.sidebar .trow').filter({ hasText: '收费与工单数字化' }).click();
     await page.locator('.sidebar .trow').filter({ hasText: '收费缴费' }).click();
-    await page.getByRole('button', { name: '隐藏右栏', exact: true }).click();
+    const hideBtn = page.getByRole('button', { name: '隐藏右栏', exact: true });
+    if (await hideBtn.isVisible().catch(() => false)) {
+      await hideBtn.click();
+    }
 
     if (shots) mkdirSync(shots, { recursive: true });
     for (const width of [1475, 1050]) {

@@ -344,25 +344,27 @@ async function main() {
       await page.goto('/?view=config', { waitUntil: 'domcontentloaded' });
       const card = page.locator('[data-mcp-card]');
       await card.waitFor();
-      const direction = await card.locator('[data-mcp-direction]').textContent();
-      assert.match(direction, /WorkBuddy 主动连到锦程/);
-      assert.match(direction, /网络可达/);
-      const setupNote = await card.locator('[data-mcp-setup-note]').textContent();
-      assert.match(setupNote, /~\/\.workbuddy\/mcp\.json/);
-      assert.match(setupNote, /信任/);
 
-      const endpoint = await card.locator('[data-mcp-endpoint]').textContent();
-      assert.match(endpoint, /\/mcp$/);
-      // 部署方真的配了对外地址时，不许出现「示例 / 本机地址」的提示——
-      // 那条提示只属于 example.com / localhost 这类地址。
-      assert.equal(await card.locator('[data-mcp-endpoint-sample]').count(), 0,
-        '配了真实对外地址时不应标示例地址：' + endpoint);
-      // 「缺地址」标签只属于没配 I3_PUBLIC_URL 的实例。之前 v-else 接错分支，
-      // 真实地址旁边也会冒出这条告警，所以这里按选择器数一遍，必须为 0。
-      assert.equal(await card.locator('[data-mcp-endpoint-missing]').count(), 0,
-        '配了真实对外地址时不应出现「缺地址」标签：' + endpoint);
+      // 默认按当前访问地址（127.0.0.1）选中「本地」环境，并支持切换测试/生产环境。
+      assert.equal(await card.locator('[data-mcp-env="local"]').getAttribute('aria-pressed'), 'true');
+      const localEp = (await card.locator('[data-mcp-endpoint]').textContent()).trim();
+      assert.equal(localEp, 'http://127.0.0.1:8080/mcp');
+      assert.equal(JSON.parse(await card.locator('[data-mcp-snippet]').textContent()).mcpServers.jincheng.url, 'http://127.0.0.1:8080/mcp');
+
+      await card.locator('[data-mcp-env="test"]').click();
+      assert.equal((await card.locator('[data-mcp-endpoint]').textContent()).trim(), 'http://58.87.67.254:8080/mcp');
+      assert.equal(JSON.parse(await card.locator('[data-mcp-snippet]').textContent()).mcpServers.jincheng.url, 'http://58.87.67.254:8080/mcp');
+
+      await card.locator('[data-mcp-env="prod"]').click();
+      if (await card.locator('[data-mcp-endpoint]').count()) {
+        const prodEp = (await card.locator('[data-mcp-endpoint]').textContent()).trim();
+        assert.match(prodEp, /\/mcp$/);
+      } else {
+        assert.equal((await card.locator('[data-mcp-endpoint-pending]').textContent()).trim(), '待定');
+      }
+      await card.locator('[data-mcp-env="local"]').click();
       await shot('01-config-mcp');
-      console.log('PASS 配置页无需选项目即显示端点、方向文案、mcp.json 片段与首次信任指引');
+      console.log('PASS 配置页精简展示 MCP 接入并支持本地/测试/生产分环境切换联动');
 
       // 生成一把带备注的平台级新令牌：明文只出现一次，页面之后只有掩码，列表显示「全项目」。
       await card.locator('[data-mcp-label]').fill('界面验收 · WorkBuddy');
@@ -370,7 +372,7 @@ async function main() {
       const plain = card.locator('[data-mcp-plain]');
       await plain.waitFor();
       const plainText = await plain.textContent();
-      assert.match(plainText, /只显示这一次/);
+      assert.match(plainText, /仅显示一次/);
       const freshToken = (await plain.locator('.plain-token').textContent()).trim();
       assert.ok(freshToken.startsWith('i3mcp_'), '页面应给出明文一次：' + plainText);
       const tableText = await card.locator('[data-mcp-tokens]').textContent();
@@ -380,12 +382,13 @@ async function main() {
       const parsedSnippet = JSON.parse(snippet);
       const jc = parsedSnippet.mcpServers.jincheng;
       assert.equal(jc.type, 'http');
+      assert.equal(jc.url, 'http://127.0.0.1:8080/mcp');
       assert.equal(Array.isArray(jc.headers), false, 'WorkBuddy 运行时要求 headers 为键值对象而非数组');
       assert.equal(jc.headers.Authorization, 'Bearer ' + freshToken, '片段应带上当时给出的明文');
       // 生成那一刻的 toast 还在页面上：等它走完再截，浮层不进证据。
       await page.waitForTimeout(2800);
       await shot('02-token-once');
-      await plain.getByRole('button', { name: '我已保存，收起' }).click();
+      await plain.getByRole('button', { name: '收起' }).click();
       assert.equal(await plain.count(), 0);
       const afterSnippet = await card.locator('[data-mcp-snippet]').textContent();
       assert.ok(!afterSnippet.includes(freshToken), '收起后片段应回到占位符');
@@ -405,33 +408,20 @@ async function main() {
       const isLight = await page.evaluate(() => document.body.classList.contains('light'));
       assert.equal(isLight, true, '浅色截图必须真的在浅色主题下');
 
-      // 未配 I3_PUBLIC_URL 的实例（BASE_NO_PUBLIC_URL）：页面必须写「未配置对外地址」
-      // 并点名环境变量，不能编一个地址出来。
+      // 未配 I3_PUBLIC_URL 的实例（BASE_NO_PUBLIC_URL）：生产环境应显示「待定」，本地/测试环境直接可用。
       if (process.env.BASE_NO_PUBLIC_URL) {
         const plainBase = process.env.BASE_NO_PUBLIC_URL;
-        const cookie = await roleCookie(plainBase, 'SA');
-        const proj2 = (await fetch(plainBase + '/api/projects', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Cookie: cookie },
-          body: JSON.stringify({ name: 'MCP 未配地址-' + run }),
-        }).then(r => r.json())).id;
         const page2 = await browser.newPage({ baseURL: plainBase, viewport: { width: 1500, height: 1050 } });
         await page2.request.post('/api/role', { data: { role: 'SA' } });
-        await page2.goto('/?view=config&project=' + encodeURIComponent(proj2), { waitUntil: 'domcontentloaded' });
+        await page2.goto('/?view=config', { waitUntil: 'domcontentloaded' });
         await page2.locator('[data-mcp-card]').waitFor();
-        const missing = await page2.locator('[data-mcp-endpoint-missing]').textContent();
-        assert.equal(missing, '未配置对外地址');
-        const hint = await page2.locator('[data-mcp-endpoint-hint]').textContent();
-        assert.match(hint, /I3_PUBLIC_URL/);
-        // 端点位置必须是「未配置对外地址」；提示里举的示例域名不算编地址，
-        // 所以只核对端点元素本身与片段里的 url 字段都不含 http(s)。
-        const snippetText = await page2.locator('[data-mcp-snippet]').textContent();
-        const shownUrl = JSON.parse(snippetText).mcpServers.jincheng.url;
-        assert.ok(!/^https?:/i.test(shownUrl), '片段里的 url 不能是编出来的 http(s) 地址：' + shownUrl);
-        assert.match(shownUrl, /I3_PUBLIC_URL/);
+        await page2.locator('[data-mcp-env="prod"]').click();
+        assert.equal((await page2.locator('[data-mcp-endpoint-pending]').textContent()).trim(), '待定');
+        assert.equal(await page2.locator('[data-mcp-snippet]').count(), 0);
+        assert.match((await page2.locator('[data-mcp-snippet-pending]').textContent()).trim(), /待定/);
         await page2.screenshot({ path: join(shots, '05-config-no-public-url.png'), fullPage: true });
         await page2.close();
-        console.log('PASS 未配 I3_PUBLIC_URL → 显示「未配置对外地址」并点名环境变量，不编地址');
+        console.log('PASS 未配 I3_PUBLIC_URL → 生产环境显示「待定」且不输出无效占位片段');
       }
     } finally {
       await browser.close();

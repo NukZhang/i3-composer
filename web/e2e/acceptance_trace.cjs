@@ -72,7 +72,11 @@ function check(name, ok, detail) {
     await unitRow.click();
     await page.waitForTimeout(600);
 
-    // ---- 1. 右栏「轨迹」tab ----
+    // ---- 1. 右栏「轨迹」tab（右栏默认隐藏，先手动展开） ----
+    const showRightBtn = page.getByRole('button', { name: '显示右栏', exact: true });
+    if (await showRightBtn.isVisible().catch(() => false)) {
+      await showRightBtn.click();
+    }
     await page.locator('.rp-tab').filter({ hasText: '轨迹' }).click();
     await page.waitForFunction(() => document.querySelectorAll('.trace-list .tr-row').length > 0, null, { timeout: 8000 });
     const rowCount = await page.locator('.trace-list .tr-row').count();

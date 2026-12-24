@@ -118,7 +118,10 @@ const goSource = 'package main\n\nfunc main() {}\n';
 
     await page.getByRole('button', { name: '切换到深色' }).click();
     await page.waitForFunction(() => document.querySelector('.md-mermaid')?.getAttribute('data-mermaid-theme') === 'dark', null, { timeout: 10000 });
-    await page.getByRole('button', { name: '隐藏右栏' }).click();
+    const hideRightBtn = page.getByRole('button', { name: '隐藏右栏' });
+    if (await hideRightBtn.isVisible().catch(() => false)) {
+      await hideRightBtn.click();
+    }
     await page.setViewportSize({ width: 690, height: 960 });
     assert.notEqual(await preview.evaluate((el) => getComputedStyle(el).backgroundColor), lightBackground);
     assert.ok((await preview.boundingBox()).width >= 300, '窄窗正文应有可读宽度');
@@ -135,7 +138,10 @@ const goSource = 'package main\n\nfunc main() {}\n';
     await preview.evaluate((el) => { el.scrollTop = 0; });
     await shot('02-engineering-doc-dark-narrow.png', card);
     await page.setViewportSize({ width: 1440, height: 960 });
-    await page.getByRole('button', { name: '显示右栏' }).click();
+    const showRightBtn = page.getByRole('button', { name: '显示右栏' });
+    if (await showRightBtn.isVisible().catch(() => false)) {
+      await showRightBtn.click();
+    }
     await page.getByRole('button', { name: '切换到浅色' }).click();
     console.log('PASS 工程文档默认预览，渲染常用 Markdown，HTML 为文本，明暗主题和窄窗长文档可读');
 

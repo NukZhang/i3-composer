@@ -1,66 +1,83 @@
-// MCP 接入展示层纯函数单测（Gitee #IL367H）。
+// MCP 接入展示层纯函数单测（Gitee #IL367H / #IL5Q0M / #IL5RGN）。
 // 运行：node --test web/test/mcpAccess.test.mjs
-//
-// 这组用例只钉口径，不起浏览器：
-//   - 没配 I3_PUBLIC_URL 就是「未配置对外地址」，不能拿 host 拼一个出来；
-//   - 令牌明文只在生成那一刻给一次，之后只有掩码；
-//   - 方向文案必须写清「WorkBuddy 主动连到锦程」。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
-  MCP_CLIENT_SETUP_NOTE,
-  MCP_DIRECTION_NOTE,
+  DEFAULT_MCP_LOCAL_BASE_URL,
+  DEFAULT_MCP_TEST_BASE_URL,
+  buildMcpEnvironments,
   canManageTokens,
   canReadTokens,
   configSnippet,
-  endpointState,
-  isSampleEndpoint,
+  resolveDefaultMcpEnv,
+  selectedMcpEnv,
   tokenLastProjectState,
   tokenPlainOnce,
   tokenRowState,
   tokenScopeState,
 } from '../src/mcpAccess.js';
 
-test('端点：配了 I3_PUBLIC_URL 给完整地址', () => {
-  const s = endpointState({ endpoint: 'https://i3.example.com/mcp', mcpPath: '/mcp' });
-  assert.equal(s.known, true);
-  assert.equal(s.text, 'https://i3.example.com/mcp');
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const readSrc = (rel) => fs.readFileSync(path.resolve(__dirname, '../src', rel), 'utf8');
+
+test('分环境预设：默认提供本地/测试环境/生产环境（未配置生产地址时待定），且路径遵循 mcpPath', () => {
+  const envs = buildMcpEnvironments({ mcpPath: '/mcp' });
+  assert.equal(envs.length, 3);
+  assert.deepEqual(envs[0], {
+    key: 'local',
+    label: '本地',
+    baseUrl: DEFAULT_MCP_LOCAL_BASE_URL,
+    endpoint: 'http://127.0.0.1:8080/mcp',
+    configured: true,
+  });
+  assert.deepEqual(envs[1], {
+    key: 'test',
+    label: '测试环境',
+    baseUrl: DEFAULT_MCP_TEST_BASE_URL,
+    endpoint: 'http://58.87.67.254:8080/mcp',
+    configured: true,
+  });
+  assert.deepEqual(envs[2], {
+    key: 'prod',
+    label: '生产环境',
+    baseUrl: '',
+    endpoint: '',
+    configured: false,
+  });
+
+  const customPath = buildMcpEnvironments({ mcpPath: '/api/v1/mcp', publicUrl: 'https://i3.acme.com/' });
+  assert.equal(customPath[0].endpoint, 'http://127.0.0.1:8080/api/v1/mcp');
+  assert.equal(customPath[1].endpoint, 'http://58.87.67.254:8080/api/v1/mcp');
+  assert.equal(customPath[2].configured, true);
+  assert.equal(customPath[2].baseUrl, 'https://i3.acme.com');
+  assert.equal(customPath[2].endpoint, 'https://i3.acme.com/api/v1/mcp');
 });
 
-test('端点：示例域或本机回环要标「示例 / 本机地址」，值照实显示不自己换', () => {
-  for (const endpoint of [
-    'https://i3.example.com/mcp',
-    'https://example.org/mcp',
-    'http://127.0.0.1:8080/mcp',
-    'http://localhost/mcp',
-  ]) {
-    const s = endpointState({ endpoint, mcpPath: '/mcp', publicUrl: endpoint });
-    assert.equal(s.known, true);
-    assert.equal(s.sample, true, endpoint + ' 应标为示例/本机地址');
-    assert.equal(s.text, endpoint, '显示的值就是部署方配的，不替换');
-    assert.match(s.hint, /不能直接给客户机用/);
+test('分环境预设：服务端显式配置本地或测试地址时不误填生产环境', () => {
+  for (const nonProd of ['http://127.0.0.1:8080', 'http://localhost:8080', 'http://58.87.67.254:8080']) {
+    const envs = buildMcpEnvironments({ publicUrl: nonProd, mcpPath: '/mcp' });
+    assert.equal(envs[2].configured, false, `${nonProd} 不应填为生产环境`);
+    assert.equal(envs[2].endpoint, '');
   }
-  const real = endpointState({ endpoint: 'https://jincheng.acme.com/mcp', mcpPath: '/mcp' });
-  assert.equal(real.sample, false);
-  assert.equal(real.hint, 'MCP 端点路径：/mcp');
-  assert.equal(isSampleEndpoint('not a url'), false);
 });
 
-test('端点：没配对外地址时显示「未配置对外地址」并点名环境变量，不编地址', () => {
-  const s = endpointState({ endpoint: '', publicUrl: '', publicUrlEnv: 'I3_PUBLIC_URL', mcpPath: '/mcp' });
-  assert.equal(s.known, false);
-  assert.equal(s.text, '未配置对外地址');
-  assert.match(s.hint, /I3_PUBLIC_URL/);
-  assert.ok(!s.text.includes('http'), '未配置时不得出现任何拼出来的地址');
-});
+test('智能默认环境选中：按当前访问地址匹配本地/测试/生产，兜底回落本地', () => {
+  const envsNoProd = buildMcpEnvironments({ mcpPath: '/mcp' });
+  assert.equal(resolveDefaultMcpEnv(envsNoProd, { hostname: '127.0.0.1', origin: 'http://127.0.0.1:8080' }), 'local');
+  assert.equal(resolveDefaultMcpEnv(envsNoProd, { hostname: 'localhost', origin: 'http://localhost:8080' }), 'local');
+  assert.equal(resolveDefaultMcpEnv(envsNoProd, { hostname: '58.87.67.254', origin: 'http://58.87.67.254:8080' }), 'test');
+  assert.equal(resolveDefaultMcpEnv(envsNoProd, { hostname: 'unknown.internal', origin: 'http://unknown.internal:8080' }), 'local');
 
-test('端点：路径被覆盖时提示里用实际路径', () => {
-  const s = endpointState({ endpoint: 'https://jincheng.acme.com/api/v1/mcp', mcpPath: '/api/v1/mcp' });
-  assert.equal(s.hint, 'MCP 端点路径：/api/v1/mcp');
-  // 示例域也照样给出路径，只是后面再接一句「不能直接给客户机用」。
-  const sample = endpointState({ endpoint: 'https://i3.example.com/api/v1/mcp', mcpPath: '/api/v1/mcp' });
-  assert.match(sample.hint, /MCP 端点路径：\/api\/v1\/mcp/);
-  assert.match(sample.hint, /不能直接给客户机用/);
+  const envsWithProd = buildMcpEnvironments({ publicUrl: 'https://i3.acme.com', mcpPath: '/mcp' });
+  assert.equal(resolveDefaultMcpEnv(envsWithProd, { hostname: 'i3.acme.com', origin: 'https://i3.acme.com' }), 'prod');
+  assert.equal(resolveDefaultMcpEnv(envsWithProd, { hostname: '127.0.0.1', origin: 'http://127.0.0.1:8080' }), 'local');
+  assert.equal(resolveDefaultMcpEnv(envsWithProd, { hostname: '58.87.67.254', origin: 'http://58.87.67.254:8080' }), 'test');
+
+  assert.equal(selectedMcpEnv(envsNoProd, 'test').endpoint, 'http://58.87.67.254:8080/mcp');
+  assert.equal(selectedMcpEnv(envsNoProd, 'missing').key, 'local');
 });
 
 test('令牌行：有效与已吊销分开，吊销带吊销人与时间', () => {
@@ -75,51 +92,35 @@ test('令牌行：有效与已吊销分开，吊销带吊销人与时间', () =>
   assert.equal(tokenRowState(null).label, '判不了');
 });
 
-test('明文只给一次：生成与轮换的文案分别说清，且都带掩码', () => {
+test('明文只给一次：极简提示且无冗余唠叨', () => {
   const created = tokenPlainOnce({ token: 'i3mcp_abc', mask: 'i3mc****bc', rotated: false });
   assert.equal(created.token, 'i3mcp_abc');
-  assert.match(created.text, /只显示这一次/);
-  assert.match(created.text, /i3mc\*\*\*\*bc/);
-
-  // 提示要直接说「复制」，而不是让人照着屏幕抄：O/0、I/l 抄错只会得到 401。
-  assert.match(created.hint, /复制令牌/);
-  assert.match(created.hint, /O\/0|I\/l/);
+  assert.equal(created.text, '仅显示一次，请立即复制');
+  assert.equal('hint' in created, false);
 
   const rotated = tokenPlainOnce({ token: 'i3mcp_new', mask: 'i3mc****ew', rotated: true });
-  assert.match(rotated.text, /轮换/);
+  assert.match(rotated.text, /已轮换/);
   assert.match(rotated.text, /旧令牌立即失效/);
+  assert.match(rotated.text, /仅显示一次/);
 
   assert.equal(tokenPlainOnce({}), null, '没有明文时不给出提示');
 });
 
-test('配置片段：headers 必须是键值对象（非数组），有明文时拼完整头，没有时用占位符', () => {
-  const withToken = JSON.parse(configSnippet({ endpoint: 'https://i3.example.com/mcp', token: 'i3mcp_abc' }));
-  assert.equal(withToken.mcpServers.jincheng.type, 'http');
-  assert.equal(withToken.mcpServers.jincheng.url, 'https://i3.example.com/mcp');
-  assert.equal(Array.isArray(withToken.mcpServers.jincheng.headers), false, 'WorkBuddy 运行时要求 headers 为键值对象而非数组');
-  assert.deepEqual(withToken.mcpServers.jincheng.headers, {
+test('配置片段：可用环境输出真实完整地址与对象格式 headers，待定环境返回空串', () => {
+  const localSnippet = JSON.parse(configSnippet({ endpoint: 'http://127.0.0.1:8080/mcp', token: 'i3mcp_abc' }));
+  assert.equal(localSnippet.mcpServers.jincheng.type, 'http');
+  assert.equal(localSnippet.mcpServers.jincheng.url, 'http://127.0.0.1:8080/mcp');
+  assert.equal(Array.isArray(localSnippet.mcpServers.jincheng.headers), false, 'WorkBuddy 运行时要求 headers 为键值对象而非数组');
+  assert.deepEqual(localSnippet.mcpServers.jincheng.headers, {
     Authorization: 'Bearer i3mcp_abc',
   });
 
-  const placeholder = JSON.parse(configSnippet({ endpoint: '', mcpPath: '/mcp' }));
-  assert.match(placeholder.mcpServers.jincheng.url, /I3_PUBLIC_URL/);
-  assert.ok(!/^https?:/i.test(placeholder.mcpServers.jincheng.url), '未配地址时片段里不得出现带 scheme 的地址');
-  assert.equal(Array.isArray(placeholder.mcpServers.jincheng.headers), false);
-  assert.equal(placeholder.mcpServers.jincheng.headers.Authorization, 'Bearer <MCP 访问令牌>');
-});
+  const testSnippet = JSON.parse(configSnippet({ endpoint: 'http://58.87.67.254:8080/mcp' }));
+  assert.equal(testSnippet.mcpServers.jincheng.url, 'http://58.87.67.254:8080/mcp');
+  assert.equal(testSnippet.mcpServers.jincheng.headers.Authorization, 'Bearer <MCP 访问令牌>');
 
-test('方向文案：WorkBuddy 主动连到锦程，且写明网络可达', () => {
-  assert.match(MCP_DIRECTION_NOTE, /WorkBuddy 主动连到锦程/);
-  assert.match(MCP_DIRECTION_NOTE, /出站/);
-  assert.match(MCP_DIRECTION_NOTE, /网络可达/);
-  assert.match(MCP_DIRECTION_NOTE, /不要求客户机开入向端口/);
-});
-
-test('客户端配置指引：点名 ~/.workbuddy/mcp.json、项目级 .mcp.json 区别与首次信任确认', () => {
-  assert.match(MCP_CLIENT_SETUP_NOTE, /~\/\.workbuddy\/mcp\.json/);
-  assert.match(MCP_CLIENT_SETUP_NOTE, /\.mcp\.json/);
-  assert.match(MCP_CLIENT_SETUP_NOTE, /连接器 → 自定义连接器 → MCP 服务管理/);
-  assert.match(MCP_CLIENT_SETUP_NOTE, /信任/);
+  const pendingSnippet = configSnippet({ endpoint: '' });
+  assert.equal(pendingSnippet, '', '未配置环境地址时不得输出无效占位符片段');
 });
 
 test('权限：生成/轮换/吊销只对签名 SA + 配置权限开放，读列表给 PA / SA', () => {
@@ -173,4 +174,22 @@ test('权限范围与最近推送项目展示：区分全项目、存量单项�
 
   const fixedSingle = tokenLastProjectState({ scope: 'project', proj: 'p1', projName: '悦府物业' });
   assert.equal(fixedSingle.text, '固定：悦府物业');
+});
+
+test('McpAccess.vue 精简文案与分环境交互不变量（#IL5RGN）', () => {
+  const vue = readSrc('components/McpAccess.vue');
+  // 去掉冗长解释与技术废话
+  assert.doesNotMatch(vue, /JSON-RPC 2\.0 over HTTP POST/);
+  assert.doesNotMatch(vue, /未配置对外地址/);
+  assert.doesNotMatch(vue, /I3_PUBLIC_URL/);
+  assert.doesNotMatch(vue, /不要照着屏幕抄/);
+  assert.doesNotMatch(vue, /不要求客户机开入向端口/);
+  assert.doesNotMatch(vue, /默认签发全项目令牌，明文只在生成那一刻出现一次/);
+  // 保留分环境切换、待定标示与核心操作锚点
+  assert.match(vue, /data-mcp-env-bar/);
+  assert.match(vue, /:data-mcp-env="env\.key"/);
+  assert.match(vue, /data-mcp-endpoint-pending/);
+  assert.match(vue, /data-mcp-snippet/);
+  assert.match(vue, /data-mcp-snippet-pending/);
+  assert.match(vue, /复制配置/);
 });
