@@ -305,25 +305,84 @@ export function buildPbcArchModel(view, pbcId, actorName) {
   for (const e of listOf(view && view.events && view.events.published)) {
     if (e && e.topic && !pubByTopic.has(e.topic)) pubByTopic.set(e.topic, e);
   }
+  const seenIn = new Set();
+  const pushIn = (row) => {
+    const t = String(row.topic || '').trim().toLowerCase();
+    const pk = String(row.producerKey || '').trim().toLowerCase();
+    const pn = String(row.producerName || '').trim().toLowerCase();
+    const keys = [
+      `${t}|k:${pk}`,
+      pk.includes('#') ? `${t}|t:${pk.slice(pk.lastIndexOf('#') + 1)}` : '',
+      pn && !pn.startsWith('未登记') ? `${t}|n:${pn}` : '',
+    ].filter(Boolean);
+    if (keys.some((k) => seenIn.has(k))) return;
+    for (const k of keys) seenIn.add(k);
+    eventsIn.push(row);
+  };
   for (const e of arch.subscriptions) {
     if (!e) continue;
     const prov = resolveProducer(e.topic);
     const pKey = prov ? prov.producerKey : '';
     const pName = prov ? (prov.producerName || pKey) : '未登记生产者（判不了）';
-    const row = {
+    const flow = listOf(project.eventFlows).find((f) => f && f.topic === e.topic
+      && (!localKey || !f.consumerKey || f.consumerKey === localKey)
+      && (!pKey || f.producerKey === pKey)) || null;
+    pushIn({
       id: `sub:${e.id || e.topic}`, direction: 'in',
-      topic: e.topic || '', name: e.name || e.topic || '未登记事件', event: e,
+      topic: e.topic || '', name: e.name || e.topic || '未登记事件', event: e, flow,
       producerName: pName, producerKey: pKey,
-      consumerName: pbcName, resolved: !!prov,
-    };
-    eventsIn.push(row);
+      consumerName: pbcName, consumerKey: localKey, resolved: !!prov,
+    });
+  }
+  // 补齐项目级订阅与事件流中以本 PBC 为消费方的条目（防止本单元 events.subscribed 为空时漏掉已解析订阅）。
+  for (const s of listOf(project.subscriptions)) {
+    if (!s || !s.topic) continue;
+    if (localKey && s.consumerKey && s.consumerKey !== localKey) continue;
+    if (!localKey && s.unit && unit && s.unit !== unit) continue;
+    if (s.producerKey && isSelfRef(s.producerKey)) continue;
+    const flow = listOf(project.eventFlows).find((f) => f && f.topic === s.topic
+      && (!s.producerKey || f.producerKey === s.producerKey)
+      && (!localKey || !f.consumerKey || f.consumerKey === localKey)) || null;
+    const pKey = s.producerKey || (flow && flow.producerKey) || '';
+    const pName = s.producerName || (flow && flow.producerName) || (pKey ? pickActorName(view, pKey, actorName) : '') || '未登记生产者（判不了）';
+    pushIn({
+      id: `sub-proj:${s.eventId || s.topic}:${pKey || pName}`, direction: 'in',
+      topic: s.topic, name: s.name || (flow && flow.name) || s.topic,
+      event: null, flow: flow || s,
+      producerName: pName, producerKey: pKey,
+      consumerName: pbcName, consumerKey: localKey, resolved: !!(s.resolved || pKey),
+    });
+  }
+  for (const f of listOf(project.eventFlows)) {
+    if (!f || !f.topic || !f.consumerKey) continue;
+    const matchesLocal = (localKey && f.consumerKey === localKey)
+      || (!localKey && f.consumerUnit && unit && f.consumerUnit === unit)
+      || isSelfRef(f.consumerKey);
+    if (!matchesLocal) continue;
+    if (f.producerKey && isSelfRef(f.producerKey)) continue;
+    const pKey = f.producerKey || '';
+    const pName = f.producerName || (pKey ? pickActorName(view, pKey, actorName) : '') || '未登记生产者（判不了）';
+    pushIn({
+      id: `sub-flow:${f.eventId || f.topic}:${pKey || pName}`, direction: 'in',
+      topic: f.topic, name: f.name || f.topic,
+      event: null, flow: f,
+      producerName: pName, producerKey: pKey,
+      consumerName: pbcName, consumerKey: localKey, resolved: !!pKey,
+    });
   }
   const outRows = [];
   const seenOut = new Set();
   const pushOut = (topic, consumerKey, consumerName, flow) => {
-    const dedupe = `${topic}|${consumerKey || consumerName}`;
-    if (seenOut.has(dedupe)) return;
-    seenOut.add(dedupe);
+    const t = String(topic || '').trim().toLowerCase();
+    const ck = String(consumerKey || '').trim().toLowerCase();
+    const cn = String(consumerName || '').trim().toLowerCase();
+    const keys = [
+      `${t}|k:${ck || cn}`,
+      ck.includes('#') ? `${t}|t:${ck.slice(ck.lastIndexOf('#') + 1)}` : '',
+      cn && !cn.startsWith('未登记') ? `${t}|n:${cn}` : '',
+    ].filter(Boolean);
+    if (keys.some((k) => seenOut.has(k))) return;
+    for (const k of keys) seenOut.add(k);
     const cKey = consumerKey || '';
     const cName = consumerName || cKey || '未登记消费方';
     const localEvent = pubByTopic.get(topic) || null;
@@ -356,6 +415,11 @@ export function buildPbcArchModel(view, pbcId, actorName) {
         const cName = pickActorName(view, c, actorName) || c;
         pushOut(pub.topic, c, cName, null);
       }
+    }
+    for (const c of listOf(pub.consumers)) {
+      if (!c || isSelfRef(c) || c === pbc.id) continue;
+      const cName = pickActorName(view, c, actorName) || c;
+      pushOut(pub.topic, c, cName, null);
     }
   }
   const callerList = [...callers.values()].sort((a, b) => (a.kind === 'unknown') - (b.kind === 'unknown'));
@@ -815,5 +879,204 @@ export function layoutPbcArch(model) {
     pbcName: model.pbcName,
     known: model.known,
     edgeCount: laidEdges.length,
+  };
+}
+
+// ---------- 选中节点对应的全部接口与事件明细（纯函数，与画布节点/连线 100% 对齐） ----------
+
+function isUnknownText(s) {
+  const t = String(s || '').trim().toLowerCase();
+  return !t || t.startsWith('未登记') || t.startsWith('unknown:') || t === 'unknown';
+}
+
+function addNormalizedTokens(set, raw) {
+  const s = String(raw || '').trim();
+  if (!s || isUnknownText(s)) return;
+  const low = s.toLowerCase();
+  set.add(low);
+  if (low.startsWith('caller:')) {
+    const rest = low.slice(7).trim();
+    if (rest && !isUnknownText(rest)) set.add(rest);
+  }
+  if (low.includes('#')) {
+    const idx = low.lastIndexOf('#');
+    const head = low.slice(0, idx).trim();
+    const tail = low.slice(idx + 1).trim();
+    if (head && !isUnknownText(head)) set.add(head);
+    if (tail && !isUnknownText(tail)) set.add(tail);
+  }
+}
+
+function buildNodeTokenSet(node) {
+  const set = new Set();
+  if (!node || node.kind === 'unknown') return set;
+  addNormalizedTokens(set, node.key);
+  addNormalizedTokens(set, node.name);
+  for (const id of listOf(node.ids)) addNormalizedTokens(set, id);
+  return set;
+}
+
+function peerTokensOfEvent(row) {
+  const set = new Set();
+  if (!row) return set;
+  const flow = row.flow || {};
+  const ev = row.event || {};
+  if (row.direction === 'out') {
+    for (const v of [row.consumerKey, row.consumerName, flow.consumerKey, flow.consumerId, flow.consumerUnit, flow.consumerName]) {
+      addNormalizedTokens(set, v);
+    }
+  } else {
+    for (const v of [row.producerKey, row.producerName, ev.producerPbcId, ev.producerComponentId, flow.producerKey, flow.producerId, flow.producerUnit, flow.producerName]) {
+      addNormalizedTokens(set, v);
+    }
+  }
+  return set;
+}
+
+function eventMatchesNode(row, node, nodeTokens) {
+  if (!row || !node) return false;
+  if (node.kind === 'unknown') {
+    if (row.direction === 'in') return !row.resolved || isUnknownText(row.producerKey || row.producerName);
+    return isUnknownText(row.consumerKey || row.consumerName);
+  }
+  if (!nodeTokens.size) return false;
+  const peerTokens = peerTokensOfEvent(row);
+  for (const t of peerTokens) {
+    if (nodeTokens.has(t)) return true;
+  }
+  return false;
+}
+
+function compareByIdThenLabel(a, b) {
+  const ai = String(a.apiId || a.eventId || '');
+  const bi = String(b.apiId || b.eventId || '');
+  if (ai && bi && ai !== bi) return ai.localeCompare(bi, undefined, { numeric: true });
+  if (ai && !bi) return -1;
+  if (!ai && bi) return 1;
+  return String(a.name || a.path || a.topic || '').localeCompare(String(b.name || b.path || b.topic || ''));
+}
+
+// selectPbcArchNodeDetails 根据选中的画布节点键（'caller:<key>' 或 'ext:<key>'）
+// 返回该节点的类型元数据、关联全部接口列表及关联全部事件列表。
+export function selectPbcArchNodeDetails(layout, nodeKey) {
+  if (!layout || !nodeKey) return null;
+  const rawKey = String(nodeKey).trim();
+  const idx = rawKey.indexOf(':');
+  if (idx <= 0) return null;
+  const groupKind = rawKey.slice(0, idx);
+  const id = rawKey.slice(idx + 1);
+  if (!id) return null;
+
+  let node = null;
+  let typeLabel = '';
+  let category = '';
+
+  if (groupKind === 'caller') {
+    node = listOf(layout.northNodes).find((n) => n && n.key === id) || null;
+    if (!node) return null;
+    typeLabel = node.kind === 'unknown' ? '未登记调用方（判不了）' : '调用端 / 角色（南北向）';
+    category = 'north';
+  } else if (groupKind === 'ext') {
+    const west = listOf(layout.westNodes).find((n) => n && n.key === id) || null;
+    const east = west ? null : (listOf(layout.eastNodes).find((n) => n && n.key === id) || null);
+    node = west || east;
+    if (!node) return null;
+    if (node.kind === 'unknown') {
+      typeLabel = '未登记（判不了）';
+      category = 'unknown';
+    } else if (node.kind === 'system') {
+      typeLabel = '外部系统（东西向集成）';
+      category = 'system';
+    } else if (west) {
+      typeLabel = '调用方 PBC（东西向入）';
+      category = 'west';
+    } else {
+      typeLabel = '下游依赖（东西向出）';
+      category = 'east';
+    }
+  } else {
+    return null;
+  }
+
+  // 1) 关联全部接口：直接对齐画布 edges，不因顶部筛选开关而丢失真实契约。
+  const apis = [];
+  const seenApi = new Set();
+  for (const e of listOf(layout.edges)) {
+    if (!e || e.kind === 'event-in' || e.kind === 'event-out') continue;
+    const hit = groupKind === 'caller'
+      ? (e.kind === 'north' && e.fromKey === id)
+      : (e.kind !== 'north' && (e.fromKey === id || e.toKey === id));
+    if (!hit) continue;
+    const apiObj = e.api || null;
+    const depObj = e.dep || null;
+    const directionKind = e.kind === 'north' ? 'north' : (e.kind === 'outbound' ? 'east-out' : 'east-in');
+    const directionLabel = e.kind === 'north' ? '南北向' : (e.kind === 'outbound' ? '东西向出' : '东西向入');
+    const apiId = e.apiId || (apiObj && apiObj.id) || (depObj && depObj.apiId) || '';
+    const method = e.method || (apiObj && apiObj.method) || (depObj && depObj.method) || '';
+    const path = e.path || (apiObj && apiObj.path) || (depObj && depObj.path) || '';
+    const name = (apiObj && apiObj.name) || e.label || path || apiId || '未登记接口';
+    const dedupeKey = `${directionKind}|${apiId || `${method} ${path}` || name}`;
+    if (seenApi.has(dedupeKey)) continue;
+    seenApi.add(dedupeKey);
+    apis.push({
+      id: e.id,
+      apiId,
+      name,
+      method,
+      path,
+      directionKind,
+      directionLabel,
+      fromName: e.fromName || '',
+      toName: e.toName || '',
+      api: apiObj,
+      dep: depObj,
+      edge: e,
+    });
+  }
+  apis.sort(compareByIdThenLabel);
+
+  // 2) 关联全部事件：覆盖本 PBC 发布的事件与本 PBC 订阅的事件。
+  const nodeTokens = buildNodeTokenSet(node);
+  const evContainer = layout.events || {};
+  const allEventRows = [...listOf(evContainer.outbound), ...listOf(evContainer.inbound)];
+  const events = [];
+  const seenEv = new Set();
+  for (const row of allEventRows) {
+    if (!eventMatchesNode(row, node, nodeTokens)) continue;
+    const dedupeKey = `${row.direction}|${row.topic || ''}|${row.producerKey || row.producerName || ''}|${row.consumerKey || row.consumerName || ''}`;
+    if (seenEv.has(dedupeKey)) continue;
+    seenEv.add(dedupeKey);
+    const evObj = row.event || null;
+    const flowObj = row.flow || null;
+    const producerName = row.producerName || (flowObj && flowObj.producerName) || '未登记';
+    const consumerName = row.consumerName || (flowObj && flowObj.consumerName) || '未登记';
+    events.push({
+      id: row.id,
+      eventId: (evObj && evObj.id) || (flowObj && flowObj.eventId) || '',
+      direction: row.direction === 'out' ? 'out' : 'in',
+      directionLabel: row.direction === 'out' ? '发布' : '订阅',
+      name: row.name || row.topic || '未登记事件',
+      topic: row.topic || '',
+      producerName,
+      consumerName,
+      flowText: `${producerName} → ${consumerName}`,
+      event: evObj,
+      flow: flowObj,
+      row,
+    });
+  }
+  events.sort(compareByIdThenLabel);
+
+  return {
+    nodeKey: rawKey,
+    groupKind,
+    id,
+    name: node.name || id,
+    kind: node.kind || '',
+    side: node.side || '',
+    category,
+    typeLabel,
+    apis,
+    events,
   };
 }
