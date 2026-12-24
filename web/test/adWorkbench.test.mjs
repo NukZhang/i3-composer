@@ -151,6 +151,10 @@ test('domainModel 区分聚合内关系、领域事件与跨聚合 ID 引用，�
   assert.equal(refs[0].toLabel, 'Order');
   assert.ok(filterDomainEdges(m.edges, 'event').some((e) => e.label === '发布'));
   assert.ok(filterDomainEdges(m.edges, 'internal').some((e) => e.label === '包含'));
+  const cmdEdge = m.edges.find((e) => e.record && e.record.kind === 'command');
+  assert.ok(cmdEdge, '应包含命令边');
+  assert.equal(cmdEdge.from, 'CMD-001', '命令边起点应为命令本身（输入动作指向聚合根）');
+  assert.equal(cmdEdge.to, 'AGG-001#root', '命令边终点应为聚合根');
   assert.equal(filterDomainEdges(m.edges, 'all').length, m.edges.length);
 });
 

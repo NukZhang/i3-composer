@@ -246,8 +246,9 @@ export function domainModel(view, pbcId) {
         key: okey, id: c.id || '', label: c.name || c.id || '命令', sub: '命令',
         type: 'command', aggregateKey, record: c,
       });
+      // 命令是外部输入动作，箭头方向应从命令指向聚合根，而非由聚合根反向指向命令。
       edges.push({
-        from: root.key, to: okey, label: '命令', kind: 'internal', aggregateKey,
+        from: okey, to: root.key, label: '触发', kind: 'internal', aggregateKey,
         record: { kind: 'command', aggregate: agg, item: c },
       });
     });

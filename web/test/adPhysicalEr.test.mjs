@@ -12,6 +12,7 @@ import { icon } from '../src/icons.js';
 import * as adSequence from '../src/adSequence.js';
 import * as adErRouter from '../src/adErRouter.js';
 import * as adDesign from '../src/adDesign.js';
+import * as adDomainFlow from '../src/adDomainFlow.js';
 import * as adWorkbench from '../src/adWorkbench.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -424,6 +425,7 @@ test('PBCADPanel 物理模型页签：展示中文表名 + 英文表名，点击
     '../adSequence.js': adSequence,
     '../adErRouter.js': adErRouter,
     '../adDesign.js': adDesign,
+    '../adDomainFlow.js': adDomainFlow,
     '../adWorkbench.js': adWorkbench,
   });
 
