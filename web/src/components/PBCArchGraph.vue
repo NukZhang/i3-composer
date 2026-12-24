@@ -75,14 +75,15 @@ const activeEdgeData = computed(() => {
   return null;
 });
 
-// 切换项目 / PBC 单元 / 版本时自动清空选中态，避免残留旧选中项。
+// 切换项目 / PBC 单元 / 版本时自动清空选中态，避免残留旧选中项；
+// 使用字符串键避免同单元/同版本 SSE 刷新替换 view 引用时误清空当前选中态。
 watch(
   () => [
-    props.pbcId,
-    props.view && props.view.unit,
-    props.view && props.view.version,
-    props.view && props.view.etag,
-  ],
+    props.pbcId || '',
+    (props.view && props.view.unit) || '',
+    (props.view && props.view.version) || '',
+    (props.view && props.view.etag) || '',
+  ].join('|'),
   () => {
     pinnedNodeKey.value = '';
     hoveredNodeKey.value = '';
