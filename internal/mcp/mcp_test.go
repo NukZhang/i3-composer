@@ -439,3 +439,212 @@ func TestGetBRDTemplateAndCheckBRDTemplate(t *testing.T) {
 		t.Fatalf("应标记 isError=true：%v", out["result"])
 	}
 }
+
+func TestZeroIDProjectNameMatchingAndListMetadata(t *testing.T) {
+	svc := &fakeService{
+		versions: []VersionSummary{
+			{V: "v0.1", St: "superseded", Words: 50, External: &ExternalRef{Source: "mcp", ID: "ginspace-park", Version: "1.0.0"}},
+			{V: "v0.2", St: "draft", Words: 120, External: &ExternalRef{Source: "mcp", ID: "ginspace-park", Version: "1.0.1"}},
+		},
+		text: VersionText{V: "v0.2", St: "draft", Text: "# GinSpace"},
+	}
+	s := newServer(svc)
+	scope := Scope{
+		TokenID:     "mt01",
+		Project:     "p7e69",
+		ProjectName: "GinSpace（锦域）园区版-WorkBuddy接入",
+		BRDPageURL:  "http://127.0.0.1:8080/?view=brd&project=p7e69",
+	}
+
+	// 1) tools/list 中 project/projectName 不应出现在 required，方便客户零 ID 调用。
+	for _, tool := range ToolDefinitions() {
+		name := tool["name"].(string)
+		if name == ToolListBRDVersions || name == ToolGetBRDVersion || name == ToolSubmitBRDDraft {
+			schema := tool["inputSchema"].(map[string]any)
+			props := schema["properties"].(map[string]any)
+			if _, ok := props["projectName"]; !ok {
+				t.Fatalf("%s 应声明可选字段 projectName", name)
+			}
+			for _, req := range schema["required"].([]string) {
+				if req == "project" || req == "projectName" {
+					t.Fatalf("%s 不应把 %s 设为必填", name, req)
+				}
+			}
+		}
+	}
+
+	// 2) 无参 list_brd_versions：自动绑项目并返回 projectId / projectName / latest* / brdPageUrl。
+	rec, out := call(t, s, 1, MethodToolsCall, map[string]any{
+		"name": ToolListBRDVersions, "arguments": map[string]any{},
+	}, scope)
+	if rec.Code != http.StatusOK || out["error"] != nil {
+		t.Fatalf("无参 list_brd_versions 应成功：%d %v", rec.Code, out)
+	}
+	listText := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var listResp map[string]any
+	if err := json.Unmarshal([]byte(listText), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if listResp["projectId"] != "p7e69" || listResp["projectName"] != scope.ProjectName ||
+		listResp["latestVersion"] != "v0.2" || listResp["latestExternalId"] != "ginspace-park" ||
+		listResp["latestExternalVersion"] != "1.0.1" || listResp["brdPageUrl"] != scope.BRDPageURL {
+		t.Fatalf("list_brd_versions 回执元数据不完整：%v", listResp)
+	}
+
+	// 3) 传页面可见项目名称（含书名号、空格或简称）均可自动解析到绑定项目 ID。
+	for _, args := range []map[string]any{
+		{"project": "GinSpace（锦域）园区版-WorkBuddy接入", "text": "# 1"},
+		{"project": "《GinSpace(锦域)园区版-WorkBuddy接入》", "text": "# 2"},
+		{"project": "  GinSpace 园区版  ", "text": "# 3"},
+		{"projectName": "GinSpace（锦域）园区版", "text": "# 4"},
+		{"text": "# 5"}, // 完全省略 project 与 projectName
+	} {
+		svc.got = DraftInput{}
+		rec, out = call(t, s, 2, MethodToolsCall, map[string]any{
+			"name": ToolSubmitBRDDraft, "arguments": args,
+		}, scope)
+		if rec.Code != http.StatusOK || out["error"] != nil {
+			t.Fatalf("参数 %v 应自动解析成功，实际 %d %v", args, rec.Code, out)
+		}
+		if svc.got.Project != "p7e69" {
+			t.Fatalf("参数 %v 应解析为 p7e69，实际 %q", args, svc.got.Project)
+		}
+		txt := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !strings.Contains(txt, scope.ProjectName) || !strings.Contains(txt, scope.BRDPageURL) {
+			t.Fatalf("submit 回执应带回 projectName 与 brdPageUrl：%s", txt)
+		}
+	}
+
+	// 4) 传不匹配的项目名或跨项目 ID：返回 403 + 明确人话告知实际绑定项目名，绝不落写。
+	for _, badArgs := range []map[string]any{
+		{"project": "不存在的测试项目", "text": "# x"},
+		{"projectName": "GinSpace 平台版", "text": "# x"},
+		{"project": "p9999", "text": "# x"},
+		{"project": "园区", "text": "# x"},
+	} {
+		svc.got = DraftInput{}
+		rec, out = call(t, s, 3, MethodToolsCall, map[string]any{
+			"name": ToolSubmitBRDDraft, "arguments": badArgs,
+		}, scope)
+		if rec.Code != http.StatusForbidden || errCode(t, out) != CodeForbidden {
+			t.Fatalf("不匹配项目 %v 应返回 403 / %d，实际 %d %v", badArgs, CodeForbidden, rec.Code, out)
+		}
+		msg := out["error"].(map[string]any)["message"].(string)
+		if !strings.Contains(msg, scope.ProjectName) {
+			t.Fatalf("拦截提示应包含当前实际绑定项目名 %q，实际：%q", scope.ProjectName, msg)
+		}
+		if svc.got.Text != "" {
+			t.Fatalf("被拦截的请求不得调用服务层：%+v", svc.got)
+		}
+	}
+}
+
+func TestAdversarialProjectNameMatchingAndLooksLikeID(t *testing.T) {
+	// P1-3：looksLikeProjectID 覆盖 newID("p") 全字母 hex、数字 ID、显式前缀 ID，且不误伤英文项目名简称。
+	for _, idLike := range []string{"p1", "p9999", "p7e69", "pface", "pfeed", "pcafe", "pbeef", "pdead", "p-mcp-b", "p_zero_1"} {
+		if !looksLikeProjectID(normalizeProjectLabel(idLike)) {
+			t.Fatalf("应识别 %q 为项目 ID 形态", idLike)
+		}
+	}
+	for _, notID := range []string{"Portal-2026", "park-v2", "pay-2026", "GinSpace", "p"} {
+		if looksLikeProjectID(normalizeProjectLabel(notID)) {
+			t.Fatalf("不应把正常名称 %q 误判为项目 ID", notID)
+		}
+	}
+
+	// P1-1 & P1-2 & P1-3：覆盖盲审全部 27+ 组正反向对抗用例。
+	const ginActual = "GinSpace（锦域）园区版-WorkBuddy接入"
+	cases := []struct {
+		name   string
+		input  string
+		actual string
+		want   bool
+	}{
+		// 必须通过
+		{"完整名精确匹配", ginActual, ginActual, true},
+		{"带书名号与半角括号", "《GinSpace(锦域)园区版-WorkBuddy接入》", ginActual, true},
+		{"去尾部接入后缀主干", "GinSpace（锦域）园区版", ginActual, true},
+		{"去括号别名与尾缀简称", "GinSpace 园区版", ginActual, true},
+		{"英文项目简称不被误判ID", "Portal-2026", "Portal-2026 园区版", true},
+		{"短中文完整精确匹配", "智慧园区管理平台", "智慧园区管理平台", true},
+		// 必须拒绝（共享品牌/公共后缀/通用词/跨词边界/倒序/重复词/兄弟项目/全字母hex ID）
+		{"共享品牌前缀 GinSpace", "GinSpace", ginActual, false},
+		{"共享后缀 WorkBuddy", "WorkBuddy", ginActual, false},
+		{"共享后缀 WorkBuddy接入", "WorkBuddy接入", ginActual, false},
+		{"跳过区分词拼后缀", "GinSpace WorkBuddy", ginActual, false},
+		{"仅品牌+别名不含版本", "GinSpace（锦域）", ginActual, false},
+		{"通用后缀 管理平台", "管理平台", "智慧园区管理平台", false},
+		{"跳跃通用双词 智慧 平台", "智慧 平台", "智慧园区管理平台", false},
+		{"跨词边界子串 space锦域园", "space锦域园", ginActual, false},
+		{"倒序词串", "接入 园区版 GinSpace", ginActual, false},
+		{"重复短词 园区×4", "园区 园区 园区 园区", ginActual, false},
+		{"重复单字 版×8", "版 版 版 版 版 版 版 版", ginActual, false},
+		{"重复字母 a×8", "a a a a a a a a", ginActual, false},
+		{"重复词 平台×2", "平台 平台", "智慧园区管理平台", false},
+		{"兄弟项目 供热版全称", "GinSpace（锦域）供热版", ginActual, false},
+		{"兄弟项目 供热版简称", "GinSpace 供热版", ginActual, false},
+		{"全字母 hex ID pface", "pface", "DeepFace Studio", false},
+		{"全字母 hex ID pfeed", "pfeed", "AppFeed", false},
+		{"全字母 hex ID pcafe", "pcafe", "ShopCafe", false},
+		{"全字母 hex ID pbeef", "pbeef", "TopBeef Market", false},
+		{"单字或短词", "园区", ginActual, false},
+		{"空书名号", "《》", ginActual, false},
+	}
+	for _, tc := range cases {
+		if got := projectNameMatches(tc.input, tc.actual); got != tc.want {
+			t.Fatalf("[%s] projectNameMatches(%q, %q) = %v, want %v", tc.name, tc.input, tc.actual, got, tc.want)
+		}
+	}
+}
+
+func TestUnboundScopeConflictAndMCPExternalPriority(t *testing.T) {
+	// P2-1：无绑定范围（scope.Project==""）且 project 与 projectName 冲突时必须返回 -32602，不静默丢弃。
+	svc := &fakeService{
+		versions: []VersionSummary{
+			{V: "v0.1", St: "superseded", Words: 40, External: &ExternalRef{Source: "mcp", ID: "mcp-doc-1", Version: "1.0.2"}},
+			{V: "v0.2", St: "draft", Words: 90, External: &ExternalRef{Source: "cx01", ID: "feishu-doc-99", Version: "rev-88"}},
+		},
+	}
+	s := newServer(svc)
+	_, out := call(t, s, 1, MethodToolsCall, map[string]any{
+		"name":      ToolListBRDVersions,
+		"arguments": map[string]any{"project": "p1", "projectName": "p2"},
+	}, Scope{})
+	if code := errCode(t, out); code != CodeInvalidParams {
+		t.Fatalf("无绑定范围下 project 与 projectName 冲突应返回 -32602，实际 %d (%v)", code, out)
+	}
+
+	// P2-2：list_brd_versions 提取 latestExternal* 时优先取 source=="mcp"，不被其它连接器（如 cx01）误导。
+	rec, out := call(t, s, 2, MethodToolsCall, map[string]any{
+		"name":      ToolListBRDVersions,
+		"arguments": map[string]any{},
+	}, Scope{TokenID: "mt01", Project: "p1", ProjectName: "测试项目"})
+	if rec.Code != http.StatusOK || out["error"] != nil {
+		t.Fatalf("list 应成功：%d %v", rec.Code, out)
+	}
+	txt := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var listResp map[string]any
+	if err := json.Unmarshal([]byte(txt), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if listResp["latestExternalId"] != "mcp-doc-1" || listResp["latestExternalVersion"] != "1.0.2" {
+		t.Fatalf("应优先选取 mcp 外部版本而非 cx01，实际：%v", listResp)
+	}
+
+	// 仅存在非 mcp 连接器外部记录时，latestExternal* 应留空不误导。
+	svc.versions = []VersionSummary{
+		{V: "v0.1", St: "draft", Words: 90, External: &ExternalRef{Source: "cx01", ID: "feishu-doc-99", Version: "rev-88"}},
+	}
+	_, out = call(t, s, 3, MethodToolsCall, map[string]any{
+		"name":      ToolListBRDVersions,
+		"arguments": map[string]any{},
+	}, Scope{TokenID: "mt01", Project: "p1", ProjectName: "测试项目"})
+	txt = out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var listOnlyOther map[string]any
+	if err := json.Unmarshal([]byte(txt), &listOnlyOther); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasID := listOnlyOther["latestExternalId"]; hasID {
+		t.Fatalf("仅存在非 mcp 来源时不应返回 latestExternalId：%v", listOnlyOther)
+	}
+}

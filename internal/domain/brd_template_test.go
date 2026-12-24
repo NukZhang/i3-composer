@@ -32,6 +32,21 @@ func TestBRDStandardTemplateParsesCleanly(t *testing.T) {
 	if got := BlockingDesignIssues(ValidateADDesignStage(ADDesignStageA, contract)); len(got) != 0 {
 		t.Fatalf("标准模板阶段 A 不应有阻断项：%+v", got)
 	}
+	// 对齐 pbc-ddd-architect 1.1.1：模板注释须明确单一产品级 EBC、GinCode PBC 规模红线与跨模块事件可靠性引导。
+	for _, want := range []string{
+		"单一产品级 EBC",
+		"范围外",
+		"推荐 1–4 个 PBC",
+		"第 5 个",
+		"≥6 个",
+		"单 PBC 纯同步调用",
+		"多 PBC 场景",
+		"死信",
+	} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("标准模板应包含 1.1.1 规范引导 %q", want)
+		}
+	}
 }
 
 func TestAnalyzeBRDTemplateReportsMissingSections(t *testing.T) {

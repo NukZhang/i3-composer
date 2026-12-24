@@ -188,7 +188,7 @@ watch([canRead, () => (proj.value ? proj.value.id : '')], load, { immediate: tru
       </div>
 
       <div class="small muted" style="margin-top: 8px" data-mcp-scope>
-        一个令牌只对签发它的项目有效；跨项目调用返回 403。令牌吊销后立即失效，客户端会收到 401，
+        一个令牌只对签发它的项目有效；配置完成后在 WorkBuddy 中直接说「把文档整理成标准 BRD 推到锦程」或按项目名称与业务域名称指示即可，无需记忆项目 ID 与内部接口参数（跨项目或项目名不匹配自动拦截并返回 403）。令牌吊销后立即失效，客户端会收到 401，
         需要在这里重新生成并更新客户机的 <span class="mono">~/.workbuddy/mcp.json</span>。
         工具：<span class="mono">list_brd_versions</span> / <span class="mono">get_brd_version</span> /
         <span class="mono">get_brd_template</span> / <span class="mono">check_brd_template</span> /

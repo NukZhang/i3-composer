@@ -913,3 +913,236 @@ func TestMCPGetAndCheckBRDTemplate(t *testing.T) {
 	}
 }
 
+func TestMCPZeroIDAndVisibleProjectNameFlow(t *testing.T) {
+	h := newHarness(t)
+	h.bff.PublicURL = "http://127.0.0.1:8080"
+	const projID = "p-zero-id"
+	const projName = "GinSpace（锦域）园区版-WorkBuddy接入"
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA",
+		map[string]any{"id": projID, "name": projName}); err != nil {
+		t.Fatal(err)
+	}
+	_, token, _ := issueMCPToken(t, h, projID)
+	c := mcpClient{t: t, h: h, token: token}
+
+	// 1) 无参 list_brd_versions：自动识别绑定项目名称与页面直达链接。
+	txt, isErr := toolText(t, resultOf(t, c, mcp.ToolListBRDVersions, map[string]any{}))
+	if isErr {
+		t.Fatalf("无参 list_brd_versions 应成功：%s", txt)
+	}
+	var list0 map[string]any
+	if err := json.Unmarshal([]byte(txt), &list0); err != nil {
+		t.Fatal(err)
+	}
+	if list0["projectId"] != projID || list0["projectName"] != projName {
+		t.Fatalf("无参 list 应返回 projectId 与 projectName：%v", list0)
+	}
+	if list0["brdPageUrl"] != "http://127.0.0.1:8080/?view=brd&project="+projID {
+		t.Fatalf("brdPageUrl 不对：%v", list0["brdPageUrl"])
+	}
+
+	// 2) 省略 project 提交标准模板 BRD：回执自带 projectName、templateCheck（零告警+锁定 PBC）与 brdPageUrl。
+	stdMD := domain.BRDStandardTemplateMarkdown(projName)
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{
+		"text":            stdMD,
+		"externalId":      "ginspace-park-brd",
+		"externalVersion": "1.0.0",
+	}))
+	if isErr {
+		t.Fatalf("省略 project 提交应成功：%s", txt)
+	}
+	var receipt mcp.DraftResult
+	if err := json.Unmarshal([]byte(txt), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Project != projID || receipt.ProjectName != projName || receipt.V != "v0.1" {
+		t.Fatalf("提交回执项目信息不对：%+v", receipt)
+	}
+	if receipt.BRDPageURL != "http://127.0.0.1:8080/?view=brd&project="+projID {
+		t.Fatalf("提交回执缺 brdPageUrl：%+v", receipt)
+	}
+	if receipt.TemplateCheck == nil || !receipt.TemplateCheck.Ready || !receipt.TemplateCheck.Complete ||
+		!receipt.TemplateCheck.PBCLocked || receipt.TemplateCheck.IssueCount != 0 ||
+		receipt.TemplateCheck.Counts.PBCBoundaries != 2 {
+		t.Fatalf("提交回执应携带零告警 templateCheck 摘要：%+v", receipt.TemplateCheck)
+	}
+
+	// 3) 再次无参 list_brd_versions：应带回 latestVersion、latestExternalId、latestExternalVersion。
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolListBRDVersions, map[string]any{}))
+	if isErr {
+		t.Fatalf("再次 list 应成功：%s", txt)
+	}
+	var list1 map[string]any
+	if err := json.Unmarshal([]byte(txt), &list1); err != nil {
+		t.Fatal(err)
+	}
+	if list1["latestVersion"] != "v0.1" || list1["latestExternalId"] != "ginspace-park-brd" ||
+		list1["latestExternalVersion"] != "1.0.0" {
+		t.Fatalf("list 应返回最新外部版本信息便于自动递增：%v", list1)
+	}
+
+	// 4) 传页面可见项目名称（含合理简称）提交新版本与读取版本均应成功。
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{
+		"project":         "GinSpace 园区版",
+		"text":            stdMD,
+		"externalId":      "ginspace-park-brd",
+		"externalVersion": "1.0.1",
+	}))
+	if isErr {
+		t.Fatalf("按页面可见项目名提交应成功：%s", txt)
+	}
+	var receipt2 mcp.DraftResult
+	if err := json.Unmarshal([]byte(txt), &receipt2); err != nil {
+		t.Fatal(err)
+	}
+	if receipt2.V != "v0.2" || receipt2.Unchanged {
+		t.Fatalf("新版本应为 v0.2：%+v", receipt2)
+	}
+
+	// 无参读取版本正文也应成功。
+	gotText, isErr := toolText(t, resultOf(t, c, mcp.ToolGetBRDVersion, map[string]any{"version": "v0.2"}))
+	if isErr || !strings.Contains(gotText, projName) {
+		t.Fatalf("省略 project 读取版本应成功：isErr=%v", isErr)
+	}
+
+	// 5) 传不匹配的错误项目名称：返回 403，提示实际绑定项目名，且不写任何事实。
+	unitsBefore := len(ledgerFacts(t, h, unitsLog))
+	resp, out := c.call(mcp.ToolSubmitBRDDraft, map[string]any{
+		"projectName": "不存在的测试项目",
+		"text":        stdMD,
+	})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("不匹配项目名称应 403，实际 %d %v", resp.StatusCode, out)
+	}
+	errMsg := out["error"].(map[string]any)["message"].(string)
+	if !strings.Contains(errMsg, projName) || !strings.Contains(errMsg, "不存在的测试项目") {
+		t.Fatalf("403 提示应同时点名实际绑定项目名与误填名：%q", errMsg)
+	}
+	if got := len(ledgerFacts(t, h, unitsLog)); got != unitsBefore {
+		t.Fatalf("项目名不匹配被拦截时不得落账：%d → %d", unitsBefore, got)
+	}
+}
+
+func TestMCPAdversarialGuardsIdempotencyAndURLBoundary(t *testing.T) {
+	h := newHarness(t)
+	// 1) 真实 HTTP 对抗：绑定 DeepFace Studio (p7e69)，存在兄弟项目 pface（全字母 hex ID），
+	//    传入 project="pface" 必须返回 403 且绝不落账。
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA",
+		map[string]any{"id": "p7e69", "name": "DeepFace Studio"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA",
+		map[string]any{"id": "pface", "name": "另一个人脸项目"}); err != nil {
+		t.Fatal(err)
+	}
+	_, tokDeep, _ := issueMCPToken(t, h, "p7e69")
+	cDeep := mcpClient{t: t, h: h, token: tokDeep}
+	unitsBefore := len(ledgerFacts(t, h, unitsLog))
+	resp, out := cDeep.call(mcp.ToolSubmitBRDDraft, map[string]any{
+		"project": "pface", "text": "# 跨项目 hex ID 越权",
+	})
+	if resp.StatusCode != http.StatusForbidden || out["error"].(map[string]any)["code"].(float64) != mcp.CodeForbidden {
+		t.Fatalf("全字母 hex 跨项目 ID pface 必须返回 403 / -32002，实际 %d %v", resp.StatusCode, out)
+	}
+	if len(ledgerFacts(t, h, unitsLog)) != unitsBefore {
+		t.Fatal("pface 越权请求不得落账")
+	}
+
+	// 2) 英文简称 Portal-2026 不被误判为 ID，可合法匹配「Portal-2026 园区版」；
+	//    且未配 I3_PUBLIC_URL 时 brdPageUrl 为相对路径，特殊字符项目 ID 须正确转义。
+	const specialID = "p-adv&1=2 #x"
+	const portalName = "Portal-2026 园区版"
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA",
+		map[string]any{"id": specialID, "name": portalName}); err != nil {
+		t.Fatal(err)
+	}
+	_, tokPortal, _ := issueMCPToken(t, h, specialID)
+	cPortal := mcpClient{t: t, h: h, token: tokPortal}
+	stdMD := domain.BRDStandardTemplateMarkdown(portalName)
+
+	txt, isErr := toolText(t, resultOf(t, cPortal, mcp.ToolSubmitBRDDraft, map[string]any{
+		"projectName": "Portal-2026", "text": stdMD,
+		"externalId": "portal-brd", "externalVersion": "1.0.0",
+	}))
+	if isErr {
+		t.Fatalf("Portal-2026 简称应匹配成功：%s", txt)
+	}
+	var r1 mcp.DraftResult
+	if err := json.Unmarshal([]byte(txt), &r1); err != nil {
+		t.Fatal(err)
+	}
+	wantURL := "/?view=brd&project=p-adv%261%3D2+%23x"
+	if r1.BRDPageURL != wantURL {
+		t.Fatalf("未配 I3_PUBLIC_URL 时 brdPageUrl 应为正确转义的相对路径 %q，实际 %q", wantURL, r1.BRDPageURL)
+	}
+
+	// 3) 幂等命中（unchanged: true）时回执同样须包含 projectName、templateCheck 与 brdPageUrl。
+	txtDup, isErr := toolText(t, resultOf(t, cPortal, mcp.ToolSubmitBRDDraft, map[string]any{
+		"text": stdMD, "externalId": "portal-brd", "externalVersion": "1.0.0",
+	}))
+	if isErr {
+		t.Fatalf("幂等重复提交应成功返回已有版本：%s", txtDup)
+	}
+	var rDup mcp.DraftResult
+	if err := json.Unmarshal([]byte(txtDup), &rDup); err != nil {
+		t.Fatal(err)
+	}
+	if !rDup.Unchanged || rDup.V != "v0.1" || rDup.ProjectName != portalName || rDup.BRDPageURL != wantURL {
+		t.Fatalf("幂等回执元数据不完整：%+v", rDup)
+	}
+	if rDup.TemplateCheck == nil || !rDup.TemplateCheck.Ready || !rDup.TemplateCheck.Complete ||
+		!rDup.TemplateCheck.PBCLocked || rDup.TemplateCheck.IssueCount != 0 {
+		t.Fatalf("幂等回执缺零告警 templateCheck：%+v", rDup.TemplateCheck)
+	}
+
+	// 4) 三工具一致性（list / get / submit）：共享前缀、公共后缀、重复词、冲突 project+projectName、跨项目 ID 全返回 403 且 0 落写。
+	const ginID = "p7e70"
+	const ginName = "GinSpace（锦域）园区版-WorkBuddy接入"
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA",
+		map[string]any{"id": ginID, "name": ginName}); err != nil {
+		t.Fatal(err)
+	}
+	_, tokGin, _ := issueMCPToken(t, h, ginID)
+	cGin := mcpClient{t: t, h: h, token: tokGin}
+	beforeGin := len(ledgerFacts(t, h, unitsLog))
+
+	badArgsList := []map[string]any{
+		{"projectName": "GinSpace"},
+		{"projectName": "WorkBuddy"},
+		{"projectName": "WorkBuddy接入"},
+		{"projectName": "园区 园区 园区 园区"},
+		{"projectName": "space锦域园"},
+		{"projectName": "接入 园区版 GinSpace"},
+		{"project": ginID, "projectName": "不存在的测试项目"},
+		{"project": "pface", "projectName": ginName},
+	}
+	for _, baseArgs := range badArgsList {
+		// list_brd_versions
+		resp, out = cGin.call(mcp.ToolListBRDVersions, baseArgs)
+		if resp.StatusCode != http.StatusForbidden || out["error"].(map[string]any)["code"].(float64) != mcp.CodeForbidden {
+			t.Fatalf("list 非法入参 %v 应返回 403 / -32002，实际 %d %v", baseArgs, resp.StatusCode, out)
+		}
+		// get_brd_version
+		getArgs := map[string]any{"version": "v0.1"}
+		for k, v := range baseArgs {
+			getArgs[k] = v
+		}
+		resp, out = cGin.call(mcp.ToolGetBRDVersion, getArgs)
+		if resp.StatusCode != http.StatusForbidden || out["error"].(map[string]any)["code"].(float64) != mcp.CodeForbidden {
+			t.Fatalf("get 非法入参 %v 应返回 403 / -32002，实际 %d %v", getArgs, resp.StatusCode, out)
+		}
+		// submit_brd_draft
+		subArgs := map[string]any{"text": stdMD}
+		for k, v := range baseArgs {
+			subArgs[k] = v
+		}
+		resp, out = cGin.call(mcp.ToolSubmitBRDDraft, subArgs)
+		if resp.StatusCode != http.StatusForbidden || out["error"].(map[string]any)["code"].(float64) != mcp.CodeForbidden {
+			t.Fatalf("submit 非法入参 %v 应返回 403 / -32002，实际 %d %v", subArgs, resp.StatusCode, out)
+		}
+	}
+	if len(ledgerFacts(t, h, unitsLog)) != beforeGin {
+		t.Fatal("任何被拦截的对抗请求均不得写入 units 账本")
+	}
+}
+
