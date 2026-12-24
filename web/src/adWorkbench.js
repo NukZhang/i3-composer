@@ -1,4 +1,4 @@
-import { deriveTableRelations } from './adPhysical.js';
+import { buildTableCnNameMap, deriveTableRelations } from './adPhysical.js';
 
 // 整体 AD 与 PBC AD 的展示层纯函数（Gitee #IL4HNO）。
 //
@@ -352,7 +352,9 @@ export function physicalModel(view, pbcId) {
   const projectTables = listOf(view && view.project && view.project.projectTables);
   const allTables = [...designTables, ...projectTables];
   const relations = deriveTableRelations(tables, allTables);
-  return { aggregates, tables, byAggregate, orphan, relations };
+  const designEntities = listOf(view && view.design && view.design.entities);
+  const tableCnNames = buildTableCnNameMap(tables, { aggregates, entities: designEntities });
+  return { aggregates, tables, byAggregate, orphan, relations, tableCnNames };
 }
 
 export function apiList(view, pbcId, direction) {

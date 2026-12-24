@@ -734,6 +734,7 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "name": { "type": "string" },
+        "cnName": { "type": "string" },
         "aggregateId": { "$ref": "#/$defs/id" },
         "pbcId": { "$ref": "#/$defs/id" },
         "columns": { "type": "array", "items": { "$ref": "#/$defs/column" } },
