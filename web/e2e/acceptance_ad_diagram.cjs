@@ -112,22 +112,23 @@ async function main() {
     }
     const northLabels = await pbcAd.locator('[data-testid="ad-arch-north-api"]').evaluateAll((els) => els.map((el) => ({
       text: (el.querySelector('.edge-text')?.textContent || '').trim(),
-      full: (el.textContent || '').trim(),
       from: el.getAttribute('data-from'),
-      path: el.getAttribute('data-path'),
+      count: Number(el.getAttribute('data-count') || 0),
       label: el.getAttribute('data-label'),
     })));
-    assert.equal(northLabels.length, 3, '3 条北向接口连线');
-    for (const [name, path] of [['提交报修', '/api/repair/submit'], ['验收查询', '/api/repair/status'], ['监理签认', '/api/repair/sign']]) {
-      const e = northLabels.find((x) => x.text === name);
-      assert.ok(e, '北向连线线上只标接口名 ' + name + '：' + JSON.stringify(northLabels));
-      assert.equal(e.path, path, '连线对应接口路径');
-      assert.ok(e.full.includes(path), '无障碍/详情文本保留路径');
+    assert.equal(northLabels.length, 3, '3 个南北向角色各归并为 1 条 API 汇总连线');
+    for (const who of ['承包商', '质检员', '监理方']) {
+      const e = northLabels.find((x) => x.from === who);
+      assert.ok(e && e.text === 'API · 1' && e.count === 1, '北向汇总连线应按角色显示 API · 1：' + JSON.stringify(northLabels));
     }
-    console.log('PASS 三个中文端各成边界外节点，北向 3 条连线只标接口名且对应具体接口');
+    console.log('PASS 三个中文端各成边界外节点，北向按角色汇总为 3 条 API · N 实线');
 
-    // 4. 点连线标签进接口详情并可返回。
-    await pbcAd.locator('[data-testid="ad-arch-north-api"]').filter({ hasText: '提交报修' }).first().click();
+    // 4. 点汇总连线徽标在下方展开该节点全部接口明细并聚焦接口区，再点具体接口进详情并可返回。
+    await pbcAd.locator('[data-testid="ad-arch-north-api"][data-from="承包商"]').first().click();
+    const nodePanel = pbcAd.locator('[data-testid="pbc-arch-node-panel"]');
+    await nodePanel.waitFor();
+    assert.equal(await nodePanel.getAttribute('data-focus-section'), 'api', '点 API 线应聚焦下方接口区块');
+    await nodePanel.locator('[data-testid="pbc-arch-node-api-item"]').filter({ hasText: '提交报修' }).first().click();
     const apiDetail = pbcAd.locator('[data-testid="ad-api-detail"]');
     await apiDetail.waitFor();
     const apiDetailText = await apiDetail.textContent();
@@ -135,9 +136,9 @@ async function main() {
     assert.ok(await pbcAd.locator('[data-testid="ad-arch-back"]').count(), '接口详情带返回 PBC 架构入口');
     await pbcAd.locator('[data-testid="ad-arch-back"]').click();
     await topo.waitFor();
-    console.log('PASS 连线标签进入正确接口详情并可返回 PBC 架构');
+    console.log('PASS 汇总连线联动下方接口明细进入正确接口详情并可返回 PBC 架构');
 
-    // 5. 切到 PBC-002：东西向依赖 PBC 在边界外，方向按真实调用方→提供方；事件在清单中保留真实 topic。
+    // 5. 切到 PBC-002：东西向依赖 PBC 在边界外，方向按真实调用方→提供方；API 与事件按汇总实线/虚线区分。
     await pbcAd.locator('[data-testid="ad-pbc-select"]').filter({ hasText: '派单调度' }).first().click();
     await page.waitForFunction(() => {
       const h = document.querySelector('.ad-pbc-head h3');
@@ -152,20 +153,16 @@ async function main() {
       text: (el.querySelector('.edge-text')?.textContent || '').trim(),
       from: el.getAttribute('data-from'),
       to: el.getAttribute('data-to'),
-      path: el.getAttribute('data-path'),
       label: el.getAttribute('data-label'),
     })));
-    const takePending = eastLabels.find((x) => x.label === '取待派工单');
-    assert.ok(takePending, '东西向接口取待派工单应进图：' + JSON.stringify(eastLabels));
-    assert.equal(takePending.path, '/api/dispatch/pending');
-    assert.equal(takePending.from, '报修受理');
-    assert.equal(takePending.to, '派单调度');
-    const archiveReceipt = eastLabels.find((x) => x.label === '归档回执');
-    assert.ok(archiveReceipt, '跨 PBC 调用归档回执应进图：' + JSON.stringify(eastLabels));
-    assert.equal(archiveReceipt.from, '派单调度');
-    assert.equal(archiveReceipt.to, '归档通知');
-    // 点东西向接口连线进详情并可返回。
-    await pbcAd.locator('[data-testid="ad-arch-east-api"]').filter({ hasText: '取待派工单' }).first().click();
+    const repairIn = eastLabels.find((x) => x.from === '报修受理' && x.to === '派单调度');
+    assert.ok(repairIn && repairIn.label.startsWith('API · '), '报修受理 -> 派单调度应生成东西向 API 汇总线：' + JSON.stringify(eastLabels));
+    const archiveOut = eastLabels.find((x) => x.from === '派单调度' && x.to === '归档通知');
+    assert.ok(archiveOut && archiveOut.label.startsWith('API · '), '派单调度 -> 归档通知应生成出站 API 汇总线：' + JSON.stringify(eastLabels));
+    // 点东西向汇总连线展开节点明细，再点具体接口进详情并可返回。
+    await pbcAd.locator('[data-testid="ad-arch-east-api"][data-from="报修受理"]').first().click();
+    await nodePanel.waitFor();
+    await nodePanel.locator('[data-testid="pbc-arch-node-api-item"]').filter({ hasText: '取待派工单' }).first().click();
     await apiDetail.waitFor();
     assert.ok((await apiDetail.textContent()).includes('/api/dispatch/pending'), '东西向接口详情应对应 POST/GET 路径');
     await pbcAd.locator('[data-testid="ad-arch-back"]').click();

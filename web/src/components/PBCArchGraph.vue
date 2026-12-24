@@ -1,8 +1,8 @@
 <script setup>
-// PBC AD「PBC 架构」：边界系统图（#IL5685 紧凑布局 + 交互筛选 + 悬停聚焦 + 流向动效）。
+// PBC AD「PBC 架构」：边界系统图（#IL5685 紧凑布局 + #IL5SQA 按 API 与事件汇总连线 + 悬停聚焦 + 点击联动下方明细）。
 // 本 PBC 边界内：服务组件 + 数据/中间件；边界外上方为南北向调用端/角色，左右为东西向（PBC 服务间及外部系统集成）。
-// 每条北向/东西向连线对应具体接口，线上只标接口名，点击连线或标签进入接口详情并可返回。
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+// 图上按节点汇总为 API 实线（API · N）与跨域事件虚线（事件 · M），点击任意节点或连线在下方展开全部明细并聚焦对应区块。
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { buildPbcArchModel, layoutPbcArch, selectPbcArchNodeDetails } from '../adPbcArch.js';
 
 const props = defineProps({
@@ -17,41 +17,62 @@ const model = computed(() => buildPbcArchModel(props.view, props.pbcId, props.ac
 const layout = computed(() => layoutPbcArch(model.value));
 
 const viewport = ref(null);
+const apisSectionRef = ref(null);
+const eventsSectionRef = ref(null);
 const scale = ref(1);
 const animateFlow = ref(true);
-const showKinds = reactive({ north: true, east: true });
+const showKinds = reactive({ north: true, east: true, event: true });
 const hoveredEdgeId = ref('');
 const hoveredNodeKey = ref(''); // 'caller:<k>' | 'ext:<k>' | 'svc:<k>'
 const pinnedNodeKey = ref('');
+const pinnedFocusKind = ref(''); // '' | 'api' | 'event'
 
-const activeNodeKey = computed(() => pinnedNodeKey.value || hoveredNodeKey.value);
+const activeNodeKey = computed(() => hoveredNodeKey.value || pinnedNodeKey.value);
 const visibleEdges = computed(() => layout.value.edges.filter((e) => {
-  if (e.kind === 'north') return showKinds.north;
+  if (e.kind === 'event') return showKinds.event;
+  if (e.channel === 'north') return showKinds.north;
   return showKinds.east;
 }));
 const hasFocus = computed(() => !!(activeNodeKey.value || hoveredEdgeId.value));
 
 function isEvent(e) {
-  return e.kind === 'event-in' || e.kind === 'event-out';
+  return e.kind === 'event';
+}
+function edgeTone(e) {
+  if (e.unknown) return 'unknown';
+  if (e.kind === 'event') return 'event';
+  if (e.channel === 'north') return 'north';
+  return 'api';
 }
 function edgeTouchesNode(e, key) {
   if (!key) return true;
-  const idx = key.indexOf(':');
-  const kind = idx >= 0 ? key.slice(0, idx) : key;
-  const id = idx >= 0 ? key.slice(idx + 1) : '';
-  if (kind === 'caller') return e.kind === 'north' && e.fromKey === id;
-  if (kind === 'ext') return e.kind !== 'north' && (e.fromKey === id || e.toKey === id);
-  if (kind === 'svc') return (e.toSide === 'service' && e.toKey === id) || (e.serviceKey && e.serviceKey === id);
-  return true;
+  if (e.nodeKey === key) return true;
+  if (key.startsWith('svc:')) {
+    const id = key.slice(4);
+    return Array.isArray(e.serviceKeys) && e.serviceKeys.includes(id);
+  }
+  return false;
+}
+function edgeSelected(e) {
+  return !!(pinnedNodeKey.value && e.nodeKey === pinnedNodeKey.value && (!pinnedFocusKind.value || e.kind === pinnedFocusKind.value));
 }
 function edgeActive(e) {
   if (hoveredEdgeId.value) return e.id === hoveredEdgeId.value;
-  if (activeNodeKey.value) return edgeTouchesNode(e, activeNodeKey.value);
+  if (hoveredNodeKey.value) return edgeTouchesNode(e, hoveredNodeKey.value);
+  if (pinnedNodeKey.value) {
+    if (pinnedFocusKind.value) return e.nodeKey === pinnedNodeKey.value && e.kind === pinnedFocusKind.value;
+    return edgeTouchesNode(e, pinnedNodeKey.value);
+  }
   return false;
 }
 function edgeDim(e) {
   if (!hasFocus.value) return false;
-  return !edgeActive(e);
+  if (edgeActive(e)) return false;
+  // 聚焦某节点的单类连线（如仅点 API 线）时，保留同节点另一条线较柔和可见，其余节点连线淡化。
+  if (!hoveredEdgeId.value && !hoveredNodeKey.value && pinnedNodeKey.value && e.nodeKey === pinnedNodeKey.value) {
+    return false;
+  }
+  return true;
 }
 function nodeDim(kind, key) {
   if (!hasFocus.value) return false;
@@ -61,10 +82,29 @@ function nodeDim(kind, key) {
 }
 function togglePin(kind, key) {
   const full = `${kind}:${key}`;
-  pinnedNodeKey.value = pinnedNodeKey.value === full ? '' : full;
+  if (pinnedNodeKey.value === full) {
+    pinnedNodeKey.value = '';
+    pinnedFocusKind.value = '';
+  } else {
+    pinnedNodeKey.value = full;
+    pinnedFocusKind.value = '';
+  }
+}
+function selectFromEdge(e) {
+  if (!e || !e.nodeKey) return;
+  pinnedNodeKey.value = e.nodeKey;
+  pinnedFocusKind.value = e.kind === 'event' ? 'event' : 'api';
+  nextTick(() => {
+    if (typeof window === 'undefined') return;
+    const target = pinnedFocusKind.value === 'event' ? eventsSectionRef.value : apisSectionRef.value;
+    if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  });
 }
 function clearSelection() {
   pinnedNodeKey.value = '';
+  pinnedFocusKind.value = '';
 }
 function isPinned(kind, key) {
   return pinnedNodeKey.value === `${kind}:${key}`;
@@ -86,12 +126,16 @@ watch(
   ].join('|'),
   () => {
     pinnedNodeKey.value = '';
+    pinnedFocusKind.value = '';
     hoveredNodeKey.value = '';
     hoveredEdgeId.value = '';
   },
 );
 watch(selectedNodeDetails, (val) => {
-  if (pinnedNodeKey.value && !val) pinnedNodeKey.value = '';
+  if (pinnedNodeKey.value && !val) {
+    pinnedNodeKey.value = '';
+    pinnedFocusKind.value = '';
+  }
 });
 
 function fit() {
@@ -124,33 +168,39 @@ function relStyle(n) {
   return { left: n.rx + 'px', top: n.ry + 'px', width: n.w + 'px', height: n.h + 'px' };
 }
 function edgeClass(e) {
+  const tone = edgeTone(e);
   return [
-    'pbc-edge', e.kind,
+    'pbc-edge', e.kind, `tone-${tone}`,
     {
-      unknown: e.kind === 'east' && e.fromName && e.fromName.includes('未登记'),
+      unknown: !!e.unknown,
       active: edgeActive(e),
+      selected: edgeSelected(e),
       dim: edgeDim(e),
     },
   ];
 }
 function edgeTestId(e) {
-  if (e.kind === 'event-in') return 'ad-arch-event-in-edge';
-  if (e.kind === 'event-out') return 'ad-arch-event-out-edge';
-  return e.testid;
+  return e.testid || (e.kind === 'event' ? 'ad-arch-event-edge' : 'ad-arch-east-api');
 }
 function edgeLabelClass(e) {
+  const tone = edgeTone(e);
   return [
-    'pbc-edge-label', e.kind,
+    'pbc-edge-label', e.kind, `tone-${tone}`,
     {
-      unknown: e.kind === 'east' && e.fromName && e.fromName.includes('未登记'),
+      unknown: !!e.unknown,
       active: edgeActive(e),
+      selected: edgeSelected(e),
       dim: edgeDim(e),
     },
   ];
 }
-function clickEdge(e) {
-  if (isEvent(e)) emit('focus-event', { event: e.event || null, flow: e.flow || null, row: e.eventRow || null });
-  else emit('focus-api', { api: e.api || null, edge: e });
+function edgeTagText(e) {
+  if (!e) return '';
+  if (e.kind === 'event') return '跨域事件';
+  return e.channel === 'north' ? '南北向 API' : '东西向 API';
+}
+function openApiDetail(item) {
+  emit('focus-api', { api: (item && item.api) || null, edge: (item && item.edge) || null });
 }
 function clickRow(row) {
   emit('focus-event', { event: row.event || null, flow: row.flow || null, row });
@@ -167,7 +217,7 @@ function serviceLabel(s) {
         <small class="muted">独立部署单元 · {{ model.pbcName }}</small>
         <h4>系统依赖与 PBC 边界</h4>
       </div>
-      <small class="muted">上方为南北向（端 / 角色 → 本 PBC 服务）· 左右为东西向（PBC 服务间及外部系统集成）· 边界内为服务与存储</small>
+      <small class="muted">上方为南北向（端 / 角色）· 左右为东西向（PBC / 外部系统）· 实线为 API · 虚线为跨域事件</small>
     </div>
 
     <div class="pbc-arch-legend">
@@ -178,7 +228,7 @@ function serviceLabel(s) {
         :aria-pressed="showKinds.north"
         data-testid="pbc-arch-filter-north"
         @click="showKinds.north = !showKinds.north"
-      ><i /> 南北向（端 → 服务）</button>
+      ><i /> 南北向 API</button>
       <button
         type="button"
         class="lg-btn api"
@@ -186,8 +236,15 @@ function serviceLabel(s) {
         :aria-pressed="showKinds.east"
         data-testid="pbc-arch-filter-east"
         @click="showKinds.east = !showKinds.east"
-      ><i /> 东西向（服务 / 系统集成）</button>
-      <span class="lg event"><i /> 跨域事件（见下方清单）</span>
+      ><i /> 东西向 API</button>
+      <button
+        type="button"
+        class="lg-btn event"
+        :class="{ off: !showKinds.event }"
+        :aria-pressed="showKinds.event"
+        data-testid="pbc-arch-filter-event"
+        @click="showKinds.event = !showKinds.event"
+      ><i /> 跨域事件</button>
       <span class="spacer" />
       <button
         type="button"
@@ -313,47 +370,47 @@ function serviceLabel(s) {
             <small>{{ n.kind === 'unknown' ? '未登记调用方（判不了）' : '调用端 / 角色（南北向）' }}</small>
           </div>
 
-          <!-- 边界外左侧（西）：东西向入（上游 PBC / 外部后端集成系统 → 本 PBC） -->
+          <!-- 边界外左侧（西）：东西向入 / 上游事件发布方 -->
           <div
             v-for="n in layout.westNodes"
             :key="'w-' + n.key"
             class="pbc-out-node dep west"
-            :class="[n.kind, { active: activeNodeKey === 'ext:' + n.key, selected: isPinned('ext', n.key), dim: nodeDim('ext', n.key) }]"
+            :class="[n.kind, { 'event-only': !n.hasApi && n.hasEvent, active: activeNodeKey === 'ext:' + n.key, selected: isPinned('ext', n.key), dim: nodeDim('ext', n.key) }]"
             :style="boxStyle(n)"
             data-testid="ad-arch-external"
             :data-external="n.name"
             :data-selected="isPinned('ext', n.key) ? 'true' : 'false'"
             :aria-pressed="isPinned('ext', n.key)"
-            :title="n.name + (n.kind === 'system' ? '（外部系统 · 东西向集成 · 点击查看全部接口与事件）' : '（东西向调用本域 · 点击查看全部接口与事件）')"
+            :title="n.name + '（' + (n.subtitle || '东西向节点') + ' · 点击查看全部接口与事件）'"
             @mouseenter="hoveredNodeKey = 'ext:' + n.key"
             @mouseleave="hoveredNodeKey === 'ext:' + n.key && (hoveredNodeKey = '')"
             @click.stop="togglePin('ext', n.key)"
           >
             <b>{{ n.name }}</b>
-            <small>{{ n.kind === 'unknown' ? '未登记（判不了）' : (n.kind === 'system' ? '外部系统（东西向集成）' : '调用方 PBC（东西向入）') }}</small>
+            <small>{{ n.subtitle }}</small>
           </div>
 
-          <!-- 边界外右侧（东）：东西向出（本 PBC → 下游 PBC / 外部后端集成系统） -->
+          <!-- 边界外右侧（东）：东西向出 / 下游事件订阅方 -->
           <div
             v-for="n in layout.eastNodes"
             :key="'e-' + n.key"
             class="pbc-out-node dep east"
-            :class="[n.kind, { active: activeNodeKey === 'ext:' + n.key, selected: isPinned('ext', n.key), dim: nodeDim('ext', n.key) }]"
+            :class="[n.kind, { 'event-only': !n.hasApi && n.hasEvent, active: activeNodeKey === 'ext:' + n.key, selected: isPinned('ext', n.key), dim: nodeDim('ext', n.key) }]"
             :style="boxStyle(n)"
             data-testid="ad-arch-external"
             :data-external="n.name"
             :data-selected="isPinned('ext', n.key) ? 'true' : 'false'"
             :aria-pressed="isPinned('ext', n.key)"
-            :title="n.name + (n.kind === 'system' ? '（外部系统 · 东西向集成 · 点击查看全部接口与事件）' : '（东西向依赖域 · 点击查看全部接口与事件）')"
+            :title="n.name + '（' + (n.subtitle || '东西向节点') + ' · 点击查看全部接口与事件）'"
             @mouseenter="hoveredNodeKey = 'ext:' + n.key"
             @mouseleave="hoveredNodeKey === 'ext:' + n.key && (hoveredNodeKey = '')"
             @click.stop="togglePin('ext', n.key)"
           >
             <b>{{ n.name }}</b>
-            <small>{{ n.kind === 'unknown' ? '未登记（判不了）' : (n.kind === 'system' ? '外部系统（东西向集成）' : '依赖方 PBC（东西向出）') }}</small>
+            <small>{{ n.subtitle }}</small>
           </div>
 
-          <!-- 连线 -->
+          <!-- 汇总连线（API 实线 + 事件虚线） -->
           <svg
             class="pbc-arch-edges"
             :viewBox="`0 0 ${layout.width} ${layout.height}`"
@@ -365,13 +422,25 @@ function serviceLabel(s) {
               <marker id="pbc-arrow-north" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
                 <path class="pbc-arrow-fill north" d="M0 0L7 3.5L0 7Z" />
               </marker>
+              <marker id="pbc-arrow-north-start" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+                <path class="pbc-arrow-fill north" d="M0 0L7 3.5L0 7Z" />
+              </marker>
               <marker id="pbc-arrow-api" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                <path class="pbc-arrow-fill api" d="M0 0L7 3.5L0 7Z" />
+              </marker>
+              <marker id="pbc-arrow-api-start" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
                 <path class="pbc-arrow-fill api" d="M0 0L7 3.5L0 7Z" />
               </marker>
               <marker id="pbc-arrow-event" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
                 <path class="pbc-arrow-fill event" d="M0 0L7 3.5L0 7Z" />
               </marker>
+              <marker id="pbc-arrow-event-start" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+                <path class="pbc-arrow-fill event" d="M0 0L7 3.5L0 7Z" />
+              </marker>
               <marker id="pbc-arrow-unknown" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                <path class="pbc-arrow-fill unknown" d="M0 0L7 3.5L0 7Z" />
+              </marker>
+              <marker id="pbc-arrow-unknown-start" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
                 <path class="pbc-arrow-fill unknown" d="M0 0L7 3.5L0 7Z" />
               </marker>
             </defs>
@@ -381,6 +450,10 @@ function serviceLabel(s) {
               :class="edgeClass(e)"
               data-testid="ad-arch-edge"
               :data-kind="e.kind"
+              :data-channel="e.channel"
+              :data-direction-kind="e.directionKind"
+              :data-node-key="e.nodeKey"
+              :data-count="e.count"
               :data-label="e.label"
               :data-direction="e.direction"
               :data-from="e.fromName || ''"
@@ -390,13 +463,14 @@ function serviceLabel(s) {
                 class="pbc-edge-line"
                 :d="e.d"
                 fill="none"
-                :stroke-dasharray="isEvent(e) ? '5 4' : (e.unknown ? '2 4' : null)"
-                :marker-end="`url(#pbc-arrow-${isEvent(e) ? 'event' : ((e.kind === 'north' || e.kind === 'east') && !e.unknown ? (e.kind === 'north' ? 'north' : 'api') : (e.unknown ? 'unknown' : 'api'))})`"
+                :stroke-dasharray="isEvent(e) ? '6 4' : (e.unknown ? '2 4' : null)"
+                :marker-start="e.bidirectional ? `url(#pbc-arrow-${edgeTone(e)}-start)` : null"
+                :marker-end="`url(#pbc-arrow-${edgeTone(e)})`"
               />
               <path
                 v-if="animateFlow && !edgeDim(e)"
                 class="pbc-edge-flow"
-                :class="[e.kind, { strong: edgeActive(e) }]"
+                :class="[`tone-${edgeTone(e)}`, { strong: edgeActive(e) }]"
                 :d="e.d"
                 fill="none"
               />
@@ -404,7 +478,7 @@ function serviceLabel(s) {
                 v-if="animateFlow && edgeActive(e)"
                 r="3"
                 class="pbc-edge-pulse"
-                :class="e.kind"
+                :class="`tone-${edgeTone(e)}`"
               >
                 <animateMotion dur="1.3s" repeatCount="indefinite" :path="e.d" />
               </circle>
@@ -412,14 +486,15 @@ function serviceLabel(s) {
                 class="pbc-edge-hit"
                 :d="e.d"
                 fill="none"
+                data-testid="ad-arch-edge-hit"
                 @mouseenter="hoveredEdgeId = e.id"
                 @mouseleave="hoveredEdgeId === e.id && (hoveredEdgeId = '')"
-                @click.stop="clickEdge(e)"
+                @click.stop="selectFromEdge(e)"
               />
             </g>
           </svg>
 
-          <!-- 接口 / 事件标签（线上只显示接口名；同一对系统的多个接口各自可点） -->
+          <!-- 紧凑汇总徽标（API · N / 事件 · M）：点击选中对应节点并聚焦下方明细区块 -->
           <button
             v-for="e in visibleEdges"
             :key="'lbl-' + e.id"
@@ -428,21 +503,21 @@ function serviceLabel(s) {
             :style="{ left: e.labelX + 'px', top: e.labelY + 'px' }"
             :data-testid="edgeTestId(e)"
             :data-edge-kind="e.kind"
-            :data-api-id="e.apiId || ''"
-            :data-method="e.method || ''"
-            :data-path="e.path || ''"
-            :data-topic="e.topic || ''"
+            :data-channel="e.channel"
+            :data-direction-kind="e.directionKind"
+            :data-node-key="e.nodeKey"
+            :data-count="e.count"
             :data-from="e.fromName || ''"
             :data-to="e.toName || ''"
             :data-label="e.label"
             :title="e.title || e.label"
             @mouseenter="hoveredEdgeId = e.id"
             @mouseleave="hoveredEdgeId === e.id && (hoveredEdgeId = '')"
-            @click.stop="clickEdge(e)"
+            @click.stop="selectFromEdge(e)"
           >
+            <span class="edge-dot" aria-hidden="true" />
             <span class="edge-text">{{ e.label }}</span>
-            <span v-if="e.kind === 'north'" class="sr-only" data-testid="ad-arch-north-consumers">调用方：{{ e.fromName }}</span>
-            <span v-if="e.api || e.dep || e.path" class="sr-only"> {{ e.method }} {{ e.path }}</span>
+            <span v-if="e.channel === 'north'" class="sr-only" data-testid="ad-arch-north-consumers">调用方：{{ e.fromName }}</span>
           </button>
         </div>
       </div>
@@ -452,9 +527,10 @@ function serviceLabel(s) {
     <section
       v-if="selectedNodeDetails"
       class="pbc-node-panel"
-      :class="'cat-' + selectedNodeDetails.category"
+      :class="['cat-' + selectedNodeDetails.category, pinnedFocusKind ? 'focus-' + pinnedFocusKind : '']"
       data-testid="pbc-arch-node-panel"
       :data-selected-node="selectedNodeDetails.name"
+      :data-focus-section="pinnedFocusKind || 'all'"
     >
       <header class="pbc-node-panel-head">
         <div class="pbc-node-panel-title">
@@ -479,9 +555,18 @@ function serviceLabel(s) {
 
       <div class="pbc-node-panel-body">
         <!-- 全部接口列表区 -->
-        <div class="pbc-node-section" data-testid="pbc-arch-node-apis">
+        <div
+          ref="apisSectionRef"
+          class="pbc-node-section sec-api"
+          :class="{ focused: pinnedFocusKind === 'api' }"
+          data-testid="pbc-arch-node-apis"
+          :data-focused="pinnedFocusKind === 'api' ? 'true' : 'false'"
+        >
           <div class="pbc-node-section-h">
-            <span>全部接口（{{ selectedNodeDetails.apis.length }}）</span>
+            <span class="pbc-sec-title">
+              全部接口（{{ selectedNodeDetails.apis.length }}）
+              <span v-if="pinnedFocusKind === 'api'" class="pbc-focus-pill api" data-testid="pbc-arch-focus-badge">已聚焦</span>
+            </span>
             <small v-if="selectedNodeDetails.apis.length" class="muted">点击任意接口查看契约详情</small>
           </div>
           <div v-if="selectedNodeDetails.apis.length" class="pbc-node-list">
@@ -496,7 +581,7 @@ function serviceLabel(s) {
               :data-method="item.method"
               :data-path="item.path"
               :title="`${item.name} · ${item.method} ${item.path} · ${item.fromName} → ${item.toName}`"
-              @click="clickEdge(item.edge)"
+              @click="openApiDetail(item)"
             >
               <span class="pbc-dir-tag" :class="item.directionKind">{{ item.directionLabel }}</span>
               <span v-if="item.apiId" class="pbc-id-chip mono">{{ item.apiId }}</span>
@@ -513,9 +598,18 @@ function serviceLabel(s) {
         </div>
 
         <!-- 全部事件列表区 -->
-        <div class="pbc-node-section" data-testid="pbc-arch-node-events">
+        <div
+          ref="eventsSectionRef"
+          class="pbc-node-section sec-event"
+          :class="{ focused: pinnedFocusKind === 'event' }"
+          data-testid="pbc-arch-node-events"
+          :data-focused="pinnedFocusKind === 'event' ? 'true' : 'false'"
+        >
           <div class="pbc-node-section-h">
-            <span>全部事件（{{ selectedNodeDetails.events.length }}）</span>
+            <span class="pbc-sec-title">
+              全部事件（{{ selectedNodeDetails.events.length }}）
+              <span v-if="pinnedFocusKind === 'event'" class="pbc-focus-pill event" data-testid="pbc-arch-focus-badge">已聚焦</span>
+            </span>
             <small v-if="selectedNodeDetails.events.length" class="muted">点击任意事件查看详情</small>
           </div>
           <div v-if="selectedNodeDetails.events.length" class="pbc-node-list">
@@ -546,14 +640,17 @@ function serviceLabel(s) {
 
     <div v-else class="pbc-arch-hint small muted" data-testid="pbc-arch-inspector">
       <template v-if="activeEdgeData">
-        <span class="tag" :class="activeEdgeData.kind === 'north' ? 't-warn' : 't-info'" style="font-size: 9px">{{ activeEdgeData.kind === 'north' ? '南北向（端 → 服务）' : '东西向接口' }}</span>
+        <span
+          class="pbc-hint-tag"
+          :class="'tone-' + edgeTone(activeEdgeData)"
+        >{{ edgeTagText(activeEdgeData) }}</span>
         <b>{{ activeEdgeData.label }}</b>
-        <span>{{ activeEdgeData.fromName }} → {{ activeEdgeData.toName }}</span>
-        <span v-if="activeEdgeData.method || activeEdgeData.path" class="mono">{{ activeEdgeData.method }} {{ activeEdgeData.path }}</span>
-        <span>· 点击进入契约详情</span>
+        <span>{{ activeEdgeData.direction }}</span>
+        <span v-if="activeEdgeData.previewText" class="pbc-hint-preview">{{ activeEdgeData.previewText }}</span>
+        <span>· 点击在下方查看全部明细</span>
       </template>
       <template v-else>
-        点击上方角色节点或左右东西向节点，在下方查看该节点对应的全部接口与事件清单；悬停节点可预览链路；点击连线或接口标签可直达详情。
+        图上按 API（实线）与事件（虚线）汇总；点击任意节点或连线即可在下方查看全部接口与事件明细。
       </template>
     </div>
 
@@ -620,24 +717,30 @@ function serviceLabel(s) {
   from { stroke-dashoffset: 22; }
   to { stroke-dashoffset: 0; }
 }
-.pbc-arch { min-width: 0; }
+.pbc-arch {
+  min-width: 0;
+  --arch-event: var(--purple, #6b45c4);
+  --arch-event-bg: var(--bg-purple-soft, #f6f2fe);
+  --arch-event-line: var(--line-purple, #d8cbf6);
+}
 .pbc-arch-head { align-items: flex-start; margin-bottom: 6px; }
 .pbc-arch-legend {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   margin-bottom: 8px; font-size: 11px; color: var(--ad-dim, var(--tx-7));
 }
-.pbc-arch-legend .lg { display: inline-flex; align-items: center; gap: 5px; }
-.pbc-arch-legend .lg i { display: inline-block; width: 16px; height: 0; border-top: 2px dashed var(--warn-3, #b7791f); }
 .lg-btn {
-  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; height: 24px;
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; height: 24px;
   border: 1px solid var(--ad-line, #e1e6ee); border-radius: 999px;
   background: var(--ad-paper, #fff); color: var(--ad-ink, var(--tx-3));
   font: inherit; font-size: 11px; cursor: pointer; transition: opacity .15s ease, border-color .15s ease;
 }
 .lg-btn:hover { border-color: var(--ad-accent, #c45120); }
+.lg-btn.api:hover { border-color: var(--ad-blue, #236da8); }
+.lg-btn.event:hover { border-color: var(--arch-event); }
 .lg-btn.off { opacity: 0.42; background: transparent; text-decoration: line-through; }
-.lg-btn i { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--ad-blue, #236da8); }
+.lg-btn i { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--ad-blue, #236da8); }
 .lg-btn.north i { border-top-color: var(--ad-accent, #c45120); }
+.lg-btn.event i { border-top: 2px dashed var(--arch-event); }
 .btn-flow-on { border-color: color-mix(in srgb, var(--ad-accent, #c45120) 45%, var(--ad-line, #e1e6ee)); color: var(--ad-accent, #c45120); }
 .pbc-arch-scroll {
   overflow-x: auto; max-width: 100%; border: 1px solid var(--ad-line, var(--line-e));
@@ -696,7 +799,7 @@ function serviceLabel(s) {
 .pbc-out-node {
   position: absolute; box-sizing: border-box; z-index: 2;
   display: flex; flex-direction: column; justify-content: center; gap: 2px;
-  padding: 4px 10px; border: 1px solid var(--ad-line, #e1e6ee); border-radius: 8px;
+  padding: 5px 11px; border: 1px solid var(--ad-line, #e1e6ee); border-radius: 8px;
   background: var(--ad-paper, #fff); color: var(--ad-ink, #232a35);
   box-shadow: 0 1px 4px rgba(25, 40, 62, .04); overflow: hidden; cursor: pointer;
   transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease, opacity .18s ease;
@@ -704,6 +807,7 @@ function serviceLabel(s) {
 .pbc-out-node:hover, .pbc-out-node.active { transform: translateY(-2px); box-shadow: 0 5px 14px rgba(25, 40, 62, .1); }
 .pbc-out-node.caller.active, .pbc-out-node.caller:hover { border-color: var(--ad-accent, #d96738); }
 .pbc-out-node.dep.active, .pbc-out-node.dep:hover { border-color: var(--ad-blue, #236da8); }
+.pbc-out-node.dep.event-only.active, .pbc-out-node.dep.event-only:hover { border-color: var(--arch-event); }
 .pbc-out-node.caller.selected {
   border-color: var(--ad-accent, #d96738);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ad-accent, #d96738) 38%, transparent), 0 6px 16px rgba(25, 40, 62, .16);
@@ -712,6 +816,10 @@ function serviceLabel(s) {
   border-color: var(--ad-blue, #236da8);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ad-blue, #236da8) 38%, transparent), 0 6px 16px rgba(25, 40, 62, .16);
 }
+.pbc-out-node.dep.event-only.selected {
+  border-color: var(--arch-event);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--arch-event) 38%, transparent), 0 6px 16px rgba(25, 40, 62, .16);
+}
 .pbc-out-node.dim { opacity: 0.22; }
 .pbc-out-node.dim:hover { opacity: 0.78; }
 .pbc-out-node b { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -719,55 +827,113 @@ function serviceLabel(s) {
 .pbc-out-node.caller { border-top: 3px solid var(--ad-accent, #d96738); text-align: center; align-items: center; }
 .pbc-out-node.dep.west { border-left: 3px solid var(--ad-blue, #236da8); }
 .pbc-out-node.dep.east { border-right: 3px solid var(--ad-blue, #236da8); }
+.pbc-out-node.dep.west.event-only { border-left-color: var(--arch-event); }
+.pbc-out-node.dep.east.event-only { border-right-color: var(--arch-event); }
 .pbc-out-node.dep.system { background: color-mix(in srgb, var(--ad-paper, #fff) 93%, var(--ad-ice, #edf5fc)); }
 .pbc-out-node.unknown { border-style: dashed; color: var(--ad-dim, #647082); }
 .pbc-arch-edges { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: visible; }
 .pbc-edge { transition: opacity .18s ease; }
-.pbc-edge.dim { opacity: 0.14; }
-.pbc-edge-line { stroke-width: 1.5; opacity: .82; transition: stroke-width .15s ease, opacity .15s ease; }
-.pbc-edge.active .pbc-edge-line { stroke-width: 2.4; opacity: 1; }
-.pbc-edge.north .pbc-edge-line { stroke: var(--ad-accent, #c45120); }
-.pbc-edge.east .pbc-edge-line, .pbc-edge.outbound .pbc-edge-line, .pbc-edge.inbound .pbc-edge-line { stroke: var(--ad-blue, #236da8); }
-.pbc-edge.event-in .pbc-edge-line, .pbc-edge.event-out .pbc-edge-line { stroke: var(--warn-3, #b7791f); stroke-dasharray: 5 4; }
-.pbc-edge.unknown .pbc-edge-line { stroke: var(--ad-dim, #8d99aa); stroke-dasharray: 2 4; }
+.pbc-edge.dim { opacity: 0.16; }
+.pbc-edge-line { stroke-width: 1.8; opacity: .88; transition: stroke-width .15s ease, opacity .15s ease; }
+.pbc-edge.active .pbc-edge-line, .pbc-edge.selected .pbc-edge-line { stroke-width: 2.6; opacity: 1; }
+.pbc-edge.tone-north .pbc-edge-line { stroke: var(--ad-accent, #c45120); }
+.pbc-edge.tone-api .pbc-edge-line { stroke: var(--ad-blue, #236da8); }
+.pbc-edge.tone-event .pbc-edge-line { stroke: var(--arch-event); stroke-dasharray: 6 4; }
+.pbc-edge.tone-unknown .pbc-edge-line { stroke: var(--ad-dim, #8d99aa); stroke-dasharray: 2 4; }
 .pbc-edge-flow {
-  stroke-width: 1.8; stroke-dasharray: 4 7; opacity: .48; pointer-events: none;
-  animation: pbc-dash-flow 1.3s linear infinite;
+  stroke-width: 2; stroke-dasharray: 4 8; opacity: .45; pointer-events: none;
+  animation: pbc-dash-flow 1.35s linear infinite;
 }
-.pbc-edge-flow.strong { stroke-width: 2.3; opacity: .9; animation-duration: .8s; }
-.pbc-edge-flow.north { stroke: var(--ad-accent, #c45120); }
-.pbc-edge-flow.east, .pbc-edge-flow.outbound, .pbc-edge-flow.inbound { stroke: var(--ad-blue, #236da8); }
-.pbc-edge-flow.event-in, .pbc-edge-flow.event-out { stroke: var(--warn-3, #b7791f); }
+.pbc-edge-flow.strong { stroke-width: 2.5; opacity: .9; animation-duration: .85s; }
+.pbc-edge-flow.tone-north { stroke: var(--ad-accent, #c45120); }
+.pbc-edge-flow.tone-api { stroke: var(--ad-blue, #236da8); }
+.pbc-edge-flow.tone-event { stroke: var(--arch-event); }
+.pbc-edge-flow.tone-unknown { stroke: var(--ad-dim, #8d99aa); }
 .pbc-edge-pulse { pointer-events: none; filter: drop-shadow(0 0 3px currentColor); }
-.pbc-edge-pulse.north { fill: var(--ad-accent, #c45120); color: var(--ad-accent, #c45120); }
-.pbc-edge-pulse.east, .pbc-edge-pulse.outbound, .pbc-edge-pulse.inbound { fill: var(--ad-blue, #236da8); color: var(--ad-blue, #236da8); }
-.pbc-edge-hit { stroke: transparent; stroke-width: 13; pointer-events: stroke; cursor: pointer; }
-.pbc-edge:hover .pbc-edge-line { stroke-width: 2.3; opacity: 1; }
+.pbc-edge-pulse.tone-north { fill: var(--ad-accent, #c45120); color: var(--ad-accent, #c45120); }
+.pbc-edge-pulse.tone-api { fill: var(--ad-blue, #236da8); color: var(--ad-blue, #236da8); }
+.pbc-edge-pulse.tone-event { fill: var(--arch-event); color: var(--arch-event); }
+.pbc-edge-pulse.tone-unknown { fill: var(--ad-dim, #8d99aa); color: var(--ad-dim, #8d99aa); }
+.pbc-edge-hit { stroke: transparent; stroke-width: 18; pointer-events: stroke; cursor: pointer; }
+.pbc-edge:hover .pbc-edge-line { stroke-width: 2.5; opacity: 1; }
 .pbc-arrow-fill.north { fill: var(--ad-accent, #c45120); }
 .pbc-arrow-fill.api { fill: var(--ad-blue, #236da8); }
-.pbc-arrow-fill.event { fill: var(--warn-3, #b7791f); }
+.pbc-arrow-fill.event { fill: var(--arch-event); }
 .pbc-arrow-fill.unknown { fill: var(--ad-dim, #8d99aa); }
 .pbc-edge-label {
   position: absolute; z-index: 5; transform: translate(-50%, -50%); box-sizing: border-box;
-  display: inline-flex; align-items: center; justify-content: center; height: 20px; max-width: 130px;
-  padding: 0 6px; border: 1px solid var(--ad-line, #e1e6ee); border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 22px; max-width: 116px; padding: 0 8px;
+  border: 1px solid var(--ad-line, #e1e6ee); border-radius: 999px;
   background: var(--ad-paper, #fff); color: var(--ad-ink, #232a35);
-  font-size: 10.5px; line-height: 18px; cursor: pointer; box-shadow: 0 1px 4px rgba(25, 40, 62, .06);
-  overflow: hidden; white-space: nowrap; transition: transform .15s ease, border-color .15s ease, opacity .18s ease;
+  font-size: 10.5px; font-weight: 600; line-height: 20px; letter-spacing: .01em;
+  cursor: pointer; box-shadow: 0 1px 4px rgba(25, 40, 62, .08);
+  overflow: hidden; white-space: nowrap;
+  transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease, opacity .18s ease;
+}
+.pbc-edge-label .edge-dot {
+  width: 6px; height: 6px; border-radius: 999px; flex: 0 0 auto;
+  background: currentColor;
 }
 .pbc-edge-label .edge-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pbc-edge-label:hover, .pbc-edge-label.active {
-  border-color: var(--ad-accent, #c45120); color: var(--ad-accent, #c45120); z-index: 7;
-  transform: translate(-50%, -50%) scale(1.04); box-shadow: 0 3px 10px rgba(217, 103, 56, .16);
+.pbc-edge-label.tone-north {
+  border-color: color-mix(in srgb, var(--ad-accent, #c45120) 52%, var(--ad-line, #e1e6ee));
+  background: color-mix(in srgb, var(--ad-soft, #fff1e8) 55%, var(--ad-paper, #fff));
+  color: var(--ad-accent, #c45120);
+}
+.pbc-edge-label.tone-api {
+  border-color: color-mix(in srgb, var(--ad-blue, #236da8) 52%, var(--ad-line, #e1e6ee));
+  background: color-mix(in srgb, var(--ad-ice, #edf5fc) 60%, var(--ad-paper, #fff));
+  color: var(--ad-blue, #236da8);
+}
+.pbc-edge-label.tone-event {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--arch-event) 72%, var(--ad-line, #e1e6ee));
+  background: color-mix(in srgb, var(--arch-event-bg) 78%, var(--ad-paper, #fff));
+  color: var(--arch-event);
+}
+.pbc-edge-label.tone-unknown {
+  border-style: dotted;
+  color: var(--ad-dim, #647082);
+}
+.pbc-edge-label:hover, .pbc-edge-label.active, .pbc-edge-label.selected {
+  z-index: 7; transform: translate(-50%, -50%) scale(1.06);
+}
+.pbc-edge-label.tone-north:hover, .pbc-edge-label.tone-north.active, .pbc-edge-label.tone-north.selected {
+  border-color: var(--ad-accent, #c45120);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ad-accent, #c45120) 28%, transparent), 0 3px 10px rgba(217, 103, 56, .2);
+}
+.pbc-edge-label.tone-api:hover, .pbc-edge-label.tone-api.active, .pbc-edge-label.tone-api.selected {
+  border-color: var(--ad-blue, #236da8);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ad-blue, #236da8) 28%, transparent), 0 3px 10px rgba(35, 109, 168, .2);
+}
+.pbc-edge-label.tone-event:hover, .pbc-edge-label.tone-event.active, .pbc-edge-label.tone-event.selected {
+  border-color: var(--arch-event);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--arch-event) 30%, transparent), 0 3px 10px rgba(107, 69, 196, .22);
 }
 .pbc-edge-label.dim { opacity: 0.22; }
-.pbc-edge-label.event-in, .pbc-edge-label.event-out { border-style: dashed; border-color: var(--warn-3, #b7791f); color: var(--warn-3, #8a611a); }
-.pbc-edge-label.unknown { border-style: dotted; color: var(--ad-dim, #647082); }
-.pbc-edge-label.north { border-left: 2px solid var(--ad-accent, #c45120); }
-.pbc-edge-label.east, .pbc-edge-label.outbound, .pbc-edge-label.inbound { border-left: 2px solid var(--ad-blue, #236da8); }
 .pbc-arch-hint {
   margin-top: 8px; padding: 6px 10px; border: 1px solid var(--ad-line, #e1e6ee); border-radius: 8px;
   background: var(--ad-paper, #fff); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 28px;
+}
+.pbc-hint-tag {
+  font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 999px;
+  border: 1px solid transparent;
+}
+.pbc-hint-tag.tone-north {
+  background: var(--ad-soft, #fff1e8); color: var(--ad-accent, #c45120);
+  border-color: color-mix(in srgb, var(--ad-accent, #c45120) 35%, transparent);
+}
+.pbc-hint-tag.tone-api {
+  background: var(--ad-ice, #edf5fc); color: var(--ad-blue, #236da8);
+  border-color: color-mix(in srgb, var(--ad-blue, #236da8) 35%, transparent);
+}
+.pbc-hint-tag.tone-event {
+  background: var(--arch-event-bg); color: var(--arch-event);
+  border-style: dashed; border-color: color-mix(in srgb, var(--arch-event) 55%, transparent);
+}
+.pbc-hint-preview {
+  color: var(--ad-ink, #232a35); opacity: .82;
 }
 .pbc-node-panel {
   margin-top: 8px; border: 1px solid var(--ad-line, #e1e6ee); border-radius: 10px;
@@ -779,6 +945,9 @@ function serviceLabel(s) {
 }
 .pbc-node-panel.cat-west, .pbc-node-panel.cat-east, .pbc-node-panel.cat-system {
   border-color: color-mix(in srgb, var(--ad-blue, #236da8) 42%, var(--ad-line, #e1e6ee));
+}
+.pbc-node-panel.focus-event {
+  border-color: color-mix(in srgb, var(--arch-event) 55%, var(--ad-line, #e1e6ee));
 }
 .pbc-node-panel-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
@@ -819,13 +988,50 @@ function serviceLabel(s) {
 .pbc-node-panel-body {
   display: flex; flex-direction: column; gap: 10px; padding: 10px 12px;
 }
-.pbc-node-section { min-width: 0; }
+.pbc-node-section {
+  min-width: 0; border-radius: 8px; padding: 2px;
+  transition: background .16s ease, box-shadow .16s ease, border-color .16s ease;
+}
 .pbc-node-section + .pbc-node-section {
-  padding-top: 8px; border-top: 1px dashed var(--ad-line, #e1e6ee);
+  padding-top: 10px; border-top: 1px dashed var(--ad-line, #e1e6ee);
+}
+.pbc-node-section.focused {
+  padding: 8px 10px; border: 1px solid transparent;
+}
+.pbc-node-section.sec-api.focused {
+  border-color: color-mix(in srgb, var(--ad-blue, #236da8) 48%, var(--ad-line, #e1e6ee));
+  background: color-mix(in srgb, var(--ad-ice, #edf5fc) 36%, var(--ad-paper, #fff));
+  box-shadow: inset 3px 0 0 var(--ad-blue, #236da8);
+}
+.pbc-node-panel.cat-north .pbc-node-section.sec-api.focused {
+  border-color: color-mix(in srgb, var(--ad-accent, #c45120) 48%, var(--ad-line, #e1e6ee));
+  background: color-mix(in srgb, var(--ad-soft, #fff1e8) 38%, var(--ad-paper, #fff));
+  box-shadow: inset 3px 0 0 var(--ad-accent, #c45120);
+}
+.pbc-node-section.sec-event.focused {
+  border-color: color-mix(in srgb, var(--arch-event) 52%, var(--ad-line, #e1e6ee));
+  background: color-mix(in srgb, var(--arch-event-bg) 52%, var(--ad-paper, #fff));
+  box-shadow: inset 3px 0 0 var(--arch-event);
 }
 .pbc-node-section-h {
   display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
   font-size: 11.5px; font-weight: 600; color: var(--ad-ink, #232a35); margin-bottom: 6px;
+}
+.pbc-sec-title { display: inline-flex; align-items: center; gap: 6px; }
+.pbc-focus-pill {
+  font-size: 10px; font-weight: 600; padding: 0 6px; border-radius: 999px; line-height: 16px;
+}
+.pbc-focus-pill.api {
+  background: var(--ad-ice, #edf5fc); color: var(--ad-blue, #236da8);
+  border: 1px solid color-mix(in srgb, var(--ad-blue, #236da8) 38%, transparent);
+}
+.pbc-node-panel.cat-north .pbc-focus-pill.api {
+  background: var(--ad-soft, #fff1e8); color: var(--ad-accent, #c45120);
+  border-color: color-mix(in srgb, var(--ad-accent, #c45120) 38%, transparent);
+}
+.pbc-focus-pill.event {
+  background: var(--arch-event-bg); color: var(--arch-event);
+  border: 1px dashed color-mix(in srgb, var(--arch-event) 55%, transparent);
 }
 .pbc-node-section-h small { font-weight: 400; font-size: 10.5px; }
 .pbc-node-list {
@@ -844,8 +1050,8 @@ function serviceLabel(s) {
   background: color-mix(in srgb, var(--ad-soft, #fff1e8) 45%, var(--ad-paper, #fff));
 }
 .pbc-node-event-row:hover {
-  border-color: var(--ad-blue, #236da8);
-  background: color-mix(in srgb, var(--ad-ice, #edf5fc) 45%, var(--ad-paper, #fff));
+  border-color: var(--arch-event);
+  background: color-mix(in srgb, var(--arch-event-bg) 55%, var(--ad-paper, #fff));
 }
 .pbc-dir-tag {
   flex: 0 0 auto; font-size: 10px; padding: 1px 6px; border-radius: 4px; font-weight: 500;
@@ -886,13 +1092,13 @@ function serviceLabel(s) {
 .pbc-ev-topic {
   font-size: 11px; padding: 1px 6px; border-radius: 4px;
   background: var(--ad-paper, #fff); border: 1px solid var(--ad-line, #e1e6ee);
-  color: var(--ad-blue, #236da8);
+  color: var(--arch-event);
 }
 .pbc-row-cue {
   margin-left: auto; flex: 0 0 auto; font-size: 11px; color: var(--ad-dim, #647082);
 }
 .pbc-node-row:hover .pbc-row-cue { color: var(--ad-accent, #c45120); }
-.pbc-node-event-row:hover .pbc-row-cue { color: var(--ad-blue, #236da8); }
+.pbc-node-event-row:hover .pbc-row-cue { color: var(--arch-event); }
 .pbc-node-empty {
   padding: 6px 10px; border-radius: 6px;
   border: 1px dashed var(--ad-line, #e1e6ee);

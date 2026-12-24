@@ -360,15 +360,15 @@ test('PBC 架构图：南北向仅放端/角色在边界上方，主数据同步
     assert.ok(w.x + w.w < layout.boundary.x, '西侧东西向节点应在边界左侧');
   }
   assert.ok(layout.eastNodes[0].x > layout.boundary.x + layout.boundary.w, '下游依赖方 PBC 应在东侧');
-  // 南北向边自上而下，东西向边水平流向。
-  const northEdge = layout.edges.find((e) => e.kind === 'north');
-  const sapEdge = layout.edges.find((e) => e.kind === 'east' && e.fromName === 'SAP PM 主数据系统');
-  const inEdge = layout.edges.find((e) => e.kind === 'inbound');
-  const outEdge = layout.edges.find((e) => e.kind === 'outbound');
-  assert.ok(northEdge.sy < northEdge.ty, '南北向连线应自上而下进入边界');
-  assert.ok(sapEdge && sapEdge.sx < sapEdge.tx, '主数据同步应从西侧水平向右连入');
-  assert.ok(inEdge.sx < inEdge.tx, '西侧上游 PBC 应水平向右连入');
-  assert.ok(outEdge.sx < outEdge.tx, '东侧下游 PBC 应水平向右连出');
+  // 南北向边自上而下，东西向边水平流向（按节点汇总为 API · N）。
+  const northEdge = layout.edges.find((e) => e.kind === 'api' && e.channel === 'north');
+  const sapEdge = layout.edges.find((e) => e.kind === 'api' && e.channel === 'east' && e.fromName === 'SAP PM 主数据系统');
+  const inEdge = layout.edges.find((e) => e.kind === 'api' && e.directionKind === 'east-in' && e.fromName === '维护与安全域');
+  const outEdge = layout.edges.find((e) => e.kind === 'api' && e.directionKind === 'east-out');
+  assert.ok(northEdge && northEdge.label === 'API · 1' && northEdge.sy < northEdge.ty, '南北向汇总连线应自上而下进入边界');
+  assert.ok(sapEdge && sapEdge.label === 'API · 1' && sapEdge.sx < sapEdge.tx, '主数据同步汇总连线应从西侧水平向右连入');
+  assert.ok(inEdge && inEdge.label === 'API · 1' && inEdge.sx < inEdge.tx, '西侧上游 PBC 汇总连线应水平向右连入');
+  assert.ok(outEdge && outEdge.label === 'API · 1' && outEdge.sx < outEdge.tx, '东侧下游 PBC 汇总连线应水平向右连出');
 });
 
 test('系统上下文图：东西向外部集成系统独立排在 PBC 左侧，不混入顶部南北向端行（#IL58CT）', () => {

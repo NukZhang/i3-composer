@@ -1,12 +1,13 @@
-// PBC AD「PBC 架构」边界系统图（#IL57G6 南北向垂直 + 东西向水平布局）。
+// PBC AD「PBC 架构」边界系统图（#IL57G6 南北向垂直 + 东西向水平布局；#IL5SQA 按 API 与事件汇总连线）。
 //
 // 信息分组与空间语义：
 //   - 本 PBC 居中且有明确边界：服务组件、数据库与中间件（含 Redis 等）都在边界内；
-//   - 南北向（端 / 角色 → 本 PBC 服务）：调用端排在边界正上方（北），橙色竖向箭头自上而下进入；
-//   - 东西向（PBC 服务间交互及外部后端系统集成）：调用本 PBC 的上游 PBC / 外部集成系统在左侧（西）向右连入，
-//     本 PBC 依赖的下游 PBC / 外部集成系统在右侧（东）向右连出，蓝色水平箭头表达东西向协作与集成；
-//   - 每条连线对应一个真实接口，线上只显示接口名，可筛选、悬停聚焦并点击查看契约详情；
-//   - 跨域事件在下方清单逐条列出真实 topic，不猜测缺失调用方。
+//   - 南北向（端 / 角色 → 本 PBC 服务）：调用端排在边界正上方（北），每个角色归并为 1 条橙色实线（徽标 API · N）；
+//   - 东西向（PBC 服务间交互及外部后端系统集成）：调用本 PBC 的上游 PBC / 外部系统在左侧（西），
+//     本 PBC 依赖的下游 PBC / 外部系统在右侧（东）；存在接口时每个节点归并为 1 条蓝色实线（徽标 API · N）；
+//   - 跨域事件（发布 / 订阅）：当外部节点与本 PBC 存在跨域事件时，独立绘制 1 条虚线（徽标 事件 · M），
+//     箭头由发布方指向订阅方（双向事件用双端箭头）；即使外部节点无东西向 API 也纳入画布展示；
+//   - 完整逐条接口与事件保留在 rawEdges / events 中，点击节点或连线在画布下方展开明细并聚焦对应区块。
 import { activePBCGroup, listOf, pbcArchitecture } from './adWorkbench.js';
 
 function apiKey(a) {
@@ -57,6 +58,243 @@ function isPbcLike(id) {
   return /(^|[^A-Za-z])PBC[-_]?\d+/i.test(s) || /#PBC-/i.test(s) || /^pbc[-_]/i.test(s);
 }
 
+// ---------- 节点与事件归属归一化工具（汇总连线与下方明细面板共用同一套匹配口径） ----------
+
+function isUnknownText(s) {
+  const t = String(s || '').trim().toLowerCase();
+  return !t || t.startsWith('未登记') || t.startsWith('unknown:') || t === 'unknown';
+}
+
+function addNormalizedTokens(set, raw) {
+  const s = String(raw || '').trim();
+  if (!s || isUnknownText(s)) return;
+  const low = s.toLowerCase();
+  set.add(low);
+  if (low.startsWith('caller:')) {
+    const rest = low.slice(7).trim();
+    if (rest && !isUnknownText(rest)) set.add(rest);
+  }
+  if (low.includes('#')) {
+    const idx = low.lastIndexOf('#');
+    const head = low.slice(0, idx).trim();
+    const tail = low.slice(idx + 1).trim();
+    if (head && !isUnknownText(head)) set.add(head);
+    if (tail && !isUnknownText(tail)) set.add(tail);
+  }
+}
+
+function buildNodeTokenSet(node) {
+  const set = new Set();
+  if (!node || node.kind === 'unknown') return set;
+  addNormalizedTokens(set, node.key);
+  addNormalizedTokens(set, node.name);
+  for (const id of listOf(node.ids)) addNormalizedTokens(set, id);
+  return set;
+}
+
+function peerTokensOfEvent(row) {
+  const set = new Set();
+  if (!row) return set;
+  const flow = row.flow || {};
+  const ev = row.event || {};
+  if (row.direction === 'out') {
+    for (const v of [row.consumerKey, row.consumerName, flow.consumerKey, flow.consumerId, flow.consumerUnit, flow.consumerName]) {
+      addNormalizedTokens(set, v);
+    }
+  } else {
+    for (const v of [row.producerKey, row.producerName, ev.producerPbcId, ev.producerComponentId, flow.producerKey, flow.producerId, flow.producerUnit, flow.producerName]) {
+      addNormalizedTokens(set, v);
+    }
+  }
+  return set;
+}
+
+function eventMatchesNode(row, node, nodeTokens) {
+  if (!row || !node) return false;
+  if (node.kind === 'unknown') {
+    if (row.direction === 'in') return !row.resolved || isUnknownText(row.producerKey || row.producerName);
+    return isUnknownText(row.consumerKey || row.consumerName);
+  }
+  if (!nodeTokens.size) return false;
+  const peerTokens = peerTokensOfEvent(row);
+  for (const t of peerTokens) {
+    if (nodeTokens.has(t)) return true;
+  }
+  return false;
+}
+
+function compareByIdThenLabel(a, b) {
+  const ai = String(a.apiId || a.eventId || '');
+  const bi = String(b.apiId || b.eventId || '');
+  if (ai && bi && ai !== bi) return ai.localeCompare(bi, undefined, { numeric: true });
+  if (ai && !bi) return -1;
+  if (!ai && bi) return 1;
+  return String(a.name || a.path || a.topic || '').localeCompare(String(b.name || b.path || b.topic || ''));
+}
+
+function deduplicateNodeApiEdges(rawList) {
+  const out = [];
+  const seen = new Set();
+  for (const e of rawList) {
+    if (!e) continue;
+    const apiObj = e.api || null;
+    const depObj = e.dep || null;
+    const directionKind = e.kind === 'north' ? 'north' : (e.kind === 'outbound' ? 'east-out' : 'east-in');
+    const apiId = e.apiId || (apiObj && apiObj.id) || (depObj && depObj.apiId) || '';
+    const method = e.method || (apiObj && apiObj.method) || (depObj && depObj.method) || '';
+    const path = e.path || (apiObj && apiObj.path) || (depObj && depObj.path) || '';
+    const name = (apiObj && apiObj.name) || e.label || path || apiId || '未登记接口';
+    const dedupeKey = `${directionKind}|${apiId || `${method} ${path}` || name}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    out.push(e);
+  }
+  return out;
+}
+
+function deduplicateNodeEventRows(rows) {
+  const out = [];
+  const seen = new Set();
+  for (const row of rows) {
+    if (!row) continue;
+    const dedupeKey = `${row.direction}|${row.topic || ''}|${row.producerKey || row.producerName || ''}|${row.consumerKey || row.consumerName || ''}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    out.push(row);
+  }
+  return out;
+}
+
+function buildSummaryEdges(pbcName, callers, externals, rawEdges, allEventRows) {
+  const summaryEdges = [];
+
+  const summarizeNode = (peerGroup, node) => {
+    const nodeKey = `${peerGroup}:${node.key}`;
+    const channel = peerGroup === 'caller' ? 'north' : 'east';
+    const isUnknown = node.kind === 'unknown';
+
+    // 1) 汇总该节点的全部 API
+    const matchedApis = rawEdges.filter((e) => {
+      if (!e) return false;
+      if (peerGroup === 'caller') return e.kind === 'north' && e.fromKey === node.key;
+      return e.kind !== 'north' && (e.fromKey === node.key || e.toKey === node.key);
+    });
+    const dedupApis = deduplicateNodeApiEdges(matchedApis);
+    if (dedupApis.length > 0) {
+      let inCount = 0;
+      let outCount = 0;
+      const serviceKeys = new Set();
+      for (const e of dedupApis) {
+        if (e.kind === 'outbound') outCount++;
+        else inCount++;
+        if (e.toSide === 'service' && e.toKey) serviceKeys.add(e.toKey);
+      }
+      const flowDirection = peerGroup === 'caller'
+        ? 'in'
+        : (inCount > 0 && outCount > 0 ? 'both' : (outCount > 0 ? 'out' : 'in'));
+      const bidirectional = flowDirection === 'both';
+      const directionKind = peerGroup === 'caller'
+        ? 'north'
+        : (flowDirection === 'both' ? 'east-both' : (flowDirection === 'out' ? 'east-out' : 'east-in'));
+      const fromName = flowDirection === 'out' ? pbcName : node.name;
+      const toName = flowDirection === 'out' ? node.name : pbcName;
+      const direction = bidirectional
+        ? `${node.name} ↔ ${pbcName}`
+        : `${fromName} → ${toName}`;
+      const preview = dedupApis.slice(0, 3).map((e) => e.label || e.path || e.apiId).filter(Boolean).join('、');
+      const more = dedupApis.length > 3 ? ` 等 ${dedupApis.length} 条` : '';
+      const testid = peerGroup === 'caller'
+        ? 'ad-arch-north-api'
+        : (flowDirection === 'out' ? 'ad-arch-outbound-api' : 'ad-arch-east-api');
+      summaryEdges.push({
+        id: `summary:${channel}:api:${node.key}`,
+        kind: 'api',
+        channel,
+        directionKind,
+        flowDirection,
+        bidirectional,
+        testid,
+        nodeKey,
+        peerGroup,
+        peerKey: node.key,
+        peerName: node.name,
+        count: dedupApis.length,
+        inCount,
+        outCount,
+        label: `API · ${dedupApis.length}`,
+        fromName,
+        toName,
+        direction,
+        previewText: preview ? `${preview}${more}` : '',
+        title: `${direction} · ${dedupApis.length} 条接口${preview ? `（${preview}${more}）` : ''} · 点击查看全部接口明细`,
+        serviceKeys: [...serviceKeys],
+        unknown: isUnknown,
+        items: dedupApis,
+      });
+    }
+
+    // 2) 汇总该节点的全部跨域事件
+    const nodeTokens = buildNodeTokenSet(node);
+    const matchedEvents = deduplicateNodeEventRows(
+      allEventRows.filter((row) => eventMatchesNode(row, node, nodeTokens)),
+    );
+    // 未登记外部节点仅在显式匹配到未解析事件且不制造冗余噪音时展示；实名节点有事件必画虚线。
+    if (matchedEvents.length > 0 && !isUnknown) {
+      let inCount = 0;
+      let outCount = 0;
+      for (const r of matchedEvents) {
+        if (r.direction === 'out') outCount++;
+        else inCount++;
+      }
+      const flowDirection = inCount > 0 && outCount > 0 ? 'both' : (outCount > 0 ? 'out' : 'in');
+      const bidirectional = flowDirection === 'both';
+      const directionKind = flowDirection === 'both'
+        ? 'event-both'
+        : (flowDirection === 'out' ? 'event-out' : 'event-in');
+      // 事件流向：发布方 → 订阅方。out 表示本 PBC 发布给外部节点，in 表示外部节点发布给本 PBC。
+      const fromName = flowDirection === 'out' ? pbcName : node.name;
+      const toName = flowDirection === 'out' ? node.name : pbcName;
+      const direction = bidirectional
+        ? `${node.name} ↔ ${pbcName}`
+        : `${fromName} → ${toName}`;
+      const preview = matchedEvents.slice(0, 3).map((r) => r.name || r.topic).filter(Boolean).join('、');
+      const more = matchedEvents.length > 3 ? ` 等 ${matchedEvents.length} 条` : '';
+      const testid = flowDirection === 'out'
+        ? 'ad-arch-event-out-edge'
+        : (flowDirection === 'in' ? 'ad-arch-event-in-edge' : 'ad-arch-event-edge');
+      summaryEdges.push({
+        id: `summary:${channel}:event:${node.key}`,
+        kind: 'event',
+        channel,
+        directionKind,
+        flowDirection,
+        bidirectional,
+        testid,
+        nodeKey,
+        peerGroup,
+        peerKey: node.key,
+        peerName: node.name,
+        count: matchedEvents.length,
+        inCount,
+        outCount,
+        label: `事件 · ${matchedEvents.length}`,
+        fromName,
+        toName,
+        direction,
+        previewText: preview ? `${preview}${more}` : '',
+        title: `${direction} · ${matchedEvents.length} 条跨域事件${preview ? `（${preview}${more}）` : ''} · 点击查看全部事件明细`,
+        serviceKeys: [],
+        unknown: false,
+        items: matchedEvents,
+      });
+    }
+  };
+
+  for (const c of callers) summarizeNode('caller', c);
+  for (const ext of externals) summarizeNode('ext', ext);
+  return summaryEdges;
+}
+
 export function buildPbcArchModel(view, pbcId, actorName) {
   const arch = pbcArchitecture(view, pbcId);
   const group = activePBCGroup(view, pbcId);
@@ -85,7 +323,6 @@ export function buildPbcArchModel(view, pbcId, actorName) {
     record: c,
   }));
   const serviceById = new Map(services.map((s) => [s.id || s.key, s]));
-  const serviceByKey = new Map(services.map((s) => [s.key, s]));
   const resources = [
     ...listOf(arch.datastores).map((d, i) => ({ key: d.id || d.name || `dst-${i}`, kind: 'datastore', name: d.name || d.id || '未登记数据存储', record: d })),
     ...listOf(arch.middleware).map((m, i) => ({ key: m.id || m.name || `mw-${i}`, kind: 'middleware', name: m.name || m.id || '未登记中间件', record: m })),
@@ -111,9 +348,19 @@ export function buildPbcArchModel(view, pbcId, actorName) {
   const addExternal = (key, name, kind) => {
     const canonical = key || `ext:${name || 'unknown'}`;
     let hit = externals.get(canonical);
-    if (!hit && name) {
-      for (const n of externals.values()) {
-        if (n.name === name && n.kind !== 'unknown' && kind !== 'unknown') { hit = n; break; }
+    if (!hit && kind !== 'unknown') {
+      const candTokens = new Set();
+      addNormalizedTokens(candTokens, canonical);
+      addNormalizedTokens(candTokens, name);
+      if (candTokens.size) {
+        for (const n of externals.values()) {
+          if (n.kind === 'unknown') continue;
+          const nt = buildNodeTokenSet(n);
+          for (const t of candTokens) {
+            if (nt.has(t)) { hit = n; break; }
+          }
+          if (hit) break;
+        }
       }
     }
     if (!hit) {
@@ -260,10 +507,6 @@ export function buildPbcArchModel(view, pbcId, actorName) {
   }
   for (const d of projectOutbound) {
     if (!d) continue;
-    if (d.fromKey && isSelfRef(d.fromKey) === false && localKey && d.fromKey !== localKey
-      && d.fromKey !== pbc.id && String(d.fromKey) !== String(unit)) {
-      // 出站列表理论上只含本 PBC 出发的依赖；不匹配时仍保留数据，但按真实 fromName 说明。
-    }
     if (d.toKey && isSelfRef(d.toKey)) continue;
     const toKey = d.toKey || d.toName || '';
     const toName = d.toName || pickActorName(view, toKey, actorName) || toKey || '未登记提供方';
@@ -292,7 +535,6 @@ export function buildPbcArchModel(view, pbcId, actorName) {
     if (hit) return { producerKey: hit.producerKey || '', producerName: hit.producerName || hit.producerKey || '' };
     const flow = listOf(project.eventFlows).find((f) => f && f.topic === topic && (!localKey || f.producerKey !== localKey));
     if (flow) return { producerKey: flow.producerKey || '', producerName: flow.producerName || flow.producerKey || '' };
-    // 同一设计视图内的发布事件：跨 PBC 订阅条目可能没有项目级 eventFlows，按 producerPbcId 找发布方。
     const pub = listOf(view && view.events && view.events.published).find((e) => e && e.topic === topic && e.producerPbcId && e.producerPbcId !== pbc.id);
     if (pub) {
       const key = (unit && pub.producerPbcId && !String(pub.producerPbcId).includes('#')) ? `${unit}#${pub.producerPbcId}` : pub.producerPbcId;
@@ -334,7 +576,6 @@ export function buildPbcArchModel(view, pbcId, actorName) {
       consumerName: pbcName, consumerKey: localKey, resolved: !!prov,
     });
   }
-  // 补齐项目级订阅与事件流中以本 PBC 为消费方的条目（防止本单元 events.subscribed 为空时漏掉已解析订阅）。
   for (const s of listOf(project.subscriptions)) {
     if (!s || !s.topic) continue;
     if (localKey && s.consumerKey && s.consumerKey !== localKey) continue;
@@ -370,7 +611,6 @@ export function buildPbcArchModel(view, pbcId, actorName) {
       consumerName: pbcName, consumerKey: localKey, resolved: !!pKey,
     });
   }
-  const outRows = [];
   const seenOut = new Set();
   const pushOut = (topic, consumerKey, consumerName, flow) => {
     const t = String(topic || '').trim().toLowerCase();
@@ -386,15 +626,13 @@ export function buildPbcArchModel(view, pbcId, actorName) {
     const cKey = consumerKey || '';
     const cName = consumerName || cKey || '未登记消费方';
     const localEvent = pubByTopic.get(topic) || null;
-    const row = {
+    eventsOut.push({
       id: `outflow:${topic}:${cKey || cName}`, direction: 'out',
       topic: topic || '', name: (localEvent && localEvent.name) || topic || '未登记事件',
       event: localEvent, flow: flow || null,
       producerName: pbcName, producerKey: localKey,
       consumerName: cName, consumerKey: cKey,
-    };
-    eventsOut.push(row);
-    outRows.push(row);
+    });
   };
   for (const f of listOf(project.eventFlows)) {
     if (!f || !f.producerKey) continue;
@@ -404,7 +642,6 @@ export function buildPbcArchModel(view, pbcId, actorName) {
     if (f.consumerKey && localKey && f.consumerKey === localKey) continue;
     pushOut(f.topic, f.consumerKey, f.consumerName, f);
   }
-  // 同一设计视图里已登记的发布/订阅：补出跨 PBC 的发布流向（不造消费方）。
   for (const pub of arch.publications) {
     if (!pub || !pub.topic) continue;
     const subs = listOf(view && view.events && view.events.subscribed)
@@ -422,17 +659,56 @@ export function buildPbcArchModel(view, pbcId, actorName) {
       pushOut(pub.topic, c, cName, null);
     }
   }
+
+  // ---------- 零遗漏：仅存在跨域事件、没有东西向 API 的实名外部 PBC / 系统也纳入画布节点 ----------
+  const allEventRows = [...eventsIn, ...eventsOut];
+  const matchesExistingPeer = (row) => {
+    for (const c of callers.values()) {
+      if (c.kind !== 'unknown' && eventMatchesNode(row, c, buildNodeTokenSet(c))) return true;
+    }
+    for (const ext of externals.values()) {
+      if (ext.kind !== 'unknown' && eventMatchesNode(row, ext, buildNodeTokenSet(ext))) return true;
+    }
+    return false;
+  };
+  for (const row of allEventRows) {
+    if (!row || matchesExistingPeer(row)) continue;
+    const flow = row.flow || {};
+    const ev = row.event || {};
+    if (row.direction === 'in') {
+      const pKey = String(row.producerKey || flow.producerKey || ev.producerPbcId || '').trim();
+      const pNameRaw = String(row.producerName || flow.producerName || '').trim();
+      if (isUnknownText(pKey) && isUnknownText(pNameRaw)) continue;
+      if ((pKey && isSelfRef(pKey)) || (pNameRaw && isSelfRef(pNameRaw))) continue;
+      const pName = (!isUnknownText(pNameRaw) ? pNameRaw : '') || (pKey ? pickActorName(view, pKey, actorName) : '') || pKey;
+      const kind = (isPbcLike(pKey) || pKey.includes('#') || flow.producerId || flow.producerUnit) ? 'pbc' : 'system';
+      addExternal(pKey || `event-in:${pName}`, pName, kind);
+    } else {
+      const cKey = String(row.consumerKey || flow.consumerKey || '').trim();
+      const cNameRaw = String(row.consumerName || flow.consumerName || '').trim();
+      if (isUnknownText(cKey) && isUnknownText(cNameRaw)) continue;
+      if ((cKey && isSelfRef(cKey)) || (cNameRaw && isSelfRef(cNameRaw))) continue;
+      const cName = (!isUnknownText(cNameRaw) ? cNameRaw : '') || (cKey ? pickActorName(view, cKey, actorName) : '') || cKey;
+      const kind = (isPbcLike(cKey) || cKey.includes('#') || flow.consumerId || flow.consumerUnit) ? 'pbc' : 'system';
+      addExternal(cKey || `event-out:${cName}`, cName, kind);
+    }
+  }
+
   const callerList = [...callers.values()].sort((a, b) => (a.kind === 'unknown') - (b.kind === 'unknown'));
   const externalList = [...externals.values()].sort((a, b) => (a.kind === 'unknown') - (b.kind === 'unknown'));
+  const rawEdges = [...edgeMap.values()];
+  const summaryEdges = buildSummaryEdges(pbcName, callerList, externalList, rawEdges, allEventRows);
+
   return {
     known: !!group,
     pbc, pbcId: pbcKey, pbcName, localKey, unit,
     services, resources,
     callers: callerList,
     externals: externalList,
-    edges: [...edgeMap.values()],
+    rawEdges,
+    edges: summaryEdges,
     events: { inbound: eventsIn, outbound: eventsOut },
-    eventRows: [...eventsIn, ...eventsOut],
+    eventRows: allEventRows,
     diagnostics: listOf(project.diagnostics),
     unowned: (view && view.unowned) || null,
   };
@@ -440,31 +716,31 @@ export function buildPbcArchModel(view, pbcId, actorName) {
 
 const GEOM = {
   width: 960,
-  pad: 18,
+  pad: 20,
   topPad: 18,
   northW: 168,
-  northH: 44,
-  northGapX: 16,
-  northGapY: 66,
-  leftW: 164,
+  northH: 46,
+  northGapX: 18,
+  northGapY: 74,
+  leftW: 168,
   boundW: 460,
-  rightW: 164,
-  gap: 134,
-  nodeGap: 12,
+  rightW: 168,
+  gap: 156,
+  nodeGap: 16,
   serviceW: 208,
   serviceH: 44,
   serviceGap: 12,
   resH: 30,
   resGap: 8,
-  labelMaxW: 136,
-  labelH: 20,
+  labelMaxW: 112,
+  labelH: 22,
 };
 const BOUND_HEADER = 40;
 const BOUND_PAD = 14;
 
 function textWidth(text) {
   let w = 0;
-  for (const ch of String(text || '')) w += /[\u4e00-\u9fff]/.test(ch) ? 10 : 6.2;
+  for (const ch of String(text || '')) w += /[\u4e00-\u9fff]/.test(ch) ? 11.5 : 7;
   return w;
 }
 function cubicPoint(p0, c1, c2, p1, t) {
@@ -481,7 +757,7 @@ function cubicTangent(p0, c1, c2, p1, t) {
     y: 3 * u * u * (c1.y - p0.y) + 6 * u * t * (c2.y - c1.y) + 3 * t * t * (p1.y - c2.y),
   };
 }
-function boxHits(box, blockers, pad = 4) {
+function boxHits(box, blockers, pad = 6) {
   for (const b of blockers) {
     if (box.x < b.x + b.w + pad && box.x + box.w > b.x - pad && box.y < b.y + b.h + pad && box.y + box.h > b.y - pad) return true;
   }
@@ -490,11 +766,49 @@ function boxHits(box, blockers, pad = 4) {
 function boxScore(box, blockers) {
   let score = 0;
   for (const b of blockers) {
-    const ox = Math.max(0, Math.min(box.x + box.w, b.x + b.w + 2) - Math.max(box.x, b.x - 2));
-    const oy = Math.max(0, Math.min(box.y + box.h, b.y + b.h + 2) - Math.max(box.y, b.y - 2));
+    const ox = Math.max(0, Math.min(box.x + box.w, b.x + b.w + 4) - Math.max(box.x, b.x - 4));
+    const oy = Math.max(0, Math.min(box.y + box.h, b.y + b.h + 4) - Math.max(box.y, b.y - 4));
     if (ox > 0 && oy > 0) score += ox * oy + 100;
   }
   return score;
+}
+
+// 一维保序约束投影：尽量贴近各连线自然对齐位置，同时保证相邻端口间最小间距不重合、不交叉。
+function distributePorts(idealValues, minVal, maxVal, minGap) {
+  const n = idealValues.length;
+  if (!n) return [];
+  if (n === 1) return [Math.max(minVal, Math.min(maxVal, idealValues[0]))];
+  const span = Math.max(0, maxVal - minVal);
+  const gap = Math.min(minGap, span / (n - 1));
+  const vals = idealValues.map((v) => Math.max(minVal, Math.min(maxVal, v)));
+  for (let i = 1; i < n; i++) {
+    if (vals[i] < vals[i - 1] + gap) vals[i] = vals[i - 1] + gap;
+  }
+  if (vals[n - 1] > maxVal) {
+    vals[n - 1] = maxVal;
+    for (let i = n - 2; i >= 0; i--) {
+      if (vals[i] > vals[i + 1] - gap) vals[i] = vals[i + 1] - gap;
+    }
+  }
+  if (vals[0] < minVal) {
+    vals[0] = minVal;
+    for (let i = 1; i < n; i++) {
+      if (vals[i] < vals[i - 1] + gap) vals[i] = vals[i - 1] + gap;
+    }
+  }
+  return vals;
+}
+
+function externalSubtitle(n) {
+  if (n.kind === 'unknown') return '未登记（判不了）';
+  if (n.kind === 'system') return '外部系统（东西向集成）';
+  if (!n.hasApi && n.hasEvent) {
+    if (n.hasEventIn && !n.hasEventOut) return '事件发布方 PBC';
+    if (!n.hasEventIn && n.hasEventOut) return '事件订阅方 PBC';
+    return '事件协作 PBC';
+  }
+  if (n.hasApiIn && n.hasApiOut) return '协作 PBC（东西向双向）';
+  return n.side === 'west' ? '调用方 PBC（东西向入）' : '依赖方 PBC（东西向出）';
 }
 
 export function layoutPbcArch(model) {
@@ -503,30 +817,58 @@ export function layoutPbcArch(model) {
   const resources = model.resources || [];
   const callers = model.callers || [];
   const externals = model.externals || [];
+  const summaryEdges = model.edges || [];
 
-  // ---------- 东西向外部节点分侧：调用本 PBC 的上游 PBC 放西侧（左→中），本 PBC 依赖的下游（含双向）放东侧（中→右） ----------
-  const extHasIn = new Set();
-  const extHasOut = new Set();
-  for (const e of model.edges || []) {
-    if (e.kind === 'north') continue;
-    if (e.fromSide === 'right' && e.fromKey) extHasIn.add(e.fromKey);
-    if (e.toSide === 'right' && e.toKey) extHasOut.add(e.toKey);
+  // ---------- 统计每个外部节点的 API / 事件连接方向，确定西侧（上游入）与东侧（下游出）归属 ----------
+  const extStats = new Map();
+  const ensureStat = (key) => {
+    if (!extStats.has(key)) {
+      extStats.set(key, {
+        hasApi: false, hasApiIn: false, hasApiOut: false,
+        hasEvent: false, hasEventIn: false, hasEventOut: false,
+        edgeCount: 0,
+      });
+    }
+    return extStats.get(key);
+  };
+  for (const e of summaryEdges) {
+    if (e.peerGroup !== 'ext' || !e.peerKey) continue;
+    const st = ensureStat(e.peerKey);
+    st.edgeCount += 1;
+    if (e.kind === 'api') {
+      st.hasApi = true;
+      if (e.flowDirection === 'in' || e.flowDirection === 'both') st.hasApiIn = true;
+      if (e.flowDirection === 'out' || e.flowDirection === 'both') st.hasApiOut = true;
+    } else if (e.kind === 'event') {
+      st.hasEvent = true;
+      if (e.flowDirection === 'in' || e.flowDirection === 'both') st.hasEventIn = true;
+      if (e.flowDirection === 'out' || e.flowDirection === 'both') st.hasEventOut = true;
+    }
   }
+
   const westRaw = [];
   const eastRaw = [];
   const extSideOf = new Map(); // extKey -> 'west' | 'east'
   for (const n of externals) {
-    if (extHasIn.has(n.key) && !extHasOut.has(n.key)) {
-      westRaw.push({ ...n, side: 'west' });
-      extSideOf.set(n.key, 'west');
-    } else {
-      eastRaw.push({ ...n, side: 'east' });
-      extSideOf.set(n.key, 'east');
+    const st = extStats.get(n.key) || {
+      hasApi: false, hasApiIn: false, hasApiOut: false,
+      hasEvent: false, hasEventIn: false, hasEventOut: false,
+      edgeCount: 0,
+    };
+    let side = 'east';
+    if (st.hasApi) {
+      side = (st.hasApiIn && !st.hasApiOut) ? 'west' : 'east';
+    } else if (st.hasEvent) {
+      side = (st.hasEventIn && !st.hasEventOut) ? 'west' : 'east';
     }
+    const enriched = { ...n, ...st, side };
+    enriched.subtitle = externalSubtitle(enriched);
+    extSideOf.set(n.key, side);
+    if (side === 'west') westRaw.push(enriched);
+    else eastRaw.push(enriched);
   }
 
-  // 按实际服务与资源数量动态收缩边界宽度：单服务始终撑满边界宽度，杜绝单服务偏居左侧、
-  // 箭头穿越空白区的问题；双资源自动双列并排（#IL5685 / #IL57G6）。
+  // 按实际服务与资源数量动态收缩边界宽度：单服务撑满边界宽度，双资源并排。
   const svcCols = services.length <= 1 ? 1 : 2;
   const resCols = resources.length <= 1 ? 1 : 2;
   const boundW = svcCols === 1 ? (resources.length <= 1 ? 290 : 368) : g.boundW;
@@ -562,25 +904,18 @@ export function layoutPbcArch(model) {
     : svcBottomRel;
   const contentH = Math.max(resBottomRel + BOUND_PAD, services.length || resources.length ? 0 : BOUND_HEADER + 48);
 
-  // 端口计数：东西向外部节点高度按连线条数展开，避免多接口挤在一起。
-  const westEdgeCount = new Map();
-  const eastEdgeCount = new Map();
-  for (const e of model.edges || []) {
-    if (e.kind === 'north') continue;
-    const k = e.fromSide === 'right' ? e.fromKey : (e.toSide === 'right' ? e.toKey : '');
-    if (!k) continue;
-    const targetMap = extSideOf.get(k) === 'west' ? westEdgeCount : eastEdgeCount;
-    targetMap.set(k, (targetMap.get(k) || 0) + 1);
-  }
-  const nodeHeight = (count) => Math.max(44, 18 + Math.max(1, count) * 18);
-  const westNodes = westRaw.map((n) => ({ ...n, w: g.leftW, h: nodeHeight(westEdgeCount.get(n.key) || 0) }));
-  const eastNodes = eastRaw.map((n) => ({ ...n, w: g.rightW, h: nodeHeight(eastEdgeCount.get(n.key) || 0) }));
+  // 汇总边后每个外部节点最多 2 条线（API + 事件）：单线节点 52px，双线节点 64px 保证充足垂直错位。
+  const nodeHeight = (edgeCount) => (edgeCount >= 2 ? 64 : 52);
+  const westNodes = westRaw.map((n) => ({ ...n, w: g.leftW, h: nodeHeight(n.edgeCount) }));
+  const eastNodes = eastRaw.map((n) => ({ ...n, w: g.rightW, h: nodeHeight(n.edgeCount) }));
   const stackHeight = (nodes) => nodes.reduce((s, n) => s + n.h, 0) + Math.max(0, nodes.length - 1) * g.nodeGap;
 
-  const boundaryEdges = (model.edges || []).filter((e) => e.fromSide === 'boundary' || e.toSide === 'boundary');
-  const boundaryH = Math.max(contentH, 72 + Math.max(0, boundaryEdges.length - 1) * 18);
+  const westSummaryCount = westNodes.reduce((s, n) => s + Math.max(1, n.edgeCount), 0);
+  const eastSummaryCount = eastNodes.reduce((s, n) => s + Math.max(1, n.edgeCount), 0);
+  const maxSideEdges = Math.max(westSummaryCount, eastSummaryCount, 0);
+  const boundaryH = Math.max(contentH, BOUND_HEADER + 32 + Math.max(0, maxSideEdges - 1) * 28 + 20);
   const northBandH = hasNorth ? (g.northH + g.northGapY) : 0;
-  const midBandH = Math.max(boundaryH, stackHeight(westNodes), stackHeight(eastNodes), 144);
+  const midBandH = Math.max(boundaryH, stackHeight(westNodes), stackHeight(eastNodes), 148);
   const height = g.topPad + northBandH + midBandH + g.topPad;
 
   const midTopY = g.topPad + northBandH;
@@ -599,13 +934,13 @@ export function layoutPbcArch(model) {
     h: g.northH,
   }));
 
-  // 东西向 PBC 节点居中排在左右两列。
+  // 东西向节点居中排在左右两列。
   let wy = Math.round(midTopY + (midBandH - stackHeight(westNodes)) / 2);
   for (const n of westNodes) { n.x = westX; n.y = wy; wy += n.h + g.nodeGap; }
   let ey = Math.round(midTopY + (midBandH - stackHeight(eastNodes)) / 2);
   for (const n of eastNodes) { n.x = eastX; n.y = ey; ey += n.h + g.nodeGap; }
 
-  // 服务与资源绝对位置（供渲染与连线锚点）。
+  // 服务与资源绝对位置。
   const svcNodes = services.map((s, i) => {
     const col = i % svcCols;
     const row = Math.floor(i / svcCols);
@@ -631,166 +966,142 @@ export function layoutPbcArch(model) {
       ry: resTopRel + row * (g.resH + g.resGap),
     };
   });
-  const serviceMap = new Map(svcNodes.map((s) => [s.key, s]));
+
   const northMap = new Map(northNodes.map((n) => [n.key, n]));
   const westMap = new Map(westNodes.map((n) => [n.key, n]));
   const eastMap = new Map(eastNodes.map((n) => [n.key, n]));
-  const boundaryCenterY = boundY + boundaryH / 2;
 
-  // ---------- 端口分配：北向走上边竖直进入，东西向走左右边水平进出 ----------
-  const effective = (model.edges || []).map((raw) => {
-    const e = { ...raw, serviceKey: raw.toSide === 'service' ? raw.toKey : '' };
-    if (e.kind === 'north') {
+  // ---------- 汇总连线端口分配：API 在上/左，事件在下/右，保证同节点双线严格分离且永不交叉 ----------
+  const effective = summaryEdges.map((raw) => {
+    const e = { ...raw };
+    if (e.peerGroup === 'caller') {
       e.layoutAxis = 'north';
-      return e;
-    }
-    const extKey = e.fromSide === 'right' ? e.fromKey : (e.toSide === 'right' ? e.toKey : '');
-    const side = extSideOf.get(extKey) || 'east';
-    e.layoutAxis = side; // 'west' | 'east'
-    if (e.toSide === 'service' && (!e.toKey || !serviceMap.has(e.toKey))) {
-      e.toSide = 'boundary';
-      e.toBoundarySide = side;
+    } else {
+      e.layoutAxis = extSideOf.get(e.peerKey) || 'east';
     }
     return e;
   });
 
-  const spread = (start, len, i, k) => {
-    if (k <= 1) return start + len / 2;
-    const span = Math.min(len - 20, (k - 1) * 18);
-    return start + len / 2 + (i - (k - 1) / 2) * (span / (k - 1));
-  };
+  const kindOrder = (e) => (e.kind === 'api' ? 0 : 1);
 
-  const byNorthFrom = new Map();
-  const northTargets = [];
-  const byWest = new Map();
-  const byEast = new Map();
-  const byServiceWest = new Map();
-  const byServiceEast = new Map();
-  const boundWest = [];
-  const boundEast = [];
-
-  for (const e of effective) {
-    if (e.layoutAxis === 'north') {
-      if (!byNorthFrom.has(e.fromKey)) byNorthFrom.set(e.fromKey, []);
-      byNorthFrom.get(e.fromKey).push(e);
-      northTargets.push(e);
-      continue;
-    }
-    if (e.layoutAxis === 'west') {
-      const k = e.fromSide === 'right' ? e.fromKey : e.toKey;
-      if (!byWest.has(k)) byWest.set(k, []);
-      byWest.get(k).push(e);
-      if (e.toSide === 'service') {
-        if (!byServiceWest.has(e.toKey)) byServiceWest.set(e.toKey, []);
-        byServiceWest.get(e.toKey).push(e);
-      } else if (e.fromSide === 'boundary' || e.toSide === 'boundary') {
-        boundWest.push(e);
-      }
-      continue;
-    }
-    // east
-    const k = e.fromSide === 'right' ? e.fromKey : e.toKey;
-    if (!byEast.has(k)) byEast.set(k, []);
-    byEast.get(k).push(e);
-    if (e.toSide === 'service') {
-      if (!byServiceEast.has(e.toKey)) byServiceEast.set(e.toKey, []);
-      byServiceEast.get(e.toKey).push(e);
-    } else if (e.fromSide === 'boundary' || e.toSide === 'boundary') {
-      boundEast.push(e);
-    }
+  // 1) 南北向汇总边（上方节点下边框 ↔ 本 PBC 边界上边框）
+  const northEdges = effective.filter((e) => e.layoutAxis === 'north');
+  const northByPeer = new Map();
+  for (const e of northEdges) {
+    if (!northByPeer.has(e.peerKey)) northByPeer.set(e.peerKey, []);
+    northByPeer.get(e.peerKey).push(e);
   }
-
-  // 1) 南北向：从北侧节点下边框出发，竖直落到 PBC 边界上边框（对齐目标服务 X，不遮挡标题文字）。
-  for (const [key, list] of byNorthFrom.entries()) {
-    const node = northMap.get(key);
-    if (!node) continue;
-    list.sort((a, b) => a.id.localeCompare(b.id));
+  const northOrderList = [];
+  for (const n of northNodes) {
+    const list = (northByPeer.get(n.key) || []).sort((a, b) => kindOrder(a) - kindOrder(b));
     list.forEach((e, i) => {
-      e.sx = spread(node.x, node.w, i, list.length);
-      e.sy = node.y + node.h;
+      e._nodeX = list.length === 1 ? (n.x + n.w / 2) : (n.x + n.w * (i === 0 ? 0.34 : 0.66));
+      e._nodeY = n.y + n.h;
+      e._pairSibling = list.length > 1;
+      e._pairIndex = i;
+      northOrderList.push(e);
     });
   }
-  northTargets.sort((a, b) => (a.sx || 0) - (b.sx || 0) || a.id.localeCompare(b.id));
-  northTargets.forEach((e, i) => {
-    const svc = e.serviceKey && serviceMap.has(e.serviceKey) ? serviceMap.get(e.serviceKey) : null;
-    if (northTargets.length === 1 && northMap.has(e.fromKey)) {
-      const ncx = northMap.get(e.fromKey).x + northMap.get(e.fromKey).w / 2;
-      e.tx = Math.max(boundary.x + 28, Math.min(boundary.x + boundary.w - 28, ncx));
-    } else if (svc && svcCols > 1) {
-      e.tx = spread(svc.x, svc.w, i, northTargets.length);
+  const northBoundXs = distributePorts(
+    northOrderList.map((e) => e._nodeX),
+    boundary.x + 36,
+    boundary.x + boundary.w - 36,
+    56,
+  );
+  northOrderList.forEach((e, i) => {
+    const bx = northBoundXs[i];
+    const by = boundary.y;
+    if (e.flowDirection === 'out') {
+      e.sx = bx; e.sy = by;
+      e.tx = e._nodeX; e.ty = e._nodeY;
     } else {
-      e.tx = spread(boundary.x + 24, boundary.w - 48, i, northTargets.length);
+      e.sx = e._nodeX; e.sy = e._nodeY;
+      e.tx = bx; e.ty = by;
     }
-    e.ty = boundary.y;
   });
 
-  // 2) 西侧上游 PBC：右边框向右出线 → 本 PBC 服务左边框（或边界左边框）。
-  const otherY = (e) => {
-    if (e.fromSide === 'right' && westMap.has(e.fromKey)) return westMap.get(e.fromKey).y;
-    if (e.fromSide === 'right' && eastMap.has(e.fromKey)) return eastMap.get(e.fromKey).y;
-    if (e.toSide === 'right' && eastMap.has(e.toKey)) return eastMap.get(e.toKey).y;
-    if (e.toSide === 'service' && serviceMap.has(e.toKey)) return serviceMap.get(e.toKey).y;
-    return boundaryCenterY;
-  };
-  for (const [key, list] of byWest.entries()) {
-    const node = westMap.get(key);
-    if (!node) continue;
-    list.sort((a, b) => otherY(a) - otherY(b) || a.id.localeCompare(b.id));
+  // 2) 西侧汇总边（西侧节点右边框 ↔ 本 PBC 边界左边框）
+  const westEdges = effective.filter((e) => e.layoutAxis === 'west');
+  const westByPeer = new Map();
+  for (const e of westEdges) {
+    if (!westByPeer.has(e.peerKey)) westByPeer.set(e.peerKey, []);
+    westByPeer.get(e.peerKey).push(e);
+  }
+  const westOrderList = [];
+  for (const n of westNodes) {
+    const list = (westByPeer.get(n.key) || []).sort((a, b) => kindOrder(a) - kindOrder(b));
     list.forEach((e, i) => {
-      const y = spread(node.y, node.h, i, list.length);
-      if (e.fromSide === 'right') { e.sx = node.x + node.w; e.sy = y; }
-      if (e.toSide === 'right') { e.tx = node.x + node.w; e.ty = y; }
+      e._nodeX = n.x + n.w;
+      e._nodeY = list.length === 1 ? (n.y + n.h / 2) : (n.y + n.h * (i === 0 ? 0.26 : 0.74));
+      e._pairSibling = list.length > 1;
+      e._pairIndex = i;
+      westOrderList.push(e);
     });
   }
-  for (const [key, list] of byServiceWest.entries()) {
-    const svc = serviceMap.get(key);
-    list.sort((a, b) => (westMap.get(a.fromKey)?.y || 0) - (westMap.get(b.fromKey)?.y || 0) || a.id.localeCompare(b.id));
-    list.forEach((e, i) => {
-      e.tx = svc.x;
-      e.ty = spread(svc.y, svc.h, i, list.length);
-    });
-  }
-  boundWest.sort((a, b) => otherY(a) - otherY(b) || a.id.localeCompare(b.id));
-  boundWest.forEach((e, i) => {
-    const top = boundY + 48;
-    const bottom = boundY + boundaryH - 16;
-    const y = boundWest.length <= 1 ? (top + bottom) / 2 : top + (i * (bottom - top)) / (boundWest.length - 1);
-    if (e.fromSide === 'boundary') { e.sx = boundary.x; e.sy = y; }
-    if (e.toSide === 'boundary') { e.tx = boundary.x; e.ty = y; }
+  const westBoundYs = distributePorts(
+    westOrderList.map((e) => e._nodeY),
+    boundY + BOUND_HEADER + 18,
+    boundY + boundaryH - 18,
+    28,
+  );
+  westOrderList.forEach((e, i) => {
+    const bx = boundary.x;
+    const by = westBoundYs[i];
+    if (e.flowDirection === 'out') {
+      // 本 PBC → 西侧节点（例如本 PBC 发布事件给左侧调用方 PBC）
+      e.sx = bx; e.sy = by;
+      e.tx = e._nodeX; e.ty = e._nodeY;
+    } else {
+      // 西侧节点 → 本 PBC（含双向）
+      e.sx = e._nodeX; e.sy = e._nodeY;
+      e.tx = bx; e.ty = by;
+    }
   });
 
-  // 3) 东侧下游 PBC：本 PBC 边界/服务右边框向右出线 → 东侧节点左边框。
-  for (const [key, list] of byEast.entries()) {
-    const node = eastMap.get(key);
-    if (!node) continue;
-    list.sort((a, b) => otherY(a) - otherY(b) || a.id.localeCompare(b.id));
+  // 3) 东侧汇总边（本 PBC 边界右边框 ↔ 东侧节点左边框）
+  const eastEdges = effective.filter((e) => e.layoutAxis === 'east');
+  const eastByPeer = new Map();
+  for (const e of eastEdges) {
+    if (!eastByPeer.has(e.peerKey)) eastByPeer.set(e.peerKey, []);
+    eastByPeer.get(e.peerKey).push(e);
+  }
+  const eastOrderList = [];
+  for (const n of eastNodes) {
+    const list = (eastByPeer.get(n.key) || []).sort((a, b) => kindOrder(a) - kindOrder(b));
     list.forEach((e, i) => {
-      const y = spread(node.y, node.h, i, list.length);
-      if (e.fromSide === 'right') { e.sx = node.x; e.sy = y; }
-      if (e.toSide === 'right') { e.tx = node.x; e.ty = y; }
+      e._nodeX = n.x;
+      e._nodeY = list.length === 1 ? (n.y + n.h / 2) : (n.y + n.h * (i === 0 ? 0.26 : 0.74));
+      e._pairSibling = list.length > 1;
+      e._pairIndex = i;
+      eastOrderList.push(e);
     });
   }
-  for (const [key, list] of byServiceEast.entries()) {
-    const svc = serviceMap.get(key);
-    list.sort((a, b) => (eastMap.get(a.fromKey)?.y || 0) - (eastMap.get(b.fromKey)?.y || 0) || a.id.localeCompare(b.id));
-    list.forEach((e, i) => {
-      e.tx = svc.x + svc.w;
-      e.ty = spread(svc.y, svc.h, i, list.length);
-    });
-  }
-  boundEast.sort((a, b) => otherY(a) - otherY(b) || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
-  boundEast.forEach((e, i) => {
-    const top = boundY + 48;
-    const bottom = boundY + boundaryH - 16;
-    const y = boundEast.length <= 1 ? (top + bottom) / 2 : top + (i * (bottom - top)) / (boundEast.length - 1);
-    if (e.fromSide === 'boundary') { e.sx = boundary.x + boundary.w; e.sy = y; }
-    if (e.toSide === 'boundary') { e.tx = boundary.x + boundary.w; e.ty = y; }
+  const eastBoundYs = distributePorts(
+    eastOrderList.map((e) => e._nodeY),
+    boundY + BOUND_HEADER + 18,
+    boundY + boundaryH - 18,
+    28,
+  );
+  eastOrderList.forEach((e, i) => {
+    const bx = boundary.x + boundary.w;
+    const by = eastBoundYs[i];
+    if (e.flowDirection === 'in') {
+      // 东侧节点 → 本 PBC（例如东侧下游 PBC 发布事件给本 PBC 订阅）
+      e.sx = e._nodeX; e.sy = e._nodeY;
+      e.tx = bx; e.ty = by;
+    } else {
+      // 本 PBC → 东侧节点（含双向）
+      e.sx = bx; e.sy = by;
+      e.tx = e._nodeX; e.ty = e._nodeY;
+    }
   });
 
-  // ---------- 曲线与标签避让 ----------
+  // ---------- 曲线生成与紧凑徽标零重叠放置 ----------
   const blockersBase = [boundary, ...northNodes, ...westNodes, ...eastNodes];
   const placedLabels = [];
-  const laidEdges = effective.map((e, ord) => {
+  const boundaryCenterY = boundY + boundaryH / 2;
+
+  const laidEdges = effective.map((e) => {
     const sx = Number.isFinite(e.sx) ? e.sx : boundary.x;
     const sy = Number.isFinite(e.sy) ? e.sy : boundaryCenterY;
     const tx = Number.isFinite(e.tx) ? e.tx : boundary.x + boundary.w;
@@ -801,22 +1112,43 @@ export function layoutPbcArch(model) {
       c1 = { x: sx, y: sy + dy };
       c2 = { x: tx, y: ty - dy };
     } else {
-      const dx = (tx - sx) * 0.46;
+      const dx = (tx - sx) * 0.45;
       c1 = { x: sx + dx, y: sy };
       c2 = { x: tx - dx, y: ty };
     }
     const d = `M ${sx.toFixed(1)} ${sy.toFixed(1)} C ${c1.x.toFixed(1)} ${c1.y.toFixed(1)} ${c2.x.toFixed(1)} ${c2.y.toFixed(1)} ${tx.toFixed(1)} ${ty.toFixed(1)}`;
     const label = e.label || '';
-    const lw = Math.min(g.labelMaxW, textWidth(label) + 14);
+    const lw = Math.min(g.labelMaxW, Math.ceil(textWidth(label) + 20));
     const lh = g.labelH;
-    const baseTs = e.layoutAxis === 'north'
-      ? [0.48, 0.36, 0.6, 0.28, 0.68]
-      : [0.5, 0.42, 0.58, 0.34, 0.66, 0.27, 0.73];
-    const rot = ord % baseTs.length;
-    const ts = [...baseTs.slice(rot), ...baseTs.slice(0, rot)];
+
+    // 同节点存在 API + 事件双线时，略微错开 t 锚点让左右视觉层次更轻盈，同时严格经过碰撞盒检测。
+    let ts;
+    if (e.layoutAxis === 'north') {
+      ts = e._pairSibling
+        ? (e._pairIndex === 0 ? [0.44, 0.56, 0.36, 0.64, 0.5] : [0.58, 0.42, 0.66, 0.34, 0.5])
+        : [0.5, 0.42, 0.58, 0.34, 0.66];
+    } else {
+      // 东西向边可能反向（sx > tx），按走廊从左到右统一语义错开。
+      const isLeftToRight = sx <= tx;
+      if (e._pairSibling) {
+        const apiPref = isLeftToRight ? 0.42 : 0.58;
+        const evPref = isLeftToRight ? 0.58 : 0.42;
+        const first = e._pairIndex === 0 ? apiPref : evPref;
+        ts = [first, 0.5, 1 - first, 0.34, 0.66, 0.28, 0.72];
+      } else {
+        ts = [0.5, 0.42, 0.58, 0.35, 0.65, 0.28, 0.72];
+      }
+    }
     const shifts = e.layoutAxis === 'north'
-      ? [0, 14, -14, 28, -28]
-      : [11, -11, 18, -18, 26, -26, 0];
+      ? [0, 12, -12, 24, -24]
+      : [0, -10, 10, -20, 20];
+
+    const clampBox = (cx, cy) => {
+      const clampedCx = Math.max(g.pad + lw / 2, Math.min(totalW - g.pad - lw / 2, cx));
+      const clampedCy = Math.max(g.topPad + lh / 2, Math.min(height - g.topPad - lh / 2, cy));
+      return { x: clampedCx - lw / 2, y: clampedCy - lh / 2, w: lw, h: lh, cx: clampedCx, cy: clampedCy };
+    };
+
     let best = null;
     for (const t of ts) {
       const p0 = { x: sx, y: sy };
@@ -827,11 +1159,9 @@ export function layoutPbcArch(model) {
       const nx = -tan.y / tl;
       const ny = tan.x / tl;
       for (const sh of shifts) {
-        const cx = pt.x + nx * sh;
-        const cy = pt.y + ny * sh;
-        const box = { x: cx - lw / 2, y: cy - lh / 2, w: lw, h: lh };
-        if (!boxHits(box, blockersBase, 4) && !boxHits(box, placedLabels, 3)) {
-          best = { x: cx, y: cy, box };
+        const b = clampBox(pt.x + nx * sh, pt.y + ny * sh);
+        if (!boxHits(b, blockersBase, 6) && !boxHits(b, placedLabels, 6)) {
+          best = { x: b.cx, y: b.cy, box: { x: b.x, y: b.y, w: b.w, h: b.h } };
           break;
         }
       }
@@ -843,17 +1173,26 @@ export function layoutPbcArch(model) {
         const p0 = { x: sx, y: sy };
         const p1 = { x: tx, y: ty };
         const pt = cubicPoint(p0, c1, c2, p1, t);
-        const box = { x: pt.x - lw / 2, y: pt.y - lh / 2, w: lw, h: lh };
-        const sc = boxScore(box, blockersBase) + boxScore(box, placedLabels);
-        if (sc < minScore) { minScore = sc; best = { x: pt.x, y: pt.y, box }; }
+        const b = clampBox(pt.x, pt.y);
+        const sc = boxScore(b, blockersBase) + boxScore(b, placedLabels);
+        if (sc < minScore) {
+          minScore = sc;
+          best = { x: b.cx, y: b.cy, box: { x: b.x, y: b.y, w: b.w, h: b.h } };
+        }
       }
     }
     placedLabels.push(best.box);
+    const cleaned = { ...e };
+    delete cleaned._nodeX;
+    delete cleaned._nodeY;
+    delete cleaned._pairSibling;
+    delete cleaned._pairIndex;
     return {
-      ...e,
+      ...cleaned,
       sx, sy, tx, ty, d,
       labelX: Math.round(best.x), labelY: Math.round(best.y),
       labelW: lw,
+      labelH: lh,
     };
   });
 
@@ -866,12 +1205,13 @@ export function layoutPbcArch(model) {
     northNodes,
     westNodes,
     eastNodes,
-    // 保留旧字段名供兼容引用：leftNodes 对应调用端，rightNodes 对应全部东西向 PBC。
+    // 保留旧字段名供兼容引用：leftNodes 对应调用端，rightNodes 对应全部东西向节点。
     leftNodes: northNodes,
     rightNodes: [...westNodes, ...eastNodes],
     services: svcNodes,
     resources: resNodes,
     resourcesTopY: boundY + resHeadingRel,
+    rawEdges: model.rawEdges || [],
     edges: laidEdges,
     events: model.events,
     eventRows: model.eventRows,
@@ -883,78 +1223,6 @@ export function layoutPbcArch(model) {
 }
 
 // ---------- 选中节点对应的全部接口与事件明细（纯函数，与画布节点/连线 100% 对齐） ----------
-
-function isUnknownText(s) {
-  const t = String(s || '').trim().toLowerCase();
-  return !t || t.startsWith('未登记') || t.startsWith('unknown:') || t === 'unknown';
-}
-
-function addNormalizedTokens(set, raw) {
-  const s = String(raw || '').trim();
-  if (!s || isUnknownText(s)) return;
-  const low = s.toLowerCase();
-  set.add(low);
-  if (low.startsWith('caller:')) {
-    const rest = low.slice(7).trim();
-    if (rest && !isUnknownText(rest)) set.add(rest);
-  }
-  if (low.includes('#')) {
-    const idx = low.lastIndexOf('#');
-    const head = low.slice(0, idx).trim();
-    const tail = low.slice(idx + 1).trim();
-    if (head && !isUnknownText(head)) set.add(head);
-    if (tail && !isUnknownText(tail)) set.add(tail);
-  }
-}
-
-function buildNodeTokenSet(node) {
-  const set = new Set();
-  if (!node || node.kind === 'unknown') return set;
-  addNormalizedTokens(set, node.key);
-  addNormalizedTokens(set, node.name);
-  for (const id of listOf(node.ids)) addNormalizedTokens(set, id);
-  return set;
-}
-
-function peerTokensOfEvent(row) {
-  const set = new Set();
-  if (!row) return set;
-  const flow = row.flow || {};
-  const ev = row.event || {};
-  if (row.direction === 'out') {
-    for (const v of [row.consumerKey, row.consumerName, flow.consumerKey, flow.consumerId, flow.consumerUnit, flow.consumerName]) {
-      addNormalizedTokens(set, v);
-    }
-  } else {
-    for (const v of [row.producerKey, row.producerName, ev.producerPbcId, ev.producerComponentId, flow.producerKey, flow.producerId, flow.producerUnit, flow.producerName]) {
-      addNormalizedTokens(set, v);
-    }
-  }
-  return set;
-}
-
-function eventMatchesNode(row, node, nodeTokens) {
-  if (!row || !node) return false;
-  if (node.kind === 'unknown') {
-    if (row.direction === 'in') return !row.resolved || isUnknownText(row.producerKey || row.producerName);
-    return isUnknownText(row.consumerKey || row.consumerName);
-  }
-  if (!nodeTokens.size) return false;
-  const peerTokens = peerTokensOfEvent(row);
-  for (const t of peerTokens) {
-    if (nodeTokens.has(t)) return true;
-  }
-  return false;
-}
-
-function compareByIdThenLabel(a, b) {
-  const ai = String(a.apiId || a.eventId || '');
-  const bi = String(b.apiId || b.eventId || '');
-  if (ai && bi && ai !== bi) return ai.localeCompare(bi, undefined, { numeric: true });
-  if (ai && !bi) return -1;
-  if (!ai && bi) return 1;
-  return String(a.name || a.path || a.topic || '').localeCompare(String(b.name || b.path || b.topic || ''));
-}
 
 // selectPbcArchNodeDetails 根据选中的画布节点键（'caller:<key>' 或 'ext:<key>'）
 // 返回该节点的类型元数据、关联全部接口列表及关联全部事件列表。
@@ -987,6 +1255,9 @@ export function selectPbcArchNodeDetails(layout, nodeKey) {
     } else if (node.kind === 'system') {
       typeLabel = '外部系统（东西向集成）';
       category = 'system';
+    } else if (!node.hasApi && node.hasEvent) {
+      typeLabel = west ? '事件发布方 PBC（跨域事件）' : '事件订阅方 PBC（跨域事件）';
+      category = west ? 'west' : 'east';
     } else if (west) {
       typeLabel = '调用方 PBC（东西向入）';
       category = 'west';
@@ -998,11 +1269,12 @@ export function selectPbcArchNodeDetails(layout, nodeKey) {
     return null;
   }
 
-  // 1) 关联全部接口：直接对齐画布 edges，不因顶部筛选开关而丢失真实契约。
+  // 1) 关联全部接口：读取完整原始逐条 API，不因画布汇总或顶部筛选开关而丢失真实契约。
+  const sourceEdges = listOf(layout.rawEdges && layout.rawEdges.length ? layout.rawEdges : layout.edges);
   const apis = [];
   const seenApi = new Set();
-  for (const e of listOf(layout.edges)) {
-    if (!e || e.kind === 'event-in' || e.kind === 'event-out') continue;
+  for (const e of sourceEdges) {
+    if (!e || e.kind === 'event' || e.kind === 'event-in' || e.kind === 'event-out' || e.kind === 'api') continue;
     const hit = groupKind === 'caller'
       ? (e.kind === 'north' && e.fromKey === id)
       : (e.kind !== 'north' && (e.fromKey === id || e.toKey === id));
