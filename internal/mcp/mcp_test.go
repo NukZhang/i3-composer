@@ -439,3 +439,102 @@ func TestGetBRDTemplateAndCheckBRDTemplate(t *testing.T) {
 		t.Fatalf("应标记 isError=true：%v", out["result"])
 	}
 }
+
+func TestZeroIDProjectNameMatchingAndListMetadata(t *testing.T) {
+	svc := &fakeService{
+		versions: []VersionSummary{
+			{V: "v0.1", St: "superseded", Words: 50, External: &ExternalRef{Source: "mcp", ID: "ginspace-park", Version: "1.0.0"}},
+			{V: "v0.2", St: "draft", Words: 120, External: &ExternalRef{Source: "mcp", ID: "ginspace-park", Version: "1.0.1"}},
+		},
+		text: VersionText{V: "v0.2", St: "draft", Text: "# GinSpace"},
+	}
+	s := newServer(svc)
+	scope := Scope{
+		TokenID:     "mt01",
+		Project:     "p7e69",
+		ProjectName: "GinSpace（锦域）园区版-WorkBuddy接入",
+		BRDPageURL:  "http://127.0.0.1:8080/?view=brd&project=p7e69",
+	}
+
+	// 1) tools/list 中 project/projectName 不应出现在 required，方便客户零 ID 调用。
+	for _, tool := range ToolDefinitions() {
+		name := tool["name"].(string)
+		if name == ToolListBRDVersions || name == ToolGetBRDVersion || name == ToolSubmitBRDDraft {
+			schema := tool["inputSchema"].(map[string]any)
+			props := schema["properties"].(map[string]any)
+			if _, ok := props["projectName"]; !ok {
+				t.Fatalf("%s 应声明可选字段 projectName", name)
+			}
+			for _, req := range schema["required"].([]string) {
+				if req == "project" || req == "projectName" {
+					t.Fatalf("%s 不应把 %s 设为必填", name, req)
+				}
+			}
+		}
+	}
+
+	// 2) 无参 list_brd_versions：自动绑项目并返回 projectId / projectName / latest* / brdPageUrl。
+	rec, out := call(t, s, 1, MethodToolsCall, map[string]any{
+		"name": ToolListBRDVersions, "arguments": map[string]any{},
+	}, scope)
+	if rec.Code != http.StatusOK || out["error"] != nil {
+		t.Fatalf("无参 list_brd_versions 应成功：%d %v", rec.Code, out)
+	}
+	listText := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var listResp map[string]any
+	if err := json.Unmarshal([]byte(listText), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if listResp["projectId"] != "p7e69" || listResp["projectName"] != scope.ProjectName ||
+		listResp["latestVersion"] != "v0.2" || listResp["latestExternalId"] != "ginspace-park" ||
+		listResp["latestExternalVersion"] != "1.0.1" || listResp["brdPageUrl"] != scope.BRDPageURL {
+		t.Fatalf("list_brd_versions 回执元数据不完整：%v", listResp)
+	}
+
+	// 3) 传页面可见项目名称（含书名号、空格或简称）均可自动解析到绑定项目 ID。
+	for _, args := range []map[string]any{
+		{"project": "GinSpace（锦域）园区版-WorkBuddy接入", "text": "# 1"},
+		{"project": "《GinSpace(锦域)园区版-WorkBuddy接入》", "text": "# 2"},
+		{"project": "  GinSpace 园区版  ", "text": "# 3"},
+		{"projectName": "GinSpace（锦域）园区版", "text": "# 4"},
+		{"text": "# 5"}, // 完全省略 project 与 projectName
+	} {
+		svc.got = DraftInput{}
+		rec, out = call(t, s, 2, MethodToolsCall, map[string]any{
+			"name": ToolSubmitBRDDraft, "arguments": args,
+		}, scope)
+		if rec.Code != http.StatusOK || out["error"] != nil {
+			t.Fatalf("参数 %v 应自动解析成功，实际 %d %v", args, rec.Code, out)
+		}
+		if svc.got.Project != "p7e69" {
+			t.Fatalf("参数 %v 应解析为 p7e69，实际 %q", args, svc.got.Project)
+		}
+		txt := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !strings.Contains(txt, scope.ProjectName) || !strings.Contains(txt, scope.BRDPageURL) {
+			t.Fatalf("submit 回执应带回 projectName 与 brdPageUrl：%s", txt)
+		}
+	}
+
+	// 4) 传不匹配的项目名或跨项目 ID：返回 403 + 明确人话告知实际绑定项目名，绝不落写。
+	for _, badArgs := range []map[string]any{
+		{"project": "不存在的测试项目", "text": "# x"},
+		{"projectName": "GinSpace 平台版", "text": "# x"},
+		{"project": "p9999", "text": "# x"},
+		{"project": "园区", "text": "# x"},
+	} {
+		svc.got = DraftInput{}
+		rec, out = call(t, s, 3, MethodToolsCall, map[string]any{
+			"name": ToolSubmitBRDDraft, "arguments": badArgs,
+		}, scope)
+		if rec.Code != http.StatusForbidden || errCode(t, out) != CodeForbidden {
+			t.Fatalf("不匹配项目 %v 应返回 403 / %d，实际 %d %v", badArgs, CodeForbidden, rec.Code, out)
+		}
+		msg := out["error"].(map[string]any)["message"].(string)
+		if !strings.Contains(msg, scope.ProjectName) {
+			t.Fatalf("拦截提示应包含当前实际绑定项目名 %q，实际：%q", scope.ProjectName, msg)
+		}
+		if svc.got.Text != "" {
+			t.Fatalf("被拦截的请求不得调用服务层：%+v", svc.got)
+		}
+	}
+}

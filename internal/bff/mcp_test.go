@@ -913,3 +913,113 @@ func TestMCPGetAndCheckBRDTemplate(t *testing.T) {
 	}
 }
 
+func TestMCPZeroIDAndVisibleProjectNameFlow(t *testing.T) {
+	h := newHarness(t)
+	h.bff.PublicURL = "http://127.0.0.1:8080"
+	const projID = "p-zero-id"
+	const projName = "GinSpace（锦域）园区版-WorkBuddy接入"
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA",
+		map[string]any{"id": projID, "name": projName}); err != nil {
+		t.Fatal(err)
+	}
+	_, token, _ := issueMCPToken(t, h, projID)
+	c := mcpClient{t: t, h: h, token: token}
+
+	// 1) 无参 list_brd_versions：自动识别绑定项目名称与页面直达链接。
+	txt, isErr := toolText(t, resultOf(t, c, mcp.ToolListBRDVersions, map[string]any{}))
+	if isErr {
+		t.Fatalf("无参 list_brd_versions 应成功：%s", txt)
+	}
+	var list0 map[string]any
+	if err := json.Unmarshal([]byte(txt), &list0); err != nil {
+		t.Fatal(err)
+	}
+	if list0["projectId"] != projID || list0["projectName"] != projName {
+		t.Fatalf("无参 list 应返回 projectId 与 projectName：%v", list0)
+	}
+	if list0["brdPageUrl"] != "http://127.0.0.1:8080/?view=brd&project="+projID {
+		t.Fatalf("brdPageUrl 不对：%v", list0["brdPageUrl"])
+	}
+
+	// 2) 省略 project 提交标准模板 BRD：回执自带 projectName、templateCheck（零告警+锁定 PBC）与 brdPageUrl。
+	stdMD := domain.BRDStandardTemplateMarkdown(projName)
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{
+		"text":            stdMD,
+		"externalId":      "ginspace-park-brd",
+		"externalVersion": "1.0.0",
+	}))
+	if isErr {
+		t.Fatalf("省略 project 提交应成功：%s", txt)
+	}
+	var receipt mcp.DraftResult
+	if err := json.Unmarshal([]byte(txt), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Project != projID || receipt.ProjectName != projName || receipt.V != "v0.1" {
+		t.Fatalf("提交回执项目信息不对：%+v", receipt)
+	}
+	if receipt.BRDPageURL != "http://127.0.0.1:8080/?view=brd&project="+projID {
+		t.Fatalf("提交回执缺 brdPageUrl：%+v", receipt)
+	}
+	if receipt.TemplateCheck == nil || !receipt.TemplateCheck.Ready || !receipt.TemplateCheck.Complete ||
+		!receipt.TemplateCheck.PBCLocked || receipt.TemplateCheck.IssueCount != 0 ||
+		receipt.TemplateCheck.Counts.PBCBoundaries != 2 {
+		t.Fatalf("提交回执应携带零告警 templateCheck 摘要：%+v", receipt.TemplateCheck)
+	}
+
+	// 3) 再次无参 list_brd_versions：应带回 latestVersion、latestExternalId、latestExternalVersion。
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolListBRDVersions, map[string]any{}))
+	if isErr {
+		t.Fatalf("再次 list 应成功：%s", txt)
+	}
+	var list1 map[string]any
+	if err := json.Unmarshal([]byte(txt), &list1); err != nil {
+		t.Fatal(err)
+	}
+	if list1["latestVersion"] != "v0.1" || list1["latestExternalId"] != "ginspace-park-brd" ||
+		list1["latestExternalVersion"] != "1.0.0" {
+		t.Fatalf("list 应返回最新外部版本信息便于自动递增：%v", list1)
+	}
+
+	// 4) 传页面可见项目名称（含合理简称）提交新版本与读取版本均应成功。
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{
+		"project":         "GinSpace 园区版",
+		"text":            stdMD,
+		"externalId":      "ginspace-park-brd",
+		"externalVersion": "1.0.1",
+	}))
+	if isErr {
+		t.Fatalf("按页面可见项目名提交应成功：%s", txt)
+	}
+	var receipt2 mcp.DraftResult
+	if err := json.Unmarshal([]byte(txt), &receipt2); err != nil {
+		t.Fatal(err)
+	}
+	if receipt2.V != "v0.2" || receipt2.Unchanged {
+		t.Fatalf("新版本应为 v0.2：%+v", receipt2)
+	}
+
+	// 无参读取版本正文也应成功。
+	gotText, isErr := toolText(t, resultOf(t, c, mcp.ToolGetBRDVersion, map[string]any{"version": "v0.2"}))
+	if isErr || !strings.Contains(gotText, projName) {
+		t.Fatalf("省略 project 读取版本应成功：isErr=%v", isErr)
+	}
+
+	// 5) 传不匹配的错误项目名称：返回 403，提示实际绑定项目名，且不写任何事实。
+	unitsBefore := len(ledgerFacts(t, h, unitsLog))
+	resp, out := c.call(mcp.ToolSubmitBRDDraft, map[string]any{
+		"projectName": "不存在的测试项目",
+		"text":        stdMD,
+	})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("不匹配项目名称应 403，实际 %d %v", resp.StatusCode, out)
+	}
+	errMsg := out["error"].(map[string]any)["message"].(string)
+	if !strings.Contains(errMsg, projName) || !strings.Contains(errMsg, "不存在的测试项目") {
+		t.Fatalf("403 提示应同时点名实际绑定项目名与误填名：%q", errMsg)
+	}
+	if got := len(ledgerFacts(t, h, unitsLog)); got != unitsBefore {
+		t.Fatalf("项目名不匹配被拦截时不得落账：%d → %d", unitsBefore, got)
+	}
+}
+

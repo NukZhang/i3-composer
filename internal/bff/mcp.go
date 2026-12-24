@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -164,7 +165,41 @@ func (s *Server) authenticateMCP(r *http.Request) (mcp.Scope, error) {
 	if row.Proj != rec.Proj || pointer.Proj != rec.Proj {
 		return mcp.Scope{}, fmt.Errorf("%w：令牌索引与登记的项目不一致，请重新生成", errMCPUnauthorized)
 	}
-	return mcp.Scope{TokenID: row.ID, Project: row.Proj}, nil
+	return mcp.Scope{
+		TokenID:     row.ID,
+		Project:     row.Proj,
+		ProjectName: s.mcpProjectName(r.Context(), row.Proj),
+		BRDPageURL:  s.mcpBRDPageURL(row.Proj),
+	}, nil
+}
+
+// mcpProjectName 查出令牌绑定项目在页面上可见的名称，供防误推校验与人话回执使用。
+func (s *Server) mcpProjectName(ctx context.Context, project string) string {
+	project = strings.TrimSpace(project)
+	if project == "" {
+		return ""
+	}
+	pv, err := s.loadProjects(ctx)
+	if err != nil || pv == nil {
+		return ""
+	}
+	if row, ok := pv.ProjectByID(project); ok && strings.TrimSpace(row.Name) != "" {
+		return strings.TrimSpace(row.Name)
+	}
+	return ""
+}
+
+// mcpBRDPageURL 拼出该项目 BRD 页面的入口地址：已配 I3_PUBLIC_URL 给完整 URL，否则给相对路径。
+func (s *Server) mcpBRDPageURL(project string) string {
+	project = strings.TrimSpace(project)
+	if project == "" {
+		return ""
+	}
+	rel := "/?view=brd&project=" + url.QueryEscape(project)
+	if base := strings.TrimRight(strings.TrimSpace(s.PublicURL), "/"); base != "" {
+		return base + rel
+	}
+	return rel
 }
 
 // mcpHandler 是 POST <I3_MCP_PATH>（默认 /mcp）。
@@ -279,7 +314,8 @@ func (m *mcpBRDService) ListBRDVersions(ctx context.Context, project string) ([]
 		out = append(out, mcp.VersionSummary{
 			V: ver.V, St: ver.St, Source: brdSourceOf(ver), By: ver.By, At: ver.At,
 			ConfirmedBy: ver.ConfirmedBy, ConfirmedAt: ver.ConfirmedAt,
-			Words: brdWords(ver.Text),
+			Words:    brdWords(ver.Text),
+			External: externalRefOf(ver.External),
 		})
 	}
 	return out, nil
@@ -348,6 +384,8 @@ func (m *mcpBRDService) SubmitBRDDraft(ctx context.Context, project string, in m
 		return mcp.DraftResult{}, fmt.Errorf("%w：externalId 与 externalVersion 需要同时提供", errBadRequest)
 	}
 	actor := mcpActor(source, m.tokenID)
+	projectName := m.s.mcpProjectName(ctx, project)
+	brdPageURL := m.s.mcpBRDPageURL(project)
 
 	for range 8 {
 		facts, err := m.s.sharedLog().Load(ctx, unitsLog)
@@ -360,11 +398,18 @@ func (m *mcpBRDService) SubmitBRDDraft(ctx context.Context, project string, in m
 		}
 		if externalID != "" {
 			if prev, same := submittedVersion(cur, externalID, externalVersion); same {
+				msg := fmt.Sprintf("已是最新：外部文档 %s 版本 %s 已落为 %s，本次未新增",
+					externalID, externalVersion, prev.V)
+				if projectName != "" {
+					msg = fmt.Sprintf("已是最新：项目「%s」的外部文档 %s 版本 %s 已落为 %s，本次未新增",
+						projectName, externalID, externalVersion, prev.V)
+				}
 				return mcp.DraftResult{
-					Project: project, V: prev.V, Unchanged: true, Source: brdSourceOf(prev),
-					External: externalRefOf(prev.External),
-					Message: fmt.Sprintf("已是最新：外部文档 %s 版本 %s 已落为 %s，本次未新增",
-						externalID, externalVersion, prev.V),
+					Project: project, ProjectName: projectName, V: prev.V, Unchanged: true,
+					Source: brdSourceOf(prev), External: externalRefOf(prev.External),
+					TemplateCheck: draftTemplateSummaryOf(prev.Text, prev.V),
+					BRDPageURL:    brdPageURL,
+					Message:       msg,
 				}, nil
 			}
 		}
@@ -387,13 +432,41 @@ func (m *mcpBRDService) SubmitBRDDraft(ctx context.Context, project string, in m
 			return mcp.DraftResult{}, err
 		}
 		m.s.publish(unitsLog, store.FactBRDSaved, map[string]any{"proj": project, "v": version, "source": source})
+		msg := fmt.Sprintf("已新增草稿 %s（未确认；确认请在锦程页面完成）", version)
+		if projectName != "" {
+			msg = fmt.Sprintf("已为项目「%s」新增草稿 %s（未确认；确认请在锦程页面完成）", projectName, version)
+		}
 		return mcp.DraftResult{
-			Project: project, V: version, Unchanged: false, Source: source,
-			External: externalRefOf(external),
-			Message:  fmt.Sprintf("已新增草稿 %s（未确认；确认请在锦程页面完成）", version),
+			Project: project, ProjectName: projectName, V: version, Unchanged: false, Source: source,
+			External:      externalRefOf(external),
+			TemplateCheck: draftTemplateSummaryOf(in.Text, version),
+			BRDPageURL:    brdPageURL,
+			Message:       msg,
 		}, nil
 	}
 	return mcp.DraftResult{}, store.ErrAppendBusy
+}
+
+func draftTemplateSummaryOf(text, file string) *mcp.DraftTemplateSummary {
+	rep := domain.AnalyzeBRDTemplate(text, domain.BRDParseOptions{File: strings.TrimSpace(file)})
+	return &mcp.DraftTemplateSummary{
+		Ready:      rep.Ready,
+		Complete:   rep.Complete,
+		PBCLocked:  rep.PBCLocked,
+		IssueCount: len(rep.Issues),
+		Summary:    rep.Summary,
+		Counts: mcp.DraftTemplateCounts{
+			Requirements:    rep.Counts.Requirements,
+			Actors:          rep.Counts.Actors,
+			ExternalSystems: rep.Counts.ExternalSystems,
+			PBCBoundaries:   rep.Counts.PBCBoundaries,
+			Scenarios:       rep.Counts.Scenarios,
+			BusinessRules:   rep.Counts.BusinessRules,
+			OpenQuestions:   rep.Counts.OpenQuestions,
+		},
+		MissingRequired:    rep.MissingRequired,
+		MissingRecommended: rep.MissingRecommended,
+	}
 }
 
 // GetBRDTemplate 只读返回锦程标准 BRD 模板与章节规范（复用 domain 单一来源，不写账本）。

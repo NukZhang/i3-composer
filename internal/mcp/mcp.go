@@ -29,6 +29,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode"
 )
 
 // 协议版本。2025-06-18 是当前 streamable HTTP 的正式版；2025-03-26 的
@@ -94,14 +95,15 @@ const (
 // VersionSummary 是版本线上一个版本的字数与状态，绝不带正文：
 // 「列版本」是选版本用的，把整篇正文塞进列表会让一次读取变成几 MiB。
 type VersionSummary struct {
-	V           string `json:"version"`
-	St          string `json:"status"`
-	Source      string `json:"source,omitempty"`
-	By          string `json:"by,omitempty"`
-	At          string `json:"at,omitempty"`
-	ConfirmedBy string `json:"confirmedBy,omitempty"`
-	ConfirmedAt string `json:"confirmedAt,omitempty"`
-	Words       int    `json:"words"`
+	V           string       `json:"version"`
+	St          string       `json:"status"`
+	Source      string       `json:"source,omitempty"`
+	By          string       `json:"by,omitempty"`
+	At          string       `json:"at,omitempty"`
+	ConfirmedBy string       `json:"confirmedBy,omitempty"`
+	ConfirmedAt string       `json:"confirmedAt,omitempty"`
+	Words       int          `json:"words"`
+	External    *ExternalRef `json:"external,omitempty"`
 }
 
 // VersionText 是某一版的正文与出处。
@@ -133,14 +135,41 @@ type ExternalRef struct {
 	ReadAt  string `json:"readAt,omitempty"`
 }
 
+// DraftTemplateCounts 是提交草稿后随回执附带的模板解析统计。
+type DraftTemplateCounts struct {
+	Requirements    int `json:"requirements"`
+	Actors          int `json:"actors"`
+	ExternalSystems int `json:"externalSystems"`
+	PBCBoundaries   int `json:"pbcBoundaries"`
+	Scenarios       int `json:"scenarios"`
+	BusinessRules   int `json:"businessRules"`
+	OpenQuestions   int `json:"openQuestions"`
+}
+
+// DraftTemplateSummary 是提交草稿回执里附带的只读模板体检摘要，
+// 让 WorkBuddy 无需二次查询即可向用户给出完整业务语言回执。
+type DraftTemplateSummary struct {
+	Ready              bool                `json:"ready"`
+	Complete           bool                `json:"complete"`
+	PBCLocked          bool                `json:"pbcLocked"`
+	IssueCount         int                 `json:"issueCount"`
+	Summary            string              `json:"summary"`
+	Counts             DraftTemplateCounts `json:"counts"`
+	MissingRequired    []string            `json:"missingRequired,omitempty"`
+	MissingRecommended []string            `json:"missingRecommended,omitempty"`
+}
+
 // DraftResult 是一次提交的回执。Unchanged=true 表示同一外部版本已经落过，没有新增。
 type DraftResult struct {
-	Project   string       `json:"project"`
-	V         string       `json:"version"`
-	Unchanged bool         `json:"unchanged"`
-	Source    string       `json:"source"`
-	External  *ExternalRef `json:"external,omitempty"`
-	Message   string       `json:"message"`
+	Project       string                `json:"project"`
+	ProjectName   string                `json:"projectName,omitempty"`
+	V             string                `json:"version"`
+	Unchanged     bool                  `json:"unchanged"`
+	Source        string                `json:"source"`
+	External      *ExternalRef          `json:"external,omitempty"`
+	TemplateCheck *DraftTemplateSummary `json:"templateCheck,omitempty"`
+	BRDPageURL    string                `json:"brdPageUrl,omitempty"`
+	Message       string                `json:"message"`
 }
 
 // TemplateSection 是标准 BRD 模板中单个章节的规范摘要。
@@ -174,11 +203,13 @@ type Service interface {
 	CheckBRDTemplate(ctx context.Context, text, file string) (any, error)
 }
 
-// Scope 是本次请求的令牌范围。Project 非空时，工具参数里的 project
-// 必须与它一致，否则 403——令牌绑项目，跨项目调用不是「参数写错了」。
+// Scope 是本次请求的令牌范围。Project 非空时，工具参数留空即自动绑定该项目；
+// 若调用方传入项目 ID 或页面可见项目名称，必须与令牌绑定项目一致，否则 403 防误推。
 type Scope struct {
-	TokenID string
-	Project string
+	TokenID     string
+	Project     string
+	ProjectName string
+	BRDPageURL  string
 }
 
 // Server 是协议层。零值不可用，至少要装 Service。
@@ -390,7 +421,9 @@ func (s *Server) initialize(params json.RawMessage) (any, *failure) {
 		"capabilities":    map[string]any{"tools": map[string]any{}},
 		"serverInfo":      map[string]any{"name": DefaultServerName, "version": s.serverVersion()},
 		"instructions": "锦程 · 项目 BRD 读写与模板校验。" +
-			"list_brd_versions / get_brd_version 读取项目 BRD 版本线；" +
+			"所有读写工具的 project / projectName 均可留空（自动解析为当前连接器绑定的项目），" +
+			"也可直接传锦程页面上可见的项目名称用于防误推校验，无需记忆项目 ID。" +
+			"建议先无参调用 list_brd_versions 获取绑定项目名称、版本线与页面路径；" +
 			"get_brd_template 获取标准 BRD 模板与章节规范；check_brd_template 按模板做只读完整性体检（不落账）；" +
 			"submit_brd_draft 只落一版草稿，确认由人在锦程页面完成，工具不会替你确认。",
 	}, nil
@@ -407,23 +440,170 @@ func decodeArgs(raw json.RawMessage, out any) *failure {
 	return nil
 }
 
-// scopeProject 合并工具参数与令牌范围：参数留空时用令牌绑定的项目；
-// 参数与令牌不一致时 403，而不是默默按令牌的项目去写。
-func scopeProject(arg string, scope Scope) (string, *failure) {
-	arg = strings.TrimSpace(arg)
-	if scope.Project != "" && arg != "" && arg != scope.Project {
-		return "", &failure{
-			status: http.StatusForbidden, code: CodeForbidden,
-			message: fmt.Sprintf("令牌绑定项目 %s，不能访问项目 %s", scope.Project, arg),
+// normalizeProjectLabel 归一化项目名称：去掉外层书名号/引号、折叠全角标点与空格、ASCII 小写。
+func normalizeProjectLabel(raw string) string {
+	s := strings.TrimSpace(raw)
+	for {
+		trimmed := s
+		for _, pair := range [][2]string{
+			{"《", "》"}, {"「", "」"}, {"『", "』"},
+			{"\"", "\""}, {"'", "'"}, {"“", "”"}, {"‘", "’"},
+		} {
+			if strings.HasPrefix(trimmed, pair[0]) && strings.HasSuffix(trimmed, pair[1]) && len(trimmed) > len(pair[0])+len(pair[1]) {
+				trimmed = strings.TrimSpace(trimmed[len(pair[0]) : len(trimmed)-len(pair[1])])
+			}
+		}
+		if trimmed == s {
+			break
+		}
+		s = trimmed
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case '\u3000', '\t', '\n', '\r':
+			b.WriteByte(' ')
+		case '（':
+			b.WriteByte('(')
+		case '）':
+			b.WriteByte(')')
+		case '－', '—', '–', '−':
+			b.WriteByte('-')
+		case '：':
+			b.WriteByte(':')
+		case '·':
+			b.WriteByte(' ')
+		default:
+			// 全角 ASCII 转半角，降低中英文输入法切换带来的假不匹配。
+			if r >= 0xFF01 && r <= 0xFF5E {
+				r = r - 0xFEE0
+			}
+			b.WriteRune(unicode.ToLower(r))
 		}
 	}
-	if arg == "" {
-		arg = scope.Project
+	return strings.TrimSpace(b.String())
+}
+
+// compactProjectLabel 移除空白和常见分隔符，便于做忽略标点与空格的一致性比对。
+func compactProjectLabel(norm string) string {
+	var b strings.Builder
+	b.Grow(len(norm))
+	for _, r := range norm {
+		if unicode.IsSpace(r) || strings.ContainsRune("()-_:/,，、.", r) {
+			continue
+		}
+		b.WriteRune(r)
 	}
-	if arg == "" {
-		return "", rpcFail(CodeInvalidParams, "缺少 project（项目 id）")
+	return b.String()
+}
+
+// looksLikeProjectID 判断输入是否像项目内部 ID（如 p1、p7e69、p-mcp-b），
+// 这类输入只允许按真实项目 ID 精确匹配，绝不做名称模糊匹配以免放过跨项目 ID。
+func looksLikeProjectID(norm string) bool {
+	if len(norm) < 2 || norm[0] != 'p' {
+		return false
 	}
-	return arg, nil
+	hasDigitOrSep := false
+	for _, r := range norm[1:] {
+		if (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			hasDigitOrSep = true
+			continue
+		}
+		if r >= 'a' && r <= 'z' {
+			continue
+		}
+		return false
+	}
+	return hasDigitOrSep
+}
+
+// projectNameMatches 判断调用方提供的页面可见项目名称是否指向令牌绑定的真实项目。
+// 规则：
+//  1. 归一化去空白与全半角标点后完全一致 → 匹配；
+//  2. 若输入不是 ID 形态且有效字符 ≥ 4、占实际名称有效长度至少 1/3，且每个分词都出现在实际名称中 → 匹配
+//     （例如「GinSpace 园区版」匹配「GinSpace（锦域）园区版-WorkBuddy接入」）；
+//  3. 其余一律判为不匹配，宁可拦截提醒也不误推到错误项目。
+func projectNameMatches(input, actual string) bool {
+	normIn := normalizeProjectLabel(input)
+	normAct := normalizeProjectLabel(actual)
+	if normIn == "" || normAct == "" {
+		return false
+	}
+	compactIn := compactProjectLabel(normIn)
+	compactAct := compactProjectLabel(normAct)
+	if compactIn == "" || compactAct == "" {
+		return false
+	}
+	if compactIn == compactAct {
+		return true
+	}
+	if looksLikeProjectID(normIn) {
+		return false
+	}
+	inRunes := len([]rune(compactIn))
+	actRunes := len([]rune(compactAct))
+	if inRunes < 4 || inRunes*3 < actRunes {
+		return false
+	}
+	tokens := strings.FieldsFunc(normIn, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune("()-_:/,，、.", r)
+	})
+	if len(tokens) == 0 {
+		return false
+	}
+	for _, tok := range tokens {
+		if !strings.Contains(compactAct, tok) {
+			return false
+		}
+	}
+	return true
+}
+
+func projectMismatchFailure(scope Scope, given string) *failure {
+	if scope.ProjectName != "" {
+		return &failure{
+			status: http.StatusForbidden,
+			code:   CodeForbidden,
+			message: fmt.Sprintf("当前连接器绑定的是项目「%s」（%s），与指定的「%s」不一致，已拦截操作以防误推。请确认目标项目名称，或在锦程为目标项目重新生成连接器令牌。",
+				scope.ProjectName, scope.Project, given),
+		}
+	}
+	return &failure{
+		status:  http.StatusForbidden,
+		code:    CodeForbidden,
+		message: fmt.Sprintf("令牌绑定项目 %s，不能访问项目 %s", scope.Project, given),
+	}
+}
+
+// scopeProject 合并工具参数（project / projectName）与令牌范围：
+// 两者都留空时自动解析为令牌绑定的项目；提供项目 ID 或页面可见项目名称时，
+// 核对是否与令牌绑定项目一致，不一致返回 403 并明确告知当前实际绑定的项目名称以防误推。
+func scopeProject(argProject, argProjectName string, scope Scope) (string, *failure) {
+	argProject = strings.TrimSpace(argProject)
+	argProjectName = strings.TrimSpace(argProjectName)
+	if scope.Project != "" {
+		matchesBound := func(candidate string) bool {
+			if candidate == scope.Project {
+				return true
+			}
+			return scope.ProjectName != "" && projectNameMatches(candidate, scope.ProjectName)
+		}
+		if argProject != "" && !matchesBound(argProject) {
+			return "", projectMismatchFailure(scope, argProject)
+		}
+		if argProjectName != "" && !matchesBound(argProjectName) {
+			return "", projectMismatchFailure(scope, argProjectName)
+		}
+		return scope.Project, nil
+	}
+	if argProject != "" {
+		return argProject, nil
+	}
+	if argProjectName != "" {
+		return argProjectName, nil
+	}
+	return "", rpcFail(CodeInvalidParams, "缺少 project（项目名称或项目 id）")
 }
 
 func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Scope) (any, *failure) {
@@ -445,12 +625,13 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 	switch p.Name {
 	case ToolListBRDVersions:
 		var args struct {
-			Project string `json:"project"`
+			Project     string `json:"project"`
+			ProjectName string `json:"projectName"`
 		}
 		if fail := decodeArgs(p.Arguments, &args); fail != nil {
 			return nil, fail
 		}
-		project, fail := scopeProject(args.Project, scope)
+		project, fail := scopeProject(args.Project, args.ProjectName, scope)
 		if fail != nil {
 			return nil, fail
 		}
@@ -458,7 +639,7 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 		if err != nil {
 			return toolError(err), nil
 		}
-		view, err := storeListPayload(project, versions)
+		view, err := storeListPayload(project, scope, versions)
 		if err != nil {
 			return nil, rpcFail(CodeInternalError, "序列化 BRD 版本摘要失败：%v", err)
 		}
@@ -466,13 +647,14 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 
 	case ToolGetBRDVersion:
 		var args struct {
-			Project string `json:"project"`
-			Version string `json:"version"`
+			Project     string `json:"project"`
+			ProjectName string `json:"projectName"`
+			Version     string `json:"version"`
 		}
 		if fail := decodeArgs(p.Arguments, &args); fail != nil {
 			return nil, fail
 		}
-		project, fail := scopeProject(args.Project, scope)
+		project, fail := scopeProject(args.Project, args.ProjectName, scope)
 		if fail != nil {
 			return nil, fail
 		}
@@ -488,7 +670,8 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 
 	case ToolSubmitBRDDraft:
 		var args struct {
-			Project         string `json:"project"`
+			Project     string `json:"project"`
+			ProjectName string `json:"projectName"`
 			// Text 用指针区分「没给这个字段」（-32602，参数不全）
 			// 与「给了空正文」（交给服务层的 validateBRDText 判「不能为空」）——
 			// 后者是内容问题，错误信息应和页面保存时一致。
@@ -501,7 +684,7 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 		if fail := decodeArgs(p.Arguments, &args); fail != nil {
 			return nil, fail
 		}
-		project, fail := scopeProject(args.Project, scope)
+		project, fail := scopeProject(args.Project, args.ProjectName, scope)
 		if fail != nil {
 			return nil, fail
 		}
@@ -520,11 +703,17 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 		if err != nil {
 			return toolError(err), nil
 		}
-		body, err := json.MarshalIndent(result, "", "  ")
+		if result.ProjectName == "" && scope.ProjectName != "" {
+			result.ProjectName = scope.ProjectName
+		}
+		if result.BRDPageURL == "" && scope.BRDPageURL != "" {
+			result.BRDPageURL = scope.BRDPageURL
+		}
+		body, err := marshalMCPJSON(result)
 		if err != nil {
 			return nil, rpcFail(CodeInternalError, "序列化提交回执失败：%v", err)
 		}
-		return textResult(string(body), false), nil
+		return textResult(body, false), nil
 
 	case ToolGetBRDTemplate:
 		var args struct {
@@ -537,11 +726,11 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 		if err != nil {
 			return toolError(err), nil
 		}
-		body, err := json.MarshalIndent(doc, "", "  ")
+		body, err := marshalMCPJSON(doc)
 		if err != nil {
 			return nil, rpcFail(CodeInternalError, "序列化 BRD 标准模板失败：%v", err)
 		}
-		return textResult(string(body), false), nil
+		return textResult(body, false), nil
 
 	case ToolCheckBRDTemplate:
 		var args struct {
@@ -558,11 +747,11 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 		if err != nil {
 			return toolError(err), nil
 		}
-		body, err := json.MarshalIndent(report, "", "  ")
+		body, err := marshalMCPJSON(report)
 		if err != nil {
 			return nil, rpcFail(CodeInternalError, "序列化 BRD 模板检查报告失败：%v", err)
 		}
-		return textResult(string(body), false), nil
+		return textResult(body, false), nil
 
 	default:
 		// MCP 规定未知工具名按「参数不合法」处理（-32602），不是「方法不存在」。
@@ -582,31 +771,63 @@ func toolError(err error) callResult {
 	return textResult(err.Error(), true)
 }
 
-func storeListPayload(project string, versions []VersionSummary) (string, error) {
+// marshalMCPJSON 序列化工具回执并关闭 HTML 转义，避免 brdPageUrl 中的 & 与模板中的 <> 被转成 \u0026。
+func marshalMCPJSON(v any) (string, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return "", err
+	}
+	return strings.TrimRight(buf.String(), "\n"), nil
+}
+
+func storeListPayload(project string, scope Scope, versions []VersionSummary) (string, error) {
 	if versions == nil {
 		versions = []VersionSummary{}
 	}
 	payload := struct {
-		Project  string           `json:"project"`
-		Versions []VersionSummary `json:"versions"`
-		Current  string           `json:"current,omitempty"`
-	}{Project: project}
-	payload.Versions = versions
+		Project               string           `json:"project"`
+		ProjectID             string           `json:"projectId"`
+		ProjectName           string           `json:"projectName,omitempty"`
+		Versions              []VersionSummary `json:"versions"`
+		Current               string           `json:"current,omitempty"`
+		LatestVersion         string           `json:"latestVersion,omitempty"`
+		LatestExternalID      string           `json:"latestExternalId,omitempty"`
+		LatestExternalVersion string           `json:"latestExternalVersion,omitempty"`
+		BRDPageURL            string           `json:"brdPageUrl,omitempty"`
+	}{
+		Project:     project,
+		ProjectID:   project,
+		ProjectName: scope.ProjectName,
+		Versions:    versions,
+		BRDPageURL:  scope.BRDPageURL,
+	}
 	if len(versions) > 0 {
-		payload.Current = versions[len(versions)-1].V
+		latest := versions[len(versions)-1]
+		payload.Current = latest.V
+		payload.LatestVersion = latest.V
 	}
-	b, err := json.MarshalIndent(payload, "", "  ")
-	if err != nil {
-		return "", err
+	for i := len(versions) - 1; i >= 0; i-- {
+		if ext := versions[i].External; ext != nil && ext.ID != "" {
+			payload.LatestExternalID = ext.ID
+			payload.LatestExternalVersion = ext.Version
+			break
+		}
 	}
-	return string(b), nil
+	return marshalMCPJSON(payload)
 }
 
 // ToolDefinitions 是五张工具名片的唯一来源：协议层 tools/list、文档与测试都读它。
 func ToolDefinitions() []map[string]any {
 	project := map[string]any{
 		"type":        "string",
-		"description": "项目 id。令牌绑定项目时必须与令牌的项目一致；留空按令牌的项目。",
+		"description": "可选：目标项目名称（锦程页面可见的项目名）或项目 id；留空自动使用当前连接器绑定的项目。若与绑定项目不一致，将拒绝操作以防误推。",
+	}
+	projectName := map[string]any{
+		"type":        "string",
+		"description": "可选：目标项目在锦程页面上可见的名称，用于防误推校验；留空自动使用当前连接器绑定的项目。",
 	}
 	object := func(props map[string]any, required ...string) map[string]any {
 		req := required
@@ -623,26 +844,31 @@ func ToolDefinitions() []map[string]any {
 	return []map[string]any{
 		{
 			"name": ToolListBRDVersions,
-			"description": "列出某个项目的 BRD 版本线摘要：版本号、状态（draft / accepted / superseded）、" +
-				"来源、确认人与时间、字数。只返回摘要，不返回正文。",
-			"inputSchema": object(map[string]any{"project": project}, "project"),
+			"description": "列出当前连接器绑定项目的元信息（projectName、brdPageUrl、latestVersion、latestExternalId/Version）与 BRD 版本线摘要。" +
+				"支持无参调用，无需记忆项目 ID；只返回摘要，不返回正文。",
+			"inputSchema": object(map[string]any{
+				"project":     project,
+				"projectName": projectName,
+			}),
 		},
 		{
 			"name": ToolGetBRDVersion,
-			"description": "读取某个项目某一版 BRD 的正文 Markdown。版本不存在或正文超过 1 MiB 时返回错误，不截断。",
+			"description": "读取项目某一版 BRD 的正文 Markdown（project / projectName 留空自动使用绑定项目）。版本不存在或正文超过 1 MiB 时返回错误，不截断。",
 			"inputSchema": object(map[string]any{
-				"project": project,
-				"version": map[string]any{"type": "string", "description": "版本号，如 v0.1"},
-			}, "project", "version"),
+				"project":     project,
+				"projectName": projectName,
+				"version":     map[string]any{"type": "string", "description": "版本号，如 v0.1"},
+			}, "version"),
 		},
 		{
 			"name": ToolSubmitBRDDraft,
-			"description": "把一份 BRD 正文作为一个**草稿版本**写进锦程（不自动确认，确认由人在锦程页面完成）。" +
-				"同时给出 externalId 与 externalVersion 时按「外部 id + 外部版本」幂等：同一对重复提交不会产生第二版。",
+			"description": "把一份 BRD 正文作为一个**草稿版本**写进锦程（project / projectName 留空自动写入当前连接器绑定项目，也可传页面可见项目名做防误推校验；不自动确认，确认由人在锦程页面完成）。" +
+				"回执包含 projectName、version、templateCheck 摘要与 brdPageUrl。同时给出 externalId 与 externalVersion 时按「外部 id + 外部版本」幂等。",
 			"inputSchema": object(map[string]any{
-				"project": project,
-				"text":    map[string]any{"type": "string", "description": "BRD 正文 Markdown，UTF-8，不超过 1 MiB"},
-				"note":    map[string]any{"type": "string", "description": "保存说明，可选；缺省记为「WorkBuddy 经 MCP 提交草稿」"},
+				"project":     project,
+				"projectName": projectName,
+				"text":        map[string]any{"type": "string", "description": "BRD 正文 Markdown，UTF-8，不超过 1 MiB"},
+				"note":        map[string]any{"type": "string", "description": "保存说明，可选；缺省记为「WorkBuddy 经 MCP 提交草稿」"},
 				"externalId": map[string]any{
 					"type": "string", "description": "外部文档 id（可选，需与 externalVersion 同时给）",
 				},
@@ -652,7 +878,7 @@ func ToolDefinitions() []map[string]any {
 				"source": map[string]any{
 					"type": "string", "description": "外部来源标签，可缺省；缺省记为 WorkBuddy。它只描述出处，不改变「草稿」这一属性。",
 				},
-			}, "project", "text"),
+			}, "text"),
 		},
 		{
 			"name": ToolGetBRDTemplate,
