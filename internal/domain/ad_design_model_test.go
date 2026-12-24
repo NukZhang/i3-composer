@@ -692,3 +692,29 @@ func adJSONFields(t *testing.T, typ reflect.Type) []string {
 	}
 	return out
 }
+
+func TestADTableCnNameBackwardCompatAndPatch(t *testing.T) {
+	// 旧表未设置 CnName 时，序列化不应输出 cnName 字段，保持旧契约逐字节兼容。
+	legacy := ADTable{ID: "TBL-001", Name: "space_node", AggregateID: "AGG-001", PBCID: "PBC-001"}
+	rawLegacy, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatalf("marshal legacy table: %v", err)
+	}
+	if strings.Contains(string(rawLegacy), "cnName") {
+		t.Fatalf("空 CnName 不应写入 JSON：%s", string(rawLegacy))
+	}
+
+	// 通过 MergeADStructure 增量写入 cnName 应保留原有字段并落账。
+	base := ADContract{
+		SchemaVersion: ADContractSchemaVersion,
+		Tables:        []ADTable{legacy},
+	}
+	patch := json.RawMessage(`{"tables":[{"id":"TBL-001","cnName":"空间节点"}]}`)
+	merged, issues := MergeADStructure(base, patch)
+	if len(BlockingDesignIssues(issues)) > 0 {
+		t.Fatalf("unexpected blocking issues: %+v", issues)
+	}
+	if len(merged.Tables) != 1 || merged.Tables[0].CnName != "空间节点" || merged.Tables[0].Name != "space_node" {
+		t.Fatalf("合并后应保留表名并写入 cnName，实际：%+v", merged.Tables)
+	}
+}

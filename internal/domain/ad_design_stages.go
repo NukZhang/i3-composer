@@ -1056,7 +1056,7 @@ func CompactADContractForStageD(c ADContract, subStage string) ADContract {
 	for _, tbl := range c.Tables {
 		// D2 只需表 ID/名/归属用于引用，不带完整列清单避免膨胀。
 		out.Tables = append(out.Tables, ADTable{
-			ID: tbl.ID, Name: tbl.Name, AggregateID: tbl.AggregateID, PBCID: tbl.PBCID,
+			ID: tbl.ID, Name: tbl.Name, CnName: tbl.CnName, AggregateID: tbl.AggregateID, PBCID: tbl.PBCID,
 		})
 	}
 	return out

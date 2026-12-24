@@ -363,6 +363,7 @@ var adContractObjects = map[string]adContractObjectDoc{
 		Fields: []adContractFieldDoc{
 			adField("id", "string", true, "稳定 ID，前缀 `TBL`，如 `TBL-001`"),
 			adField("name", "string", true, "表名"),
+			adField("cnName", "string", false, "表中文业务名称（可选，如 设备台账、空间节点）"),
 			adField("aggregateId", "string", true, "必填引用：所属聚合 ID（缺失报 `TABLE_AGGREGATE_MISSING`）"),
 			adField("pbcId", "string", true, "必填引用：所属 PBC ID；必须与 `aggregateId` 指向聚合的 `pbcId` 相同（否则报 `TABLE_PBC_MISMATCH`）"),
 			adField("columns", "object[]", true, "列数组；元素见 `ADColumn`"),

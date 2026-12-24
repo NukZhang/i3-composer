@@ -1,13 +1,11 @@
-// 物理模型 ER 图零遮挡正交路由器（#IL58PJ）。
+// 物理模型 ER 图零遮挡正交路由器（#IL58PJ / #IL5SRM）。
 //
-// 纯函数模块：输入当前渲染出的表卡片矩形与已核验外键/逻辑引用关系，输出每条关系的
-// 平滑圆角 SVG 路径、起止鸦脚基数标记与避让后的基数胶囊坐标。
-// 约束：
-//   1. 同列跨表（中间隔着其他表，如 device → space_asset 隔着 lease_contract）沿列外侧走廊绕行，绝不穿过中间表；
-//   2. 相邻列走 68px 列间走廊并按端口错开；
-//   3. 跨多列（如 alarm → device 隔着 telemetry_data）优先走完全无阻挡的 L 走廊或顶/底外走廊，
-//      所有路径均做线段-矩形碰撞核验；
-//   4. 基数胶囊（1:1 / N:1 / 1:N）避开全部表卡片与已放置胶囊。
+// 纯函数模块：输入当前渲染出的表卡片矩形与已核验外键/逻辑引用关系，经三阶段
+// 统一规划输出每条关系的平滑圆角 SVG 路径、起止鸦脚基数标记与零碰撞基数胶囊：
+//   阶段 1（拓扑与通道规划）：识别逻辑列与走廊，平衡同列绕行负载，为自环选择无冲突侧与专属区；
+//   阶段 2（统一轨道与有序端口）：同一走廊内所有竖线共用统一轨道池（间距 >= 15px 杜绝重合与截断），
+//           同一表同侧端口按 VLSI river-routing 顺序分散排布，从源头消除端口打结；
+//   阶段 3（线段感知胶囊避让）：所有路径定稿后放置基数胶囊，严格避开全部表卡片、已放胶囊及其他连线。
 
 export function erCardEnds(cardinality) {
   const raw = String(cardinality || 'N:1').trim().toUpperCase();
@@ -55,14 +53,6 @@ export function erPathHitsAnyBox(pts, boxes, ignoreKeys, pad = 3) {
   return false;
 }
 
-function pathLength(pts) {
-  let len = 0;
-  for (let i = 0; i + 1 < pts.length; i++) {
-    len += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-  }
-  return len;
-}
-
 function cleanPolyline(rawPts) {
   const dedup = [];
   for (const pt of rawPts) {
@@ -86,7 +76,7 @@ function cleanPolyline(rawPts) {
   return pts;
 }
 
-export function roundedOrthoPath(rawPts, radius = 10) {
+export function roundedOrthoPath(rawPts, radius = 9) {
   const pts = cleanPolyline(rawPts);
   if (!pts.length) return '';
   if (pts.length === 1) return `M ${pts[0].x} ${pts[0].y}`;
@@ -116,59 +106,157 @@ function rectsOverlap(a, b, pad = 2) {
     && a.y < b.y + b.h + pad && a.y + a.h > b.y - pad;
 }
 
-function placePill(pts, pillW, pillH, boxes, placedPills) {
-  const segs = [];
+export function erPillRect(edge, pillH = 18) {
+  const w = edge.pillW || 34;
+  return { x: edge.labelX - w / 2, y: edge.labelY - pillH / 2, w, h: pillH };
+}
+
+function segmentsOf(pts) {
+  const out = [];
   for (let i = 0; i + 1 < pts.length; i++) {
     const a = pts[i], b = pts[i + 1];
     const len = Math.hypot(b.x - a.x, b.y - a.y);
-    if (len >= 12) segs.push({ a, b, len });
+    if (len >= 1) out.push({ a, b, len });
   }
-  // 优先放在较长的走廊段中点，避免贴在表卡片进出口处。
-  segs.sort((x, y) => y.len - x.len);
+  return out;
+}
+
+function calcPillWidth(text) {
+  let units = 0;
+  for (const ch of String(text || '')) {
+    units += /[\u4e00-\u9fff]/.test(ch) ? 10.5 : 6.8;
+  }
+  return Math.max(32, Math.ceil(units + 12));
+}
+
+function clamp(v, lo, hi) {
+  if (hi < lo) return (lo + hi) / 2;
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function distributeSlots(count, lo, hi) {
+  if (count <= 0) return [];
+  if (count === 1) return [Math.round(((lo + hi) / 2) * 10) / 10];
+  const span = Math.max(0, hi - lo);
+  // 适度收拢端口分布（避免 2 条边贴到极顶/极底），同时保证充足间距（>= 16px）。
+  const desiredStep = Math.min(26, Math.max(16, span / Math.max(1, count - 1)));
+  const total = desiredStep * (count - 1);
+  if (total <= span) {
+    const start = (lo + hi - total) / 2;
+    return Array.from({ length: count }, (_, i) => Math.round((start + i * desiredStep) * 10) / 10);
+  }
+  const step = span / (count - 1);
+  return Array.from({ length: count }, (_, i) => Math.round((lo + i * step) * 10) / 10);
+}
+
+// 线段感知 + 盒子感知 + 胶囊感知的零碰撞放置器：
+// 绝不压表卡片、绝不压已放置胶囊，并极力避开其他关系的折线段。
+function placePillLineAware(edgeIdx, pts, pillW, pillH, boxes, placedPills, allEdgeSegs, isSelf = false) {
+  const segs = segmentsOf(pts);
+  const startPt = pts[0] || { x: 0, y: 0 };
+  const endPt = pts[pts.length - 1] || startPt;
+
+  const otherSegs = [];
+  for (let i = 0; i < allEdgeSegs.length; i++) {
+    if (i === edgeIdx) continue;
+    for (const s of allEdgeSegs[i]) otherSegs.push(s);
+  }
+
+  const orderedSegs = [...segs].sort((x, y) => {
+    // 优先使用中间竖直/长走廊段，避开进出表卡片的短横臂
+    const xVert = Math.abs(x.a.x - x.b.x) < 1 ? 1 : 0;
+    const yVert = Math.abs(y.a.x - y.b.x) < 1 ? 1 : 0;
+    if (isSelf && xVert !== yVert) return yVert - xVert;
+    return y.len - x.len;
+  });
+
   const candidates = [];
-  for (const s of segs) {
+  const tList = isSelf
+    ? [0.5, 0.35, 0.65, 0.2, 0.8]
+    : [0.5, 0.38, 0.62, 0.28, 0.72, 0.2, 0.8, 0.14, 0.86];
+  const shiftList = isSelf
+    ? [0, 12, -12, 22, -22]
+    : [0, 16, -16, 26, -26];
+
+  for (let si = 0; si < orderedSegs.length; si++) {
+    const s = orderedSegs[si];
+    if (s.len < 8) continue;
     const dx = s.b.x - s.a.x;
     const dy = s.b.y - s.a.y;
     const nx = -dy / s.len;
     const ny = dx / s.len;
-    for (const t of [0.5, 0.36, 0.64, 0.25, 0.75]) {
+    for (const t of tList) {
       const bx = s.a.x + dx * t;
       const by = s.a.y + dy * t;
-      for (const sh of [0, 14, -14, 24, -24]) {
-        candidates.push({ x: Math.round(bx + nx * sh), y: Math.round(by + ny * sh) });
+      for (const sh of shiftList) {
+        const cx = Math.round(bx + nx * sh);
+        const cy = Math.round(by + ny * sh);
+        const rect = { x: cx - pillW / 2, y: cy - pillH / 2, w: pillW, h: pillH };
+        if (boxes.some((b) => rectsOverlap(rect, b, 3))) continue;
+        if (placedPills.some((p) => rectsOverlap(rect, p, 4))) continue;
+
+        let otherHits = 0;
+        for (const os of otherSegs) {
+          if (segHitsBox(os.a, os.b, rect, 2.5)) otherHits += 1;
+        }
+        const dStart = Math.hypot(cx - startPt.x, cy - startPt.y);
+        const dEnd = Math.hypot(cx - endPt.x, cy - endPt.y);
+        const minEnd = Math.min(dStart, dEnd);
+        const endPenalty = !isSelf && minEnd < 24 ? (24 - minEnd) * 18 : 0;
+        const score = otherHits * 1200 + si * 28 + Math.abs(sh) * 3.5 + Math.abs(t - 0.5) * 24 + endPenalty;
+        candidates.push({ x: cx, y: cy, rect, score, otherHits });
       }
     }
   }
-  for (const c of candidates) {
-    const rect = { x: c.x - pillW / 2, y: c.y - pillH / 2, w: pillW, h: pillH };
-    const hitBox = boxes.some((b) => rectsOverlap(rect, b, 3));
-    const hitPill = placedPills.some((p) => rectsOverlap(rect, p, 3));
-    if (!hitBox && !hitPill) {
-      placedPills.push(rect);
-      return c;
+
+  if (candidates.length) {
+    candidates.sort((a, b) => a.score - b.score);
+    const best = candidates[0];
+    placedPills.push(best.rect);
+    return { x: best.x, y: best.y };
+  }
+
+  // 极端拥挤兜底：沿最长段中点向外螺旋搜索，保证零表卡重叠、零胶囊重叠。
+  const base = orderedSegs[0]
+    ? { x: Math.round((orderedSegs[0].a.x + orderedSegs[0].b.x) / 2), y: Math.round((orderedSegs[0].a.y + orderedSegs[0].b.y) / 2) }
+    : { x: Math.round(startPt.x), y: Math.round(startPt.y) };
+  for (let radius = 12; radius <= 180; radius += 12) {
+    for (let deg = 0; deg < 360; deg += 30) {
+      const rad = (deg * Math.PI) / 180;
+      const cx = Math.round(base.x + Math.cos(rad) * radius);
+      const cy = Math.round(base.y + Math.sin(rad) * radius);
+      const rect = { x: cx - pillW / 2, y: cy - pillH / 2, w: pillW, h: pillH };
+      if (!boxes.some((b) => rectsOverlap(rect, b, 3)) && !placedPills.some((p) => rectsOverlap(rect, p, 4))) {
+        placedPills.push(rect);
+        return { x: cx, y: cy };
+      }
     }
   }
-  const mid = segs[0]
-    ? { x: Math.round((segs[0].a.x + segs[0].b.x) / 2), y: Math.round((segs[0].a.y + segs[0].b.y) / 2) }
-    : { x: Math.round(pts[0].x), y: Math.round(pts[0].y) };
-  placedPills.push({ x: mid.x - pillW / 2, y: mid.y - pillH / 2, w: pillW, h: pillH });
-  return mid;
+  const fallbackRect = { x: base.x - pillW / 2, y: base.y - pillH / 2, w: pillW, h: pillH };
+  placedPills.push(fallbackRect);
+  return base;
 }
 
-// routeErEdges 计算所有物理模型 ER 边的零遮挡路径与基数胶囊位置。
+// routeErEdges 计算所有物理模型 ER 边的零遮挡路径、有序端口与防碰撞基数胶囊。
 export function routeErEdges(boxes, relations) {
-  const list = Array.isArray(boxes) ? boxes.map((b) => ({ ...b, cx: b.x + b.w / 2, cy: b.y + b.h / 2 })) : [];
+  const list = Array.isArray(boxes)
+    ? boxes
+      .filter((b) => b && Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.w) && Number.isFinite(b.h) && b.w > 0 && b.h > 0)
+      .map((b) => ({ ...b, cx: b.x + b.w / 2, cy: b.y + b.h / 2 }))
+    : [];
+  if (!list.length) return [];
+
   const boxByKey = new Map();
   for (const b of list) {
     boxByKey.set(b.key, b);
     if (b.name && !boxByKey.has(b.name)) boxByKey.set(b.name, b);
   }
-  const globalMinX = list.length ? Math.min(...list.map((b) => b.x)) : 0;
-  const globalMaxX = list.length ? Math.max(...list.map((b) => b.x + b.w)) : 0;
-  const globalMinY = list.length ? Math.min(...list.map((b) => b.y)) : 0;
-  const globalMaxY = list.length ? Math.max(...list.map((b) => b.y + b.h)) : 0;
+  const globalMinX = Math.min(...list.map((b) => b.x));
+  const globalMaxX = Math.max(...list.map((b) => b.x + b.w));
+  const globalMinY = Math.min(...list.map((b) => b.y));
+  const globalMaxY = Math.max(...list.map((b) => b.y + b.h));
 
-  // 按中心 X 聚类识别逻辑列，便于同列外侧走廊与跨列走廊计算。
+  // 1) 按中心 X 聚类识别逻辑列
   const colClusters = [];
   for (const b of [...list].sort((x, y) => x.cx - y.cx)) {
     const hit = colClusters.find((c) => Math.abs(c.cx - b.cx) < Math.max(c.maxW, b.w) * 0.5);
@@ -190,32 +278,13 @@ export function routeErEdges(boxes, relations) {
   const colOfBox = new Map();
   colClusters.forEach((c, idx) => {
     c.index = idx;
+    c.boxes.sort((a, b) => a.y - b.y);
     for (const b of c.boxes) colOfBox.set(b.key, idx);
   });
+  const colCount = colClusters.length;
 
-  const laneUsage = new Map();
-  const nextLane = (key) => {
-    const n = laneUsage.get(key) || 0;
-    laneUsage.set(key, n + 1);
-    return n;
-  };
-  const portUsage = new Map();
-  const spreadPort = (box, side, totalHint = 1) => {
-    const pk = `${box.key}:${side}`;
-    const idx = portUsage.get(pk) || 0;
-    portUsage.set(pk, idx + 1);
-    const step = idx === 0 ? 0 : (idx % 2 === 1 ? 1 : -1) * Math.ceil(idx / 2) * 14;
-    if (side === 'left' || side === 'right') {
-      const y = Math.max(box.y + 14, Math.min(box.y + box.h - 14, box.cy + step));
-      return { x: side === 'left' ? box.x : box.x + box.w, y };
-    }
-    const x = Math.max(box.x + 22, Math.min(box.x + box.w - 22, box.cx + step));
-    return { x, y: side === 'top' ? box.y : box.y + box.h };
-  };
-
-  const placedPills = [];
-  const results = [];
-
+  // 2) 收集已核验的关系条目
+  const items = [];
   for (const r of Array.isArray(relations) ? relations : []) {
     if (!r || !r.verified) continue;
     const fromKey = r.fromTableId || r.fromTable;
@@ -223,187 +292,497 @@ export function routeErEdges(boxes, relations) {
     const A = boxByKey.get(fromKey) || boxByKey.get(r.fromTable);
     const B = boxByKey.get(toKey) || boxByKey.get(r.toTable);
     if (!A || !B) continue;
+    items.push({
+      r, A, B,
+      colA: colOfBox.get(A.key) ?? 0,
+      colB: colOfBox.get(B.key) ?? 0,
+      ends: erCardEnds(r.cardinality),
+    });
+  }
+  if (!items.length) return [];
 
-    const ends = erCardEnds(r.cardinality);
-    const pillW = Math.max(32, ends.label.length * 7.5 + 14);
-    const pillH = 18;
-    const ignore = new Set([A.key, B.key]);
+  // ---------- 阶段 1：拓扑规划（先规划跨表边，再统计侧边负载决定同列绕行与自环侧） ----------
+  const corridorLoad = new Array(colCount + 1).fill(0);
+  const sideCrossCount = new Map(); // `${boxKey}:${side}` -> count
+  const sideOtherYs = new Map(); // `${boxKey}:${side}` -> number[]
+  const bumpSide = (box, side, otherY) => {
+    const k = `${box.key}:${side}`;
+    sideCrossCount.set(k, (sideCrossCount.get(k) || 0) + 1);
+    if (!sideOtherYs.has(k)) sideOtherYs.set(k, []);
+    sideOtherYs.get(k).push(otherY);
+  };
 
+  // 先标记直连、相邻列、跨多列，暂存同列非相邻与自环
+  const sameColDetours = [];
+  const selfLoops = [];
+
+  for (const it of items) {
+    const { A, B, colA, colB } = it;
     if (A.key === B.key) {
-      // 自引用外键（如 space_asset.parent_id → space_asset.id）：右侧紧凑回环。
-      const selfIdx = nextLane(`self:${A.key}`);
-      const sx = A.x + A.w;
-      const sy = A.y + Math.min(22, A.h * 0.3);
-      const tx = A.x + A.w;
-      const ty = A.y + Math.max(A.h - 16, A.h * 0.72);
-      const loopX = sx + 28 + selfIdx * 18;
-      const d = `M ${sx} ${sy} C ${loopX} ${sy - 10} ${loopX} ${ty + 10} ${tx} ${ty}`;
-      const pill = { x: Math.round(loopX + 2), y: Math.round((sy + ty) / 2) };
-      placedPills.push({ x: pill.x - pillW / 2, y: pill.y - pillH / 2, w: pillW, h: pillH });
-      results.push({
-        id: r.id, d, sx, sy, tx, ty, kind: r.kind, cardinality: ends.label,
-        startMany: ends.startMany, endMany: ends.endMany,
-        fromTableKey: A.key, toTableKey: B.key,
-        fromTable: r.fromTable, toTable: r.toTable, fromColumn: r.fromColumn, toColumn: r.toColumn,
-        labelX: pill.x, labelY: pill.y, pillW,
-        points: [{ x: sx, y: sy }, { x: loopX, y: (sy + ty) / 2 }, { x: tx, y: ty }],
-        self: true,
+      it.mode = 'self';
+      selfLoops.push(it);
+      continue;
+    }
+    if (colA === colB) {
+      const down = B.cy >= A.cy;
+      const pA = { x: A.cx, y: down ? A.y + A.h : A.y };
+      const pB = { x: B.cx, y: down ? B.y : B.y + B.h };
+      const blocked = erPathHitsAnyBox([pA, pB], list, new Set([A.key, B.key]), 3);
+      if (!blocked) {
+        it.mode = 'direct-vert';
+        it.sideA = down ? 'bottom' : 'top';
+        it.sideB = down ? 'top' : 'bottom';
+      } else {
+        it.mode = 'same-col-detour';
+        sameColDetours.push(it);
+      }
+      continue;
+    }
+    if (Math.abs(colA - colB) === 1) {
+      const goRight = colB > colA;
+      const corr = Math.max(colA, colB); // 1 .. colCount-1
+      it.mode = 'adj-col';
+      it.corridor = corr;
+      it.sideA = goRight ? 'right' : 'left';
+      it.sideB = goRight ? 'left' : 'right';
+      corridorLoad[corr] += 1;
+      bumpSide(A, it.sideA, B.cy);
+      bumpSide(B, it.sideB, A.cy);
+      continue;
+    }
+    // 跨多列：先检测 L 型零遮挡直连；否则走走廊 + 顶/底/中间列下水平走廊
+    const goRight = colB > colA;
+    const aSide = goRight ? 'right' : 'left';
+    const bSide = goRight ? 'left' : 'right';
+    const ignore = new Set([A.key, B.key]);
+    let lMode = null;
+    if (B.cy > A.y + A.h + 14) {
+      const pts = [{ x: A.cx, y: A.y + A.h }, { x: A.cx, y: B.cy }, { x: goRight ? B.x : B.x + B.w, y: B.cy }];
+      if (!erPathHitsAnyBox(pts, list, ignore, 3)) {
+        lMode = { kind: 'L-A-vert', sideA: 'bottom', sideB: bSide };
+      }
+    } else if (B.cy < A.y - 14) {
+      const pts = [{ x: A.cx, y: A.y }, { x: A.cx, y: B.cy }, { x: goRight ? B.x : B.x + B.w, y: B.cy }];
+      if (!erPathHitsAnyBox(pts, list, ignore, 3)) {
+        lMode = { kind: 'L-A-vert', sideA: 'top', sideB: bSide };
+      }
+    }
+    if (!lMode) {
+      if (A.cy > B.y + B.h + 14) {
+        const pts = [{ x: goRight ? A.x + A.w : A.x, y: A.cy }, { x: B.cx, y: A.cy }, { x: B.cx, y: B.y + B.h }];
+        if (!erPathHitsAnyBox(pts, list, ignore, 3)) {
+          lMode = { kind: 'L-B-vert', sideA: aSide, sideB: 'bottom' };
+        }
+      } else if (A.cy < B.y - 14) {
+        const pts = [{ x: goRight ? A.x + A.w : A.x, y: A.cy }, { x: B.cx, y: A.cy }, { x: B.cx, y: B.y }];
+        if (!erPathHitsAnyBox(pts, list, ignore, 3)) {
+          lMode = { kind: 'L-B-vert', sideA: aSide, sideB: 'top' };
+        }
+      }
+    }
+    if (lMode) {
+      it.mode = lMode.kind;
+      it.sideA = lMode.sideA;
+      it.sideB = lMode.sideB;
+      if (it.sideA === 'left' || it.sideA === 'right') bumpSide(A, it.sideA, B.cy);
+      if (it.sideB === 'left' || it.sideB === 'right') bumpSide(B, it.sideB, A.cy);
+    } else {
+      it.mode = 'multi-col';
+      it.sideA = aSide;
+      it.sideB = bSide;
+      it.corrA = goRight ? colA + 1 : colA;
+      it.corrB = goRight ? colB : colB + 1;
+      corridorLoad[it.corrA] += 1;
+      corridorLoad[it.corrB] += 1;
+      bumpSide(A, aSide, B.cy);
+      bumpSide(B, bSide, A.cy);
+    }
+  }
+
+  // 为同列非相邻绕行边选择负载更轻的相邻走廊（同时考虑端口均衡），彻底避免所有边挤进同一走廊。
+  for (const it of sameColDetours) {
+    const { A, B, colA } = it;
+    const leftCorr = colA;
+    const rightCorr = colA + 1;
+    // 最左列（col 0）的左外走廊完全开放，优先级更高；最右列同理。
+    const leftScore = corridorLoad[leftCorr] * 3
+      + (sideCrossCount.get(`${A.key}:left`) || 0) + (sideCrossCount.get(`${B.key}:left`) || 0)
+      + (leftCorr === 0 ? -2 : 0);
+    const rightScore = corridorLoad[rightCorr] * 3
+      + (sideCrossCount.get(`${A.key}:right`) || 0) + (sideCrossCount.get(`${B.key}:right`) || 0)
+      + (rightCorr === colCount ? -2 : 0);
+    const useLeft = leftScore <= rightScore;
+    it.corridor = useLeft ? leftCorr : rightCorr;
+    it.sideA = useLeft ? 'left' : 'right';
+    it.sideB = useLeft ? 'left' : 'right';
+    corridorLoad[it.corridor] += 1;
+    bumpSide(A, it.sideA, B.cy);
+    bumpSide(B, it.sideB, A.cy);
+  }
+
+  // 为自环选择最干净的一侧与纵向预留区，并与走廊轨道留出独立间隔。
+  const selfReserveBySide = new Map(); // `${boxKey}:${side}` -> { zone: 'upper'|'lower'|'mid', loopDepth }
+  const corridorSelfMargin = Array.from({ length: colCount + 1 }, () => ({ left: 0, right: 0 }));
+  const selfCountOnBox = new Map();
+
+  for (const it of selfLoops) {
+    const { A, colA } = it;
+    const sIdx = selfCountOnBox.get(A.key) || 0;
+    selfCountOnBox.set(A.key, sIdx + 1);
+    const leftPorts = sideCrossCount.get(`${A.key}:left`) || 0;
+    const rightPorts = sideCrossCount.get(`${A.key}:right`) || 0;
+    const leftCorrLoad = corridorLoad[colA];
+    const rightCorrLoad = corridorLoad[colA + 1];
+
+    // 优先选 0 跨表端口的一侧；其次优先外侧走廊或负载更轻的走廊
+    const leftCost = leftPorts * 10 + leftCorrLoad * 2 + (colA === 0 ? -5 : 0);
+    const rightCost = rightPorts * 10 + rightCorrLoad * 2 + (colA === colCount - 1 ? -5 : 0);
+    const side = leftCost <= rightCost ? 'left' : 'right';
+    it.selfSide = side;
+    it.selfIdx = sIdx;
+
+    const isOuter = (side === 'left' && colA === 0) || (side === 'right' && colA === colCount - 1);
+    it.selfOuter = isOuter;
+    const existingCount = sideCrossCount.get(`${A.key}:${side}`) || 0;
+    let zone = 'mid';
+    if (existingCount > 0) {
+      const ys = sideOtherYs.get(`${A.key}:${side}`) || [];
+      const avgY = ys.reduce((acc, v) => acc + v, 0) / ys.length;
+      // 跨表线从下方来时，自环放上半区；从上方来时，自环放下半区，确保端口零交叉。
+      zone = avgY >= A.cy ? 'upper' : 'lower';
+    }
+    const loopDepth = (isOuter ? 28 : 22) + sIdx * 16;
+    it.selfZone = zone;
+    it.selfDepth = loopDepth;
+    selfReserveBySide.set(`${A.key}:${side}`, { zone, loopDepth });
+
+    // 告诉对应走廊把竖直通道从自环（含紧凑胶囊）外侧起算，杜绝通道竖线穿过自环或压盖胶囊！
+    const corrIdx = side === 'left' ? colA : colA + 1;
+    const extraMargin = isOuter ? (loopDepth + 20) : (loopDepth + 30);
+    if (side === 'right') {
+      corridorSelfMargin[corrIdx].left = Math.max(corridorSelfMargin[corrIdx].left, extraMargin);
+    } else {
+      corridorSelfMargin[corrIdx].right = Math.max(corridorSelfMargin[corrIdx].right, extraMargin);
+    }
+  }
+
+  // ---------- 阶段 2A：统一竖直走廊轨道分配（杜绝重合与截断） ----------
+  // 每个走廊收集全部竖直段：role 为 'left-loop' | 'cross' | 'right-loop'
+  const corridorTracks = Array.from({ length: colCount + 1 }, () => []);
+  const registerTrack = (corrIdx, it, role, yMin, yMax, targetField) => {
+    corridorTracks[corrIdx].push({ it, role, yMin, yMax, span: Math.abs(yMax - yMin), targetField });
+  };
+
+  // 先预估跨多列边的水平走廊 Y，确保其竖直段 Y 区间准确参与走廊排序。
+  let topHorizCount = 0;
+  let botHorizCount = 0;
+  for (const it of items) {
+    if (it.mode !== 'multi-col') continue;
+    const { A, B, colA, colB } = it;
+    const loCol = Math.min(colA, colB);
+    const hiCol = Math.max(colA, colB);
+    const midBoxes = list.filter((b) => {
+      const ci = colOfBox.get(b.key);
+      return ci > loCol && ci < hiCol;
+    });
+    const midMaxY = midBoxes.length ? Math.max(...midBoxes.map((b) => b.y + b.h)) : Math.max(A.y + A.h, B.y + B.h);
+    const midMinY = midBoxes.length ? Math.min(...midBoxes.map((b) => b.y)) : Math.min(A.y, B.y);
+    const belowCost = Math.abs(A.cy - (midMaxY + 26)) + Math.abs(B.cy - (midMaxY + 26));
+    const aboveCost = Math.abs(A.cy - (midMinY - 26)) + Math.abs(B.cy - (midMinY - 26));
+    if (aboveCost < belowCost && midMinY <= globalMinY + 40) {
+      it.horizY = globalMinY - 28 - topHorizCount * 18;
+      topHorizCount += 1;
+    } else {
+      const candidateY = midMaxY + 28 + botHorizCount * 18;
+      // 核验中间列下方水平通道是否被其他列下方卡片阻挡，阻挡则走最底外走廊。
+      const x1 = colClusters[loCol].maxX + 14;
+      const x2 = colClusters[hiCol].minX - 14;
+      const hit = erPathHitsAnyBox([{ x: x1, y: candidateY }, { x: x2, y: candidateY }], list, new Set([A.key, B.key]), 3);
+      it.horizY = hit ? (globalMaxY + 28 + botHorizCount * 18) : candidateY;
+      botHorizCount += 1;
+    }
+  }
+
+  for (const it of items) {
+    if (it.mode === 'adj-col') {
+      registerTrack(it.corridor, it, 'cross', Math.min(it.A.cy, it.B.cy), Math.max(it.A.cy, it.B.cy), 'laneX');
+    } else if (it.mode === 'same-col-detour') {
+      const role = it.sideA === 'right' ? 'left-loop' : 'right-loop';
+      registerTrack(it.corridor, it, role, Math.min(it.A.cy, it.B.cy), Math.max(it.A.cy, it.B.cy), 'laneX');
+    } else if (it.mode === 'multi-col') {
+      registerTrack(it.corrA, it, it.sideA === 'right' ? 'left-loop' : 'right-loop', Math.min(it.A.cy, it.horizY), Math.max(it.A.cy, it.horizY), 'laneXA');
+      registerTrack(it.corrB, it, it.sideB === 'right' ? 'left-loop' : 'right-loop', Math.min(it.B.cy, it.horizY), Math.max(it.B.cy, it.horizY), 'laneXB');
+    }
+  }
+
+  // 为每条走廊的竖直段分配互不重叠的独立 X 轨道
+  const MIN_LANE_GAP = 15;
+  for (let c = 0; c <= colCount; c++) {
+    const segs = corridorTracks[c];
+    if (!segs.length) continue;
+
+    // 排序规则：
+    //   1. left-loop（贴左列）最靠左，且短跨度更靠近左列，形成嵌套不交叉；
+    //   2. cross（跨走廊）居中，按 (yMin, yMax) 排序；
+    //   3. right-loop（贴右列）最靠右，且短跨度更靠近右列，形成嵌套不交叉。
+    const leftLoops = segs.filter((s) => s.role === 'left-loop').sort((a, b) => a.span - b.span || a.yMin - b.yMin);
+    const crosses = segs.filter((s) => s.role === 'cross').sort((a, b) => a.yMin - b.yMin || a.yMax - b.yMax);
+    const rightLoops = segs.filter((s) => s.role === 'right-loop').sort((a, b) => b.span - a.span || a.yMin - b.yMin);
+    const ordered = [...leftLoops, ...crosses, ...rightLoops];
+
+    if (c === 0) {
+      // 最左外走廊：向左扩展，空间充裕
+      const startX = colClusters[0].minX - Math.max(24, corridorSelfMargin[0].right + 12);
+      ordered.forEach((s, idx) => {
+        // 最靠近 col 0 的（rightLoops 末尾）放最内侧
+        const revIdx = ordered.length - 1 - idx;
+        s.it[s.targetField] = Math.round((startX - revIdx * 18) * 10) / 10;
+      });
+      continue;
+    }
+    if (c === colCount) {
+      // 最右外走廊：向右扩展，空间充裕
+      const startX = colClusters[colCount - 1].maxX + Math.max(24, corridorSelfMargin[c].left + 12);
+      ordered.forEach((s, idx) => {
+        s.it[s.targetField] = Math.round((startX + idx * 18) * 10) / 10;
       });
       continue;
     }
 
-    const colA = colOfBox.get(A.key) ?? 0;
-    const colB = colOfBox.get(B.key) ?? 0;
-    const candidates = [];
-    const addCandidate = (rawPts, bonus = 0) => {
-      const pts = cleanPolyline(rawPts);
-      if (pts.length < 2) return;
-      const blocked = erPathHitsAnyBox(pts, list, ignore, 3);
-      candidates.push({ pts, blocked, score: (blocked ? 100000 : 0) + pathLength(pts) + bonus });
-    };
+    // 中间走廊：位于 colClusters[c-1].maxX 与 colClusters[c].minX 之间
+    const rawLeft = colClusters[c - 1].maxX;
+    const rawRight = colClusters[c].minX;
+    const rawW = Math.max(24, rawRight - rawLeft);
+    let padL = Math.max(18, corridorSelfMargin[c].left);
+    let padR = Math.max(18, corridorSelfMargin[c].right);
 
-    if (colA === colB) {
-      // 同列：先试直连；若中间隔着其他表（如 device → space_asset 隔着 lease_contract），
-      // 走该列外侧左/右走廊彻底绕开中间表。
-      const down = B.cy >= A.cy;
-      const pA = spreadPort(A, down ? 'bottom' : 'top');
-      const pB = spreadPort(B, down ? 'top' : 'bottom');
-      const midX = (pA.x + pB.x) / 2;
-      addCandidate([pA, { x: midX, y: pA.y }, { x: midX, y: pB.y }, pB], -20);
-
-      const cluster = colClusters[colA];
-      const leftLane = nextLane(`col-left:${colA}`);
-      const leftX = cluster.minX - 24 - leftLane * 16;
-      const aL = { x: A.x, y: A.cy };
-      const bL = { x: B.x, y: B.cy };
-      addCandidate([aL, { x: leftX, y: aL.y }, { x: leftX, y: bL.y }, bL], colA === 0 ? -10 : 5);
-
-      const rightLane = nextLane(`col-right:${colA}`);
-      const rightX = cluster.maxX + 24 + rightLane * 16;
-      const aR = { x: A.x + A.w, y: A.cy };
-      const bR = { x: B.x + B.w, y: B.cy };
-      addCandidate([aR, { x: rightX, y: aR.y }, { x: rightX, y: bR.y }, bR], 10);
-    } else if (Math.abs(colA - colB) === 1) {
-      // 相邻列：走两列之间的宽走廊（约 68px），左右边框正交圆角连接，绝不穿过卡片。
-      const goRight = colB > colA;
-      const leftCol = colClusters[Math.min(colA, colB)];
-      const rightCol = colClusters[Math.max(colA, colB)];
-      const gapLeft = leftCol.maxX;
-      const gapRight = rightCol.minX;
-      const gapMid = (gapLeft + gapRight) / 2;
-      const gLane = nextLane(`gap:${leftCol.index}-${rightCol.index}`);
-      const laneShift = gLane === 0 ? 0 : (gLane % 2 === 1 ? 1 : -1) * Math.ceil(gLane / 2) * 12;
-      const gx = Math.max(gapLeft + 10, Math.min(gapRight - 10, gapMid + laneShift));
-      const pA = spreadPort(A, goRight ? 'right' : 'left');
-      const pB = spreadPort(B, goRight ? 'left' : 'right');
-      addCandidate([pA, { x: gx, y: pA.y }, { x: gx, y: pB.y }, pB], -30);
-    } else {
-      // 跨多列（中间隔着 1+ 列，如 alarm → device 隔着 telemetry_data）：
-      // 依次评估 L 型无遮挡走廊、中间列下方走廊、顶走廊与最底外走廊，必选零穿卡路径。
-      const goRight = colB > colA;
-      const loCol = Math.min(colA, colB);
-      const hiCol = Math.max(colA, colB);
-      const midBoxes = list.filter((b) => {
-        const ci = colOfBox.get(b.key);
-        return ci > loCol && ci < hiCol;
-      });
-      const bSide = goRight ? 'left' : 'right';
-      const aSide = goRight ? 'right' : 'left';
-      const pBFace = spreadPort(B, bSide);
-      const pAFace = spreadPort(A, aSide);
-
-      // 1) L 型单弯：A 底部/顶部直下或直上到 B 所在水平线，再水平直入 B（当中间列更短时极其清爽！）
-      const aDownToB = pBFace.y > A.y + A.h + 12;
-      const aUpToB = pBFace.y < A.y - 12;
-      if (aDownToB) {
-        addCandidate([{ x: A.cx, y: A.y + A.h }, { x: A.cx, y: pBFace.y }, pBFace], -40);
-      } else if (aUpToB) {
-        addCandidate([{ x: A.cx, y: A.y }, { x: A.cx, y: pBFace.y }, pBFace], -40);
+    // 若自环预留挤占了窄走廊，保证两侧至少留出基础边距
+    if (rawW - padL - padR < Math.max(16, (ordered.length - 1) * MIN_LANE_GAP)) {
+      const avail = Math.max(0, rawW - Math.max(16, (ordered.length - 1) * MIN_LANE_GAP));
+      const totalPad = padL + padR;
+      if (totalPad > 0) {
+        padL = Math.max(12, Math.floor((padL / totalPad) * avail));
+        padR = Math.max(12, Math.floor((padR / totalPad) * avail));
       }
-      const bDownToA = pAFace.y > B.y + B.h + 12;
-      const bUpToA = pAFace.y < B.y - 12;
-      if (bDownToA) {
-        addCandidate([pAFace, { x: B.cx, y: pAFace.y }, { x: B.cx, y: B.y + B.h }], -35);
-      } else if (bUpToA) {
-        addCandidate([pAFace, { x: B.cx, y: pAFace.y }, { x: B.cx, y: B.y }], -35);
-      }
-
-      // 2) 中间列下方走廊：从 A 经邻近列间隙下到中间列最底之下，水平穿过后再进 B 的邻近列间隙。
-      const aGutterCol = goRight ? colClusters[colA] : colClusters[colA - 1];
-      const aGutterNext = goRight ? colClusters[colA + 1] : colClusters[colA];
-      const bGutterCol = goRight ? colClusters[colB - 1] : colClusters[colB];
-      const bGutterNext = goRight ? colClusters[colB] : colClusters[colB + 1];
-      const aGutterX = (aGutterCol.maxX + aGutterNext.minX) / 2;
-      const bGutterX = (bGutterCol.maxX + bGutterNext.minX) / 2;
-
-      const midMaxY = midBoxes.length ? Math.max(...midBoxes.map((b) => b.y + b.h)) : Math.max(A.y + A.h, B.y + B.h);
-      const botLane = nextLane('cross-bot');
-      const belowMidY = midMaxY + 26 + botLane * 18;
-      addCandidate([
-        { x: A.cx, y: A.y + A.h },
-        { x: A.cx, y: belowMidY },
-        { x: bGutterX, y: belowMidY },
-        { x: bGutterX, y: pBFace.y },
-        pBFace,
-      ], 0);
-      addCandidate([
-        pAFace,
-        { x: aGutterX, y: pAFace.y },
-        { x: aGutterX, y: belowMidY },
-        { x: bGutterX, y: belowMidY },
-        { x: bGutterX, y: pBFace.y },
-        pBFace,
-      ], 10);
-
-      // 3) 顶部无遮挡走廊（所有表上方）
-      const topLane = nextLane('cross-top');
-      const topY = globalMinY - 26 - topLane * 18;
-      addCandidate([
-        { x: A.cx, y: A.y },
-        { x: A.cx, y: topY },
-        { x: B.cx, y: topY },
-        { x: B.cx, y: B.y },
-      ], -10);
-      addCandidate([
-        pAFace,
-        { x: aGutterX, y: pAFace.y },
-        { x: aGutterX, y: topY },
-        { x: bGutterX, y: topY },
-        { x: bGutterX, y: pBFace.y },
-        pBFace,
-      ], 15);
-
-      // 4) 画布最底外走廊（终极兜底，保证 100% 零碰撞）
-      const outerBotY = globalMaxY + 26 + botLane * 18;
-      addCandidate([
-        pAFace,
-        { x: aGutterX, y: pAFace.y },
-        { x: aGutterX, y: outerBotY },
-        { x: bGutterX, y: outerBotY },
-        { x: bGutterX, y: pBFace.y },
-        pBFace,
-      ], 30);
     }
 
-    candidates.sort((x, y) => x.score - y.score);
-    const chosen = candidates[0];
-    const pts = chosen.pts;
-    const first = pts[0];
-    const last = pts[pts.length - 1];
-    const pill = placePill(pts, pillW, pillH, list, placedPills);
-    results.push({
+    const usableL = rawLeft + padL;
+    const usableR = rawRight - padR;
+    const usableW = Math.max(0, usableR - usableL);
+    const maxTracksWithoutPack = Math.max(1, Math.floor(usableW / MIN_LANE_GAP) + 1);
+
+    // 若轨道数超出走廊容量，先把 Y 区间完全不重叠（间隔 >= 24px）的同角色竖线合用同轨；
+    // 否则每条边独享一条清晰分离的 X 轨道。
+    let trackGroups = ordered.map((s) => [s]);
+    if (ordered.length > maxTracksWithoutPack) {
+      const packed = [];
+      for (const s of ordered) {
+        const slot = packed.find((g) => g[0].role === s.role
+          && g.every((ex) => s.yMax + 24 < ex.yMin || s.yMin > ex.yMax + 24));
+        if (slot) slot.push(s);
+        else packed.push([s]);
+      }
+      trackGroups = packed;
+    }
+
+    const k = trackGroups.length;
+    if (k === 1) {
+      const midX = Math.round(((usableL + usableR) / 2) * 10) / 10;
+      for (const s of trackGroups[0]) s.it[s.targetField] = midX;
+    } else {
+      const step = Math.min(22, Math.max(usableW / (k - 1), 10));
+      const totalSpan = step * (k - 1);
+      const startX = usableL + (usableW - totalSpan) / 2;
+      trackGroups.forEach((group, idx) => {
+        const x = Math.round((startX + idx * step) * 10) / 10;
+        for (const s of group) s.it[s.targetField] = x;
+      });
+    }
+  }
+
+  // ---------- 阶段 2B：按 VLSI river-routing 顺序均匀分散表侧端口 ----------
+  // portGroups: key = `${box.key}:${side}` -> Array<{ it, which:'A'|'B', box, side, otherX, otherY, laneDist }>
+  const portGroups = new Map();
+  const addPortReq = (box, side, it, which, otherX, otherY, laneX) => {
+    const k = `${box.key}:${side}`;
+    if (!portGroups.has(k)) portGroups.set(k, []);
+    const edgeX = side === 'left' ? box.x : box.x + box.w;
+    const laneDist = laneX != null ? Math.abs(laneX - edgeX) : Math.abs(otherX - edgeX);
+    portGroups.get(k).push({ it, which, box, side, otherX, otherY, laneDist });
+  };
+
+  for (const it of items) {
+    if (it.mode === 'self') continue;
+    const { A, B } = it;
+    const laneA = it.mode === 'multi-col' ? it.laneXA : it.laneX;
+    const laneB = it.mode === 'multi-col' ? it.laneXB : it.laneX;
+    const targetYA = it.mode === 'multi-col' ? it.horizY : B.cy;
+    const targetYB = it.mode === 'multi-col' ? it.horizY : A.cy;
+    addPortReq(A, it.sideA, it, 'A', B.cx, targetYA, laneA);
+    addPortReq(B, it.sideB, it, 'B', A.cx, targetYB, laneB);
+  }
+
+  for (const [key, reqs] of portGroups.entries()) {
+    const { box, side } = reqs[0];
+    if (side === 'left' || side === 'right') {
+      // River-routing 无交叉排序：
+      //   向上走的边：近轨道在上方、远轨道在下方；
+      //   水平边居中；
+      //   向下走的边：远轨道在上方、近轨道在下方。
+      const up = reqs.filter((r) => r.otherY < box.cy - 6)
+        .sort((a, b) => a.laneDist - b.laneDist || a.otherY - b.otherY);
+      const down = reqs.filter((r) => r.otherY > box.cy + 6)
+        .sort((a, b) => b.laneDist - a.laneDist || a.otherY - b.otherY);
+      const mid = reqs.filter((r) => !(r.otherY < box.cy - 6) && !(r.otherY > box.cy + 6))
+        .sort((a, b) => a.otherY - b.otherY);
+      const sorted = [...up, ...mid, ...down];
+
+      // 避开同侧自环预留区
+      let yLo = box.y + 16;
+      let yHi = box.y + box.h - 16;
+      const selfRes = selfReserveBySide.get(key);
+      if (selfRes) {
+        if (selfRes.zone === 'upper') yLo = Math.min(yHi, box.y + Math.max(46, Math.round(box.h * 0.54)));
+        else if (selfRes.zone === 'lower') yHi = Math.max(yLo, box.y + Math.min(box.h - 46, Math.round(box.h * 0.46)));
+      }
+      const ys = distributeSlots(sorted.length, yLo, yHi);
+      const px = side === 'left' ? box.x : box.x + box.w;
+      sorted.forEach((req, idx) => {
+        const pt = { x: px, y: ys[idx] };
+        if (req.which === 'A') req.it.portA = pt;
+        else req.it.portB = pt;
+      });
+    } else {
+      // top / bottom 端口按对端 X 坐标升序分散
+      const sorted = [...reqs].sort((a, b) => a.otherX - b.otherX);
+      const xs = distributeSlots(sorted.length, box.x + 28, box.x + box.w - 28);
+      const py = side === 'top' ? box.y : box.y + box.h;
+      sorted.forEach((req, idx) => {
+        const pt = { x: xs[idx], y: py };
+        if (req.which === 'A') req.it.portA = pt;
+        else req.it.portB = pt;
+      });
+    }
+  }
+
+  // ---------- 阶段 2C：生成全部最终正交折线 ----------
+  const drafted = [];
+  for (const it of items) {
+    const { r, A, B, ends } = it;
+    let pts = [];
+    let isSelf = false;
+    let pillText = ends.label;
+
+    if (it.mode === 'self') {
+      isSelf = true;
+      const isLeft = it.selfSide === 'left';
+      const sx = isLeft ? A.x : A.x + A.w;
+      const tx = sx;
+      let sy, ty;
+      if (it.selfZone === 'upper') {
+        sy = A.y + 14;
+        ty = A.y + Math.min(36, Math.max(30, Math.round(A.h * 0.38)));
+      } else if (it.selfZone === 'lower') {
+        ty = A.y + A.h - 14;
+        sy = A.y + A.h - Math.min(36, Math.max(30, Math.round(A.h * 0.38)));
+      } else {
+        const half = Math.min(18, Math.max(12, Math.round((A.h - 28) / 2)));
+        sy = Math.round(A.cy - half);
+        ty = Math.round(A.cy + half);
+      }
+      const loopX = isLeft ? sx - it.selfDepth : sx + it.selfDepth;
+      pts = cleanPolyline([
+        { x: sx, y: sy },
+        { x: loopX, y: sy },
+        { x: loopX, y: ty },
+        { x: tx, y: ty },
+      ]);
+      pillText = it.selfOuter ? `自关联 ${ends.label}` : `自 ${ends.label}`;
+    } else if (it.mode === 'direct-vert') {
+      const pA = it.portA;
+      const pB = it.portB;
+      if (Math.abs(pA.x - pB.x) < 1) {
+        pts = cleanPolyline([pA, pB]);
+      } else {
+        const midY = Math.round(((pA.y + pB.y) / 2) * 10) / 10;
+        pts = cleanPolyline([pA, { x: pA.x, y: midY }, { x: pB.x, y: midY }, pB]);
+      }
+    } else if (it.mode === 'adj-col' || it.mode === 'same-col-detour') {
+      const pA = it.portA;
+      const pB = it.portB;
+      const gx = it.laneX;
+      pts = cleanPolyline([pA, { x: gx, y: pA.y }, { x: gx, y: pB.y }, pB]);
+    } else if (it.mode === 'L-A-vert') {
+      const pA = it.portA;
+      const pB = it.portB;
+      pts = cleanPolyline([pA, { x: pA.x, y: pB.y }, pB]);
+    } else if (it.mode === 'L-B-vert') {
+      const pA = it.portA;
+      const pB = it.portB;
+      pts = cleanPolyline([pA, { x: pB.x, y: pA.y }, pB]);
+    } else {
+      // multi-col
+      const pA = it.portA;
+      const pB = it.portB;
+      pts = cleanPolyline([
+        pA,
+        { x: it.laneXA, y: pA.y },
+        { x: it.laneXA, y: it.horizY },
+        { x: it.laneXB, y: it.horizY },
+        { x: it.laneXB, y: pB.y },
+        pB,
+      ]);
+    }
+
+    const first = pts[0] || { x: A.cx, y: A.cy };
+    const last = pts[pts.length - 1] || { x: B.cx, y: B.cy };
+    const pillW = calcPillWidth(pillText);
+    const blocked = isSelf ? false : erPathHitsAnyBox(pts, list, new Set([A.key, B.key]), 2.5);
+    drafted.push({
       id: r.id,
-      d: roundedOrthoPath(pts, 10),
-      sx: first.x, sy: first.y, tx: last.x, ty: last.y,
-      kind: r.kind, cardinality: ends.label,
-      startMany: ends.startMany, endMany: ends.endMany,
-      fromTableKey: A.key, toTableKey: B.key,
-      fromTable: r.fromTable, toTable: r.toTable, fromColumn: r.fromColumn, toColumn: r.toColumn,
-      labelX: pill.x, labelY: pill.y, pillW,
+      d: roundedOrthoPath(pts, isSelf ? 7 : 9),
+      sx: first.x,
+      sy: first.y,
+      tx: last.x,
+      ty: last.y,
+      kind: r.kind,
+      cardinality: ends.label,
+      pillText,
+      startMany: ends.startMany,
+      endMany: ends.endMany,
+      fromTableKey: A.key,
+      toTableKey: B.key,
+      fromTable: r.fromTable,
+      toTable: r.toTable,
+      fromColumn: r.fromColumn,
+      toColumn: r.toColumn,
+      labelX: first.x,
+      labelY: first.y,
+      pillW,
       points: pts,
-      blocked: chosen.blocked,
+      self: isSelf,
+      blocked,
+      mode: it.mode,
     });
   }
 
-  return results;
+  // ---------- 阶段 3：全局线段感知基数胶囊避让 ----------
+  const allEdgeSegs = drafted.map((e) => segmentsOf(e.points));
+  const placedPills = [];
+  const pillH = 18;
+
+  // 先放置空间最受限的直连短边与自环胶囊，再放置长走廊边胶囊（候选位置多、易避让）
+  const orderIndices = drafted
+    .map((e, idx) => ({ idx, priority: e.mode === 'direct-vert' ? 0 : e.self ? 1 : 2 }))
+    .sort((a, b) => a.priority - b.priority || a.idx - b.idx)
+    .map((x) => x.idx);
+
+  for (const idx of orderIndices) {
+    const e = drafted[idx];
+    const pill = placePillLineAware(idx, e.points, e.pillW, pillH, list, placedPills, allEdgeSegs, e.self);
+    e.labelX = pill.x;
+    e.labelY = pill.y;
+  }
+
+  return drafted;
 }

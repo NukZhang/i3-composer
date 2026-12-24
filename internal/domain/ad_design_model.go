@@ -386,6 +386,7 @@ type ADEventSpec struct {
 type ADTable struct {
 	ID          string         `json:"id,omitempty"`
 	Name        string         `json:"name,omitempty"`
+	CnName      string         `json:"cnName,omitempty"`
 	AggregateID string         `json:"aggregateId,omitempty"`
 	PBCID       string         `json:"pbcId,omitempty"`
 	Columns     []ADColumn     `json:"columns,omitempty"`

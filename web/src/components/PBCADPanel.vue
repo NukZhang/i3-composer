@@ -233,13 +233,19 @@ watch(domainGraph, () => {
   }
 });
 
-watch(() => [tab.value, physical.value.relations.length, physical.value.tables.length, Object.values(openPhysical.value).join(',')], () => {
-  if (tab.value === 'table') {
-    nextTick(() => {
+let erTimer = null;
+function scheduleErEdges() {
+  if (erTimer) clearTimeout(erTimer);
+  nextTick(() => {
+    computeErEdges();
+    erTimer = setTimeout(() => {
+      erTimer = null;
       computeErEdges();
-      setTimeout(computeErEdges, 80);
-    });
-  }
+    }, 80);
+  });
+}
+watch(() => [tab.value, physical.value.relations.length, physical.value.tables.length, Object.values(openPhysical.value).join(',')], () => {
+  if (tab.value === 'table') scheduleErEdges();
 }, { immediate: true });
 watch(() => [props.unit, S.tick], () => { nextTick(resetErEls); }, { immediate: true });
 
@@ -437,7 +443,8 @@ const FORMS = {
   table: {
     block: 'tables', label: '表', ownerField: 'pbcId', special: 'table',
     fields: [
-      { key: 'name', label: '表名' },
+      { key: 'name', label: '英文表名' },
+      { key: 'cnName', label: '中文名称' },
       { key: 'aggregateId', label: '所属聚合', select: 'aggregates' },
     ],
   },
@@ -538,6 +545,7 @@ function openEdit(kind, item, opts = {}) {
     kind, block: form.block, form, label: form.label,
     id: item && item.id ? item.id : '',
     isNew: !(item && item.id),
+    sourceItem: item || null,
     body, orig, pbcId: currentPbcID.value,
   };
 }
@@ -566,6 +574,7 @@ function onKey(e) {
   if (editDrawer.value) closeEdit();
   else if (tableDetail.value) closeTableDetail();
   else if (domainDetail.value) closeDetail();
+  else if (selectedErTableId.value || selectedErEdgeId.value) clearErFocus();
 }
 if (typeof window !== 'undefined') window.addEventListener('keydown', onKey);
 onBeforeUnmount(() => {
@@ -865,28 +874,103 @@ function subscriptionProducerText(ev) {
 
 // ---------- 物理模型 ER 叠层：按当前渲染出的表卡片位置画边（含 1:1 / 1:N / N:1 鸦脚与基数胶囊） ----------
 const erBoard = ref(null);
+const erGrid = ref(null);
 const erTableEls = new Map();
 const erEdgePaths = ref([]);
 const erOverlay = reactive({ w: 0, h: 0 });
 const hoveredErEdgeId = ref('');
 const hoveredErTableId = ref('');
-// 默认精简为实体与关系视图，隐藏冗余字段和索引列表；点击实体卡看明细，也可手动展开字段（#IL58PJ）。
+const selectedErEdgeId = ref('');
+const selectedErTableId = ref('');
+// 默认精简为实体与关系视图，隐藏冗余字段和索引列表；点击卡片聚焦链路，点击「明细 ›」看明细，也可手动展开字段（#IL58PJ / #IL5SRM）。
 const erCompact = ref(true);
 const tableDetail = ref(null);
 let erResizeObs = null;
-watch(erBoard, (el) => {
+watch([erBoard, erGrid], ([boardEl, gridEl]) => {
   if (erResizeObs) {
     erResizeObs.disconnect();
     erResizeObs = null;
   }
-  if (el && typeof ResizeObserver !== 'undefined') {
+  if (typeof ResizeObserver !== 'undefined' && (boardEl || gridEl)) {
     erResizeObs = new ResizeObserver(() => computeErEdges());
-    erResizeObs.observe(el);
+    if (boardEl) erResizeObs.observe(boardEl);
+    if (gridEl) erResizeObs.observe(gridEl);
   }
 });
 watch(erCompact, () => { nextTick(computeErEdges); });
+watch(() => [props.unit, tab.value], () => { clearErFocus(); });
 onBeforeUnmount(() => {
   if (erResizeObs) erResizeObs.disconnect();
+  if (erTimer) {
+    clearTimeout(erTimer);
+    erTimer = null;
+  }
+});
+
+function tableCnName(t) {
+  if (!t) return '';
+  const map = (physical.value && physical.value.tableCnNames) || {};
+  return map[t.id] || map[t.name] || t.cnName || '';
+}
+function tableCnNameByKey(key) {
+  if (!key) return '';
+  const map = (physical.value && physical.value.tableCnNames) || {};
+  return map[key] || '';
+}
+function tableDisplayTitle(t) {
+  if (!t) return '';
+  const cn = tableCnName(t);
+  const en = t.name || t.id || '';
+  if (cn && en && cn !== en) return `${cn}（${en}）`;
+  return cn || en;
+}
+function clearErFocus() {
+  selectedErTableId.value = '';
+  selectedErEdgeId.value = '';
+}
+function toggleErTableFocus(t) {
+  const tk = erKey(t);
+  if (!tk) return;
+  selectedErEdgeId.value = '';
+  selectedErTableId.value = selectedErTableId.value === tk ? '' : tk;
+}
+function toggleErEdgeFocus(e) {
+  if (!e || !e.id) return;
+  selectedErTableId.value = '';
+  selectedErEdgeId.value = selectedErEdgeId.value === e.id ? '' : e.id;
+}
+function onErBoardClick(ev) {
+  if (!selectedErTableId.value && !selectedErEdgeId.value) return;
+  const target = ev && ev.target;
+  if (target && typeof target.closest === 'function') {
+    if (target.closest('.er-table') || target.closest('.er-overlay-edge')) return;
+  }
+  clearErFocus();
+}
+const activeErEdgeId = computed(() => hoveredErEdgeId.value || selectedErEdgeId.value);
+const activeErTableId = computed(() => {
+  if (hoveredErEdgeId.value) return '';
+  if (hoveredErTableId.value) return hoveredErTableId.value;
+  if (selectedErEdgeId.value) return '';
+  return selectedErTableId.value;
+});
+const hasErFocus = computed(() => !!(activeErEdgeId.value || activeErTableId.value));
+const pinnedErTable = computed(() => {
+  if (!selectedErTableId.value) return null;
+  return listOf(physical.value.tables).find((t) => erKey(t) === selectedErTableId.value) || null;
+});
+const pinnedErEdge = computed(() => {
+  if (!selectedErEdgeId.value) return null;
+  return erEdgePaths.value.find((e) => e.id === selectedErEdgeId.value) || null;
+});
+const orderedErEdgePaths = computed(() => {
+  const inactive = [];
+  const active = [];
+  for (const e of erEdgePaths.value) {
+    if (isErEdgeActive(e)) active.push(e);
+    else inactive.push(e);
+  }
+  return [...inactive, ...active];
 });
 
 function keyColumnsOf(table) {
@@ -945,25 +1029,53 @@ function erCardEnds(cardinality) {
   };
 }
 function isErEdgeActive(e) {
-  if (hoveredErEdgeId.value) return hoveredErEdgeId.value === e.id;
-  if (hoveredErTableId.value) {
-    return e.fromTableKey === hoveredErTableId.value || e.toTableKey === hoveredErTableId.value;
+  if (activeErEdgeId.value) return activeErEdgeId.value === e.id;
+  if (activeErTableId.value) {
+    return e.fromTableKey === activeErTableId.value || e.toTableKey === activeErTableId.value;
   }
   return false;
 }
 function isErEdgeDim(e) {
-  if (!hoveredErEdgeId.value && !hoveredErTableId.value) return false;
+  if (!hasErFocus.value) return false;
   return !isErEdgeActive(e);
+}
+function isErTablePrimary(t) {
+  const tk = erKey(t);
+  return !!(tk && activeErTableId.value && activeErTableId.value === tk);
 }
 function isErTableActive(t) {
   const tk = erKey(t);
   if (!tk) return false;
-  if (hoveredErTableId.value) return hoveredErTableId.value === tk;
-  if (hoveredErEdgeId.value) {
-    const hit = erEdgePaths.value.find((e) => e.id === hoveredErEdgeId.value);
+  if (activeErTableId.value) {
+    if (activeErTableId.value === tk) return true;
+    return erEdgePaths.value.some((e) => (e.fromTableKey === activeErTableId.value && e.toTableKey === tk)
+      || (e.toTableKey === activeErTableId.value && e.fromTableKey === tk));
+  }
+  if (activeErEdgeId.value) {
+    const hit = erEdgePaths.value.find((e) => e.id === activeErEdgeId.value);
     return !!(hit && (hit.fromTableKey === tk || hit.toTableKey === tk));
   }
   return false;
+}
+function isErTableDim(t) {
+  if (!hasErFocus.value) return false;
+  return !isErTableActive(t);
+}
+function isErColumnHot(table, colName) {
+  if (!hasErFocus.value || !table || !colName) return false;
+  const tk = erKey(table);
+  return erEdgePaths.value.some((e) => isErEdgeActive(e)
+    && ((e.fromTableKey === tk && e.fromColumn === colName)
+      || (e.toTableKey === tk && e.toColumn === colName)));
+}
+function erFieldPlaceholder(f) {
+  if (!editDrawer.value || editDrawer.value.kind !== 'table') return '';
+  if (f.key === 'cnName') {
+    const autoCn = editDrawer.value.sourceItem ? tableCnName(editDrawer.value.sourceItem) : '';
+    return autoCn ? `默认：${autoCn}（可填写自定义中文名称）` : '如：设备台账、空间节点';
+  }
+  if (f.key === 'name') return '如：device、space_node';
+  return '';
 }
 function erKey(t) { return (t && (t.id || t.name)) || ''; }
 function setErTableRef(t, el) {
@@ -977,8 +1089,8 @@ function computeErEdges() {
   const board = erBoard.value;
   if (!board) { erEdgePaths.value = []; return; }
   const br = board.getBoundingClientRect();
-  erOverlay.w = board.scrollWidth;
-  erOverlay.h = board.scrollHeight;
+  erOverlay.w = board.scrollWidth || br.width || 0;
+  erOverlay.h = board.scrollHeight || br.height || 0;
   const allBoxes = [];
   for (const [tk, el] of erTableEls.entries()) {
     if (!el) continue;
@@ -986,8 +1098,8 @@ function computeErEdges() {
     allBoxes.push({
       key: tk,
       name: el.getAttribute('data-table-name') || '',
-      x: r.left - br.left + board.scrollLeft,
-      y: r.top - br.top + board.scrollTop,
+      x: r.left - br.left + (board.scrollLeft || 0),
+      y: r.top - br.top + (board.scrollTop || 0),
       w: r.width,
       h: r.height,
     });
@@ -1146,7 +1258,7 @@ function onErResize() { nextTick(computeErEdges); }
             <i class="er-leg-line dash" /> 逻辑引用 · <b>1:1</b> / <b>N:1</b> / <b>1:N</b>
           </span>
           <span class="spacer" style="flex: 1" />
-          <span class="small muted">点击实体卡片查看字段与索引明细</span>
+          <span class="small muted">悬停或点击表卡片聚焦上下游连线 · 点击「明细 ›」查看/编辑字段</span>
           <button
             type="button"
             class="btn tiny"
@@ -1155,9 +1267,26 @@ function onErResize() { nextTick(computeErEdges); }
           >{{ erCompact ? '展开字段明细' : '精简实体视图' }}</button>
           <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-add-table" @click="openEdit('table', null)">＋ 新增表</button>
         </div>
+        <div v-if="pinnedErTable || pinnedErEdge" class="er-focus-bar" data-testid="ad-er-focus-bar">
+          <template v-if="pinnedErTable">
+            <span class="er-focus-dot" />
+            <b class="small">已聚焦：{{ tableDisplayTitle(pinnedErTable) }}</b>
+            <span class="small muted">关联 {{ relationsOfTable(pinnedErTable).length }} 条关系</span>
+            <span class="spacer" style="flex: 1" />
+            <button type="button" class="btn tiny" @click="openTableCard(pinnedErTable)">查看明细 ›</button>
+            <button type="button" class="btn tiny" data-testid="ad-er-clear-focus" @click="clearErFocus">取消聚焦</button>
+          </template>
+          <template v-else-if="pinnedErEdge">
+            <span class="er-focus-dot" />
+            <b class="small">已聚焦关系：{{ tableCnNameByKey(pinnedErEdge.fromTableKey) || pinnedErEdge.fromTable }} ({{ pinnedErEdge.fromTable }}.{{ pinnedErEdge.fromColumn }}) → {{ tableCnNameByKey(pinnedErEdge.toTableKey) || pinnedErEdge.toTable }} ({{ pinnedErEdge.toTable }}.{{ pinnedErEdge.toColumn }})</b>
+            <span class="tag er-card-chip" style="font-size: 9.5px">{{ pinnedErEdge.cardinality }}</span>
+            <span class="spacer" style="flex: 1" />
+            <button type="button" class="btn tiny" data-testid="ad-er-clear-focus" @click="clearErFocus">取消聚焦</button>
+          </template>
+        </div>
         <div v-if="!physical.tables.length" class="small muted" data-testid="ad-physical-empty">未登记物理表（判不了）</div>
-        <div ref="erBoard" class="er-board" :class="{ compact: erCompact }" data-testid="ad-physical-board">
-          <svg v-if="erEdgePaths.length" class="er-overlay" :width="erOverlay.w" :height="erOverlay.h">
+        <div ref="erBoard" class="er-board" :class="{ compact: erCompact, 'has-focus': hasErFocus }" data-testid="ad-physical-board" @click="onErBoardClick">
+          <svg v-if="orderedErEdgePaths.length" class="er-overlay" :width="erOverlay.w" :height="erOverlay.h">
             <defs>
               <marker id="ad-er-one-start" markerWidth="10" markerHeight="10" refX="3" refY="5" orient="auto">
                 <path fill="none" stroke="currentColor" stroke-width="1.6" d="M4 1 L4 9 M7 1 L7 9" />
@@ -1173,21 +1302,23 @@ function onErResize() { nextTick(computeErEdges); }
               </marker>
             </defs>
             <g
-              v-for="e in erEdgePaths"
+              v-for="e in orderedErEdgePaths"
               :key="'erp-' + e.id"
               class="er-overlay-edge"
-              :class="[e.kind, { hot: isErEdgeActive(e), dim: isErEdgeDim(e) }]"
+              :class="[e.kind, { self: e.self, hot: isErEdgeActive(e), dim: isErEdgeDim(e) }]"
               data-testid="ad-er-edge-path"
               :data-from-table="e.fromTable"
               :data-from-column="e.fromColumn"
               :data-to-table="e.toTable"
               :data-to-column="e.toColumn"
               :data-kind="e.kind"
+              :data-self="e.self ? '1' : '0'"
               :data-cardinality="e.cardinality"
               @mouseenter="hoveredErEdgeId = e.id"
               @mouseleave="hoveredErEdgeId = ''"
+              @click.stop="toggleErEdgeFocus(e)"
             >
-              <title>{{ e.fromTable }}.{{ e.fromColumn }} → {{ e.toTable }}.{{ e.toColumn }}（{{ e.cardinality }} · {{ e.kind === 'logical' ? '逻辑引用' : '外键' }}）</title>
+              <title>{{ tableCnNameByKey(e.fromTableKey) ? tableCnNameByKey(e.fromTableKey) + ' ' : '' }}{{ e.fromTable }}.{{ e.fromColumn }} → {{ tableCnNameByKey(e.toTableKey) ? tableCnNameByKey(e.toTableKey) + ' ' : '' }}{{ e.toTable }}.{{ e.toColumn }}（{{ e.cardinality }} · {{ e.kind === 'logical' ? '逻辑引用' : e.self ? '自关联外键' : '外键' }}）</title>
               <path class="er-halo" :d="e.d" fill="none" />
               <path class="er-hit" :d="e.d" fill="none" />
               <path
@@ -1203,16 +1334,17 @@ function onErResize() { nextTick(computeErEdges); }
               </circle>
               <rect
                 class="er-badge-bg"
+                data-testid="ad-er-badge-bg"
                 :x="e.labelX - e.pillW / 2"
                 :y="e.labelY - 9"
                 :width="e.pillW"
                 height="18"
                 rx="9"
               />
-              <text class="er-badge-tx" :x="e.labelX" :y="e.labelY + 3.5" text-anchor="middle">{{ e.cardinality }}</text>
+              <text class="er-badge-tx" :x="e.labelX" :y="e.labelY + 3.5" text-anchor="middle">{{ e.pillText || e.cardinality }}</text>
             </g>
           </svg>
-          <div class="er-grid" data-testid="ad-physical-er">
+          <div ref="erGrid" class="er-grid" data-testid="ad-physical-er">
             <div
               v-for="grp in physical.byAggregate"
               :key="'er-' + ((grp.aggregate || {}).id || '')"
@@ -1230,25 +1362,40 @@ function onErResize() { nextTick(computeErEdges); }
                 <small>{{ openPhysical[(grp.aggregate || {}).id || ''] === false ? '展开' : '收起' }} · {{ grp.tables.length }} 表</small>
               </button>
               <template v-if="openPhysical[(grp.aggregate || {}).id || ''] !== false">
-                <button
+                <div
                   v-for="(t, ti) in grp.tables"
                   :key="'tbl-' + (t.id || t.name)"
                   :ref="(el) => setErTableRef(t, el)"
-                  type="button"
+                  role="button"
+                  tabindex="0"
                   class="er-table"
-                  :class="{ hot: isErTableActive(t), compact: erCompact, first: ti === 0 }"
+                  :class="{ hot: isErTablePrimary(t), 'rel-hot': !isErTablePrimary(t) && isErTableActive(t), dim: isErTableDim(t), compact: erCompact, first: ti === 0 }"
                   data-testid="ad-physical-table"
                   :data-table="t.id || ''"
                   :data-table-name="t.name || ''"
-                  :title="(t.name || t.id) + ' · 点击查看全部字段、索引与约束明细'"
+                  :data-table-cn="tableCnName(t)"
+                  :title="tableDisplayTitle(t) + ' · 点击聚焦关联外键，点击「明细 ›」查看/编辑字段与约束'"
                   @mouseenter="hoveredErTableId = erKey(t)"
                   @mouseleave="hoveredErTableId = ''"
-                  @click="openTableCard(t)"
+                  @click.stop="toggleErTableFocus(t)"
+                  @dblclick.stop="openTableCard(t)"
+                  @keydown.enter.self="toggleErTableFocus(t)"
                 >
-                  <div class="er-table-h"><b>{{ t.name || t.id }}</b><small class="mono">{{ t.id }}</small></div>
+                  <div class="er-table-h">
+                    <div class="er-table-title">
+                      <b v-if="tableCnName(t)" class="er-table-cn" data-testid="ad-physical-table-cn">{{ tableCnName(t) }}</b>
+                      <span class="er-table-en mono" :class="{ primary: !tableCnName(t) }" data-testid="ad-physical-table-en">{{ t.name || t.id }}</span>
+                    </div>
+                    <small class="mono er-table-id">{{ t.id }}</small>
+                  </div>
                   <template v-if="erCompact">
                     <div v-if="keyColumnsOf(t).length" class="er-key-strip mono">
-                      <span v-for="c in keyColumnsOf(t)" :key="'kc-' + (c.id || c.name)" class="er-key-chip">
+                      <span
+                        v-for="c in keyColumnsOf(t)"
+                        :key="'kc-' + (c.id || c.name)"
+                        class="er-key-chip"
+                        :class="{ hot: isErColumnHot(t, c.name) }"
+                      >
                         <em v-if="c.primaryKey" class="er-col-tag pk">PK</em>
                         <em v-if="fkBadgeFor(t, c.name)" class="er-col-tag fk">FK</em>
                         <span>{{ c.name }}</span>
@@ -1256,11 +1403,21 @@ function onErResize() { nextTick(computeErEdges); }
                     </div>
                     <div class="er-table-foot">
                       <span>{{ listOf(t.columns).length }} 字段 · {{ listOf(t.indexes).length }} 索引 · {{ listOf(t.constraints).length }} 约束</span>
-                      <span class="er-detail-cue">明细 ›</span>
+                      <button
+                        type="button"
+                        class="er-detail-cue"
+                        data-testid="ad-physical-table-detail"
+                        @click.stop="openTableCard(t)"
+                      >明细 ›</button>
                     </div>
                   </template>
                   <template v-else>
-                    <div v-for="c in listOf(t.columns)" :key="'c-' + (c.id || c.name)" class="er-col mono">
+                    <div
+                      v-for="c in listOf(t.columns)"
+                      :key="'c-' + (c.id || c.name)"
+                      class="er-col mono"
+                      :class="{ hot: isErColumnHot(t, c.name) }"
+                    >
                       <span class="er-col-name">
                         {{ c.name }}
                         <em v-if="c.primaryKey" class="er-col-tag pk">PK</em>
@@ -1275,34 +1432,58 @@ function onErResize() { nextTick(computeErEdges); }
                     <div v-if="!listOf(t.columns).length" class="small muted">未登记字段</div>
                     <div v-if="listOf(t.indexes).length" class="small muted er-meta-line">索引：{{ listOf(t.indexes).map((x) => (x.name || '') + '(' + listOf(x.columns).join(',') + ')' + (x.unique ? ' UNIQUE' : '')).join('、') }}</div>
                     <div v-if="listOf(t.constraints).length" class="small muted er-meta-line">约束：{{ listOf(t.constraints).map((x) => (x.kind || '') + ' ' + (x.name || '') + (x.cardinality ? ' [' + x.cardinality + ']' : '')).join('、') }}</div>
+                    <div class="er-table-foot">
+                      <span>{{ listOf(t.columns).length }} 字段 · {{ listOf(t.indexes).length }} 索引 · {{ listOf(t.constraints).length }} 约束</span>
+                      <button
+                        type="button"
+                        class="er-detail-cue"
+                        data-testid="ad-physical-table-detail"
+                        @click.stop="openTableCard(t)"
+                      >明细 ›</button>
+                    </div>
                   </template>
-                </button>
+                </div>
                 <div v-if="!grp.tables.length" class="small muted" style="padding: 4px">该聚合尚未映射表（点击新增表）</div>
                 <button v-if="!readonly" type="button" class="btn tiny" style="margin: 10px 4px 2px" @click="addTableForAggregate(grp.aggregate)">＋ 为此聚合新增表</button>
               </template>
             </div>
             <div v-if="physical.orphan.length" class="er-group" data-testid="ad-physical-orphan">
               <div class="er-group-title"><strong>未关联聚合的表</strong><small>{{ physical.orphan.length }} 张</small></div>
-              <button
+              <div
                 v-for="(t, ti) in physical.orphan"
                 :key="'ot-' + (t.id || t.name)"
                 :ref="(el) => setErTableRef(t, el)"
-                type="button"
+                role="button"
+                tabindex="0"
                 class="er-table"
-                :class="{ hot: isErTableActive(t), compact: erCompact, first: ti === 0 }"
+                :class="{ hot: isErTablePrimary(t), 'rel-hot': !isErTablePrimary(t) && isErTableActive(t), dim: isErTableDim(t), compact: erCompact, first: ti === 0 }"
                 data-testid="ad-physical-table"
                 :data-table="t.id || ''"
                 :data-table-name="t.name || ''"
+                :data-table-cn="tableCnName(t)"
                 @mouseenter="hoveredErTableId = erKey(t)"
                 @mouseleave="hoveredErTableId = ''"
-                @click="openTableCard(t)"
+                @click.stop="toggleErTableFocus(t)"
+                @dblclick.stop="openTableCard(t)"
+                @keydown.enter.self="toggleErTableFocus(t)"
               >
-                <div class="er-table-h"><b>{{ t.name || t.id }}</b><small class="mono">{{ t.id }}</small></div>
+                <div class="er-table-h">
+                  <div class="er-table-title">
+                    <b v-if="tableCnName(t)" class="er-table-cn" data-testid="ad-physical-table-cn">{{ tableCnName(t) }}</b>
+                    <span class="er-table-en mono" :class="{ primary: !tableCnName(t) }" data-testid="ad-physical-table-en">{{ t.name || t.id }}</span>
+                  </div>
+                  <small class="mono er-table-id">{{ t.id }}</small>
+                </div>
                 <div class="er-table-foot">
                   <span>{{ listOf(t.columns).length }} 字段 · {{ listOf(t.indexes).length }} 索引</span>
-                  <span class="er-detail-cue">明细 ›</span>
+                  <button
+                    type="button"
+                    class="er-detail-cue"
+                    data-testid="ad-physical-table-detail"
+                    @click.stop="openTableCard(t)"
+                  >明细 ›</button>
                 </div>
-              </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1313,7 +1494,7 @@ function onErResize() { nextTick(computeErEdges); }
               v-for="r in physical.relations"
               :key="'er-rel-' + (r.constraintId || r.id || r.constraintName)"
               class="er-rel-row"
-              :class="{ hot: hoveredErEdgeId === r.id }"
+              :class="{ hot: activeErEdgeId === r.id }"
               data-testid="ad-er-edge"
               :data-kind="r.kind"
               :data-verified="r.verified ? '1' : '0'"
@@ -1324,11 +1505,12 @@ function onErResize() { nextTick(computeErEdges); }
               :data-to-column="r.toColumn"
               @mouseenter="hoveredErEdgeId = r.id"
               @mouseleave="hoveredErEdgeId = ''"
+              @click="toggleErEdgeFocus(r)"
             >
-              <b class="small">{{ r.fromTable || '待补' }}</b>
+              <b class="small">{{ tableCnNameByKey(r.fromTableId || r.fromTable) ? tableCnNameByKey(r.fromTableId || r.fromTable) + ' ' : '' }}{{ r.fromTable || '待补' }}</b>
               <span class="mono small">{{ r.fromColumn || '待补' }}</span>
               <span class="ov-arrow">→</span>
-              <b class="small">{{ r.toTable || '待补' }}</b>
+              <b class="small">{{ tableCnNameByKey(r.toTableId || r.toTable) ? tableCnNameByKey(r.toTableId || r.toTable) + ' ' : '' }}{{ r.toTable || '待补' }}</b>
               <span class="mono small">{{ r.toColumn || '待补' }}</span>
               <span class="tag" :class="r.kind === 'foreign' ? 't-ok' : r.kind === 'logical' ? 't-info' : 't-warn'" style="font-size: 9px">
                 {{ r.kind === 'foreign' ? '外键' : r.kind === 'logical' ? '逻辑引用' : '待补' }}
@@ -1678,6 +1860,10 @@ function onErResize() { nextTick(computeErEdges); }
         <div class="row" style="gap: 8px; margin-bottom: 8px">
           <h4 style="margin: 0; font-size: 13px">
             {{ editDrawer.isNew ? '新增' : '编辑' }}{{ editDrawer.label }} {{ editDrawer.id || '' }}
+            <template v-if="editDrawer.kind === 'table' && !editDrawer.isNew">
+              · {{ editDrawer.body.cnName || (editDrawer.sourceItem && tableCnName(editDrawer.sourceItem)) || editDrawer.body.name }}
+              <small v-if="editDrawer.body.name" class="mono muted" style="font-weight: 400">({{ editDrawer.body.name }})</small>
+            </template>
           </h4>
           <span class="spacer" style="flex: 1" />
           <button type="button" class="btn tiny" data-testid="ad-edit-close" @click="closeEdit">关闭 ×</button>
@@ -1724,6 +1910,7 @@ function onErResize() { nextTick(computeErEdges); }
               v-else
               v-model="editDrawer.body[f.key]"
               class="ad-input"
+              :placeholder="erFieldPlaceholder(f)"
               :data-testid="'ad-field-' + f.key"
             />
           </label>
@@ -1795,7 +1982,8 @@ function onErResize() { nextTick(computeErEdges); }
         <div class="row" style="gap: 8px; margin-bottom: 10px">
           <div>
             <small class="muted">物理表 · {{ tableDetail.id || '未登记 ID' }}</small>
-            <h4 style="margin: 2px 0; font-size: 16px">{{ tableDetail.name || tableDetail.id }}</h4>
+            <h4 style="margin: 2px 0; font-size: 16px">{{ tableCnName(tableDetail) || tableDetail.name || tableDetail.id }}</h4>
+            <div v-if="tableCnName(tableDetail) && tableDetail.name" class="small mono muted">{{ tableDetail.name }}</div>
           </div>
           <span class="spacer" style="flex: 1" />
           <button type="button" class="btn tiny" @click="closeTableDetail">关闭 ×</button>
@@ -1953,30 +2141,47 @@ function onErResize() { nextTick(computeErEdges); }
   border: 1px solid color-mix(in srgb, var(--ad-blue, #236da8) 38%, transparent);
   font-weight: 700;
 }
+.er-focus-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding: 6px 10px; margin-bottom: 8px;
+  border: 1px solid color-mix(in srgb, var(--ad-accent, #c45120) 42%, var(--ad-line, var(--line-e)));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ad-accent, #c45120) 8%, var(--ad-paper, var(--bg-card)));
+}
+.er-focus-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--ad-accent, #c45120); flex: 0 0 auto;
+}
 .er-board {
   position: relative;
   border: 1px solid var(--ad-line, var(--line-e));
   border-radius: 10px;
   background: radial-gradient(var(--ad-canvas-dot, #e1e6ee) .75px, transparent 1px) 0 0 / 16px 16px,
     var(--ad-wash, var(--bg-inset));
-  padding: 44px 56px 46px 56px;
+  padding: 56px 88px 64px 88px;
   overflow-x: auto;
 }
 .er-overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 3; color: var(--ad-blue, #236da8); }
-.er-overlay-edge { pointer-events: visiblePainted; cursor: pointer; transition: opacity .16s ease; }
-.er-overlay-edge.dim { opacity: 0.22; }
-.er-overlay-edge .er-halo { stroke: var(--ad-wash, #f8fafc); stroke-width: 5.5; stroke-linecap: round; stroke-linejoin: round; opacity: .82; pointer-events: none; }
+.er-overlay-edge { pointer-events: visiblePainted; cursor: pointer; transition: opacity .16s ease; opacity: 0.86; }
+.er-overlay-edge.dim { opacity: 0.16; }
+.er-overlay-edge.hot, .er-overlay-edge:hover { opacity: 1; color: var(--ad-accent, #c45120); }
+.er-overlay-edge .er-halo { stroke: var(--ad-wash, #f8fafc); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; opacity: .9; pointer-events: none; }
+.er-overlay-edge.dim .er-halo { opacity: .35; }
 .er-overlay-edge .er-hit { pointer-events: stroke; stroke: transparent; stroke-width: 14; }
-.er-overlay-edge .er-line { stroke: var(--ad-blue, #236da8); stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; transition: stroke .15s ease, stroke-width .15s ease; }
+.er-overlay-edge .er-line { stroke: var(--ad-blue, #236da8); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; transition: stroke .15s ease, stroke-width .15s ease; }
+.er-overlay-edge.self .er-line { stroke: var(--ad-event, #5b8fc4); }
 .er-overlay-edge.logical { color: var(--purple, #7c3aed); }
 .er-overlay-edge.logical .er-line { stroke: var(--purple, #7c3aed); }
 .er-overlay-edge.hot .er-line, .er-overlay-edge:hover .er-line { stroke: var(--ad-accent, #c45120); stroke-width: 2.5; }
-.er-overlay-edge.hot, .er-overlay-edge:hover { color: var(--ad-accent, #c45120); }
 .er-pulse { pointer-events: none; fill: var(--ad-accent, #c45120); filter: drop-shadow(0 0 3px currentColor); }
 .er-badge-bg {
   fill: var(--ad-paper, #fff);
   stroke: currentColor;
-  stroke-width: 1.3;
+  stroke-width: 1.35;
+}
+.er-overlay-edge.hot .er-badge-bg, .er-overlay-edge:hover .er-badge-bg {
+  fill: var(--ad-soft, #fff1e8);
+  stroke-width: 1.6;
 }
 .er-badge-tx {
   font-size: 10px; font-weight: 700; fill: currentColor;
@@ -1984,8 +2189,8 @@ function onErResize() { nextTick(computeErEdges); }
 }
 .er-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
-  gap: 48px 68px;
+  grid-template-columns: repeat(auto-fill, minmax(244px, 1fr));
+  gap: 58px 128px;
   align-items: start;
   position: relative;
   z-index: 1;
@@ -2003,36 +2208,76 @@ function onErResize() { nextTick(computeErEdges); }
 .er-group-title strong { font-size: 12.5px; }
 .er-group-title small { color: var(--ad-dim, var(--tx-7)); white-space: nowrap; }
 .er-table {
-  display: block; width: 100%; box-sizing: border-box; text-align: left; margin-top: 34px;
-  border: 1px solid var(--ad-blue, var(--line-c)); border-radius: 7px;
+  display: block; width: 100%; box-sizing: border-box; text-align: left; margin-top: 44px;
+  border: 1px solid color-mix(in srgb, var(--ad-blue, var(--line-c)) 65%, var(--ad-line, var(--line-c)));
+  border-radius: 7px;
   background: var(--ad-paper, var(--bg-card)); color: var(--ad-ink, var(--tx-2)); padding: 0; cursor: pointer;
   overflow: hidden; box-shadow: var(--ad-shadow-sm, none);
-  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+  transition: border-color .15s ease, box-shadow .15s ease, opacity .16s ease;
 }
-.er-table.first { margin-top: 10px; }
+.er-table.first { margin-top: 12px; }
+.er-table.dim { opacity: 0.48; }
 .er-table:hover, .er-table.hot {
   border-color: var(--ad-accent, #c45120);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--ad-accent, #c45120) 18%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ad-accent, #c45120) 45%, transparent),
+    0 4px 14px color-mix(in srgb, var(--ad-accent, #c45120) 20%, transparent);
 }
-.er-table-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 6px 9px; background: var(--ad-ice, var(--bg-inset)); color: var(--ad-blue, var(--info)); }
-.er-table-h b { font-size: 12.5px; overflow-wrap: anywhere; }
-.er-table-h small { font-size: 10.5px; color: inherit; opacity: .82; flex: 0 0 auto; }
+.er-table.rel-hot {
+  border-color: var(--ad-blue, #236da8);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ad-blue, #236da8) 40%, transparent),
+    0 3px 10px color-mix(in srgb, var(--ad-blue, #236da8) 16%, transparent);
+}
+.er-table-h {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;
+  padding: 7px 9px 6px;
+  background: var(--ad-ice, var(--bg-inset));
+  color: var(--ad-blue, var(--info));
+}
+.er-table-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.er-table-cn {
+  font-size: 13px; font-weight: 700; line-height: 1.25;
+  color: var(--ad-ink, var(--tx-2)); overflow-wrap: anywhere;
+}
+.er-table-en {
+  font-size: 11px; line-height: 1.25; color: var(--ad-blue, var(--info));
+  overflow-wrap: anywhere; opacity: .92;
+}
+.er-table-en.primary { font-size: 12.5px; font-weight: 700; opacity: 1; }
+.er-table-id { font-size: 10px; color: var(--ad-dim, var(--tx-7)); flex: 0 0 auto; padding-top: 2px; }
 .er-key-strip {
   display: flex; flex-wrap: wrap; gap: 5px 8px; padding: 5px 9px 4px;
   border-top: 1px solid var(--ad-line, var(--line-e)); font-size: 10.5px; color: var(--ad-ink, var(--tx-3));
 }
-.er-key-chip { display: inline-flex; align-items: center; gap: 4px; }
+.er-key-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 4px; border-radius: 4px; transition: background .14s ease, color .14s ease;
+}
+.er-key-chip.hot {
+  background: color-mix(in srgb, var(--ad-accent, #c45120) 18%, transparent);
+  color: var(--ad-accent, #c45120); font-weight: 600;
+}
 .er-table-foot {
   display: flex; justify-content: space-between; align-items: center; gap: 6px;
   padding: 4px 9px 6px; border-top: 1px dashed var(--ad-line, var(--line-e));
   font-size: 10.5px; color: var(--ad-dim, var(--tx-7));
 }
-.er-detail-cue { color: var(--ad-blue, #236da8); font-weight: 500; white-space: nowrap; }
-.er-table:hover .er-detail-cue { color: var(--ad-accent, #c45120); }
+.er-detail-cue {
+  border: 0; background: transparent; padding: 1px 4px; margin: -1px -4px;
+  border-radius: 4px; cursor: pointer; font-size: 10.5px;
+  color: var(--ad-blue, #236da8); font-weight: 600; white-space: nowrap;
+}
+.er-detail-cue:hover, .er-table.hot .er-detail-cue {
+  color: var(--ad-accent, #c45120);
+  background: color-mix(in srgb, var(--ad-accent, #c45120) 10%, transparent);
+}
 .er-col {
   display: flex; justify-content: space-between; align-items: center; gap: 8px;
   padding: 2px 9px; font-size: 11px; line-height: 19px; color: var(--ad-ink, var(--tx-4));
   border-top: 1px solid var(--ad-line, var(--line-e)); min-width: 0;
+}
+.er-col.hot {
+  background: color-mix(in srgb, var(--ad-accent, #c45120) 12%, transparent);
+  color: var(--ad-ink, var(--tx-2));
 }
 .er-col-name { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .er-col-type { flex: 0 0 auto; color: var(--ad-dim, var(--tx-6)); font-size: 10.5px; }
