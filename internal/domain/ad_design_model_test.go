@@ -718,3 +718,40 @@ func TestADTableCnNameBackwardCompatAndPatch(t *testing.T) {
 		t.Fatalf("合并后应保留表名并写入 cnName，实际：%+v", merged.Tables)
 	}
 }
+
+func TestADConceptRelationCnLabelBackwardCompatAndOverview(t *testing.T) {
+	// 旧概念关系未设置 CnLabel 时，序列化不应输出 cnLabel 字段，保持旧契约兼容。
+	legacy := ADConceptRelation{ID: "CREL-001", FromConceptID: "CON-001", ToConceptID: "CON-002", Kind: "contains"}
+	rawLegacy, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatalf("marshal legacy concept relation: %v", err)
+	}
+	if strings.Contains(string(rawLegacy), "cnLabel") {
+		t.Fatalf("空 CnLabel 不应写入 JSON：%s", string(rawLegacy))
+	}
+
+	// 通过 MergeADStructure 增量写入 cnLabel 应保留原有英文 kind 与端点并落账。
+	base := ADContract{
+		SchemaVersion: ADContractSchemaVersion,
+		Concepts: []ADConcept{
+			{ID: "CON-001", Name: "楼层", Color: ADConceptPartyPlaceThing, ContextID: "CTX-001"},
+			{ID: "CON-002", Name: "房间", Color: ADConceptPartyPlaceThing, ContextID: "CTX-001"},
+		},
+		ConceptRelations: []ADConceptRelation{legacy},
+	}
+	patch := json.RawMessage(`{"conceptRelations":[{"id":"CREL-001","cnLabel":"包含"}]}`)
+	merged, issues := MergeADStructure(base, patch)
+	if len(BlockingDesignIssues(issues)) > 0 {
+		t.Fatalf("unexpected blocking issues: %+v", issues)
+	}
+	if len(merged.ConceptRelations) != 1 || merged.ConceptRelations[0].CnLabel != "包含" || merged.ConceptRelations[0].Kind != "contains" {
+		t.Fatalf("合并后应保留 kind 并写入 cnLabel，实际：%+v", merged.ConceptRelations)
+	}
+
+	// 项目级概览视图应透传 CnLabel。
+	view := overviewView(t, "u-space", merged)
+	ov := BuildADProjectOverview([]ADProjectUnitInput{{Unit: "u-space", UnitName: "空间域", View: view, Source: ADProjectSourceStructure}})
+	if len(ov.ConceptRelations) != 1 || ov.ConceptRelations[0].CnLabel != "包含" || ov.ConceptRelations[0].Kind != "contains" {
+		t.Fatalf("概览视图应透传概念关系 cnLabel 与 kind，实际：%+v", ov.ConceptRelations)
+	}
+}

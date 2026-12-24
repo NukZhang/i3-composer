@@ -25,12 +25,387 @@ export function conceptTone(color) {
   return hit ? hit.tone : 'tone-unknown';
 }
 
-export function parseRelationKind(kind) {
-  const raw = String(kind == null ? '' : kind).trim();
-  if (!raw) return { name: '关系', cardinality: '基数未登记', raw: '' };
-  const m = /^(.*?)\s*[·•]\s*(.+)$/.exec(raw);
-  if (m) return { name: m[1].trim() || '关系', cardinality: m[2].trim(), raw };
-  return { name: raw, cardinality: '基数未登记', raw };
+const CJK_RE = /[\u4e00-\u9fff]/;
+
+// 概念关系英文谓词 -> 简洁精准的中文业务动词词典（覆盖全站既有项目 100+ 关系词及常见 DDD 谓词）。
+export const CONCEPT_RELATION_CN_MAP = Object.freeze({
+  // 组成 / 包含 / 层级 / 归属
+  contains: '包含',
+  contain: '包含',
+  includes: '包含',
+  include: '包含',
+  has: '拥有',
+  have: '拥有',
+  owns: '拥有',
+  own: '拥有',
+  owned_by: '归属于',
+  belongs_to: '归属于',
+  belong_to: '归属于',
+  part_of: '隶属于',
+  member_of: '隶属于',
+  composed_of: '组成',
+  consists_of: '组成',
+  holds: '持有',
+  hold: '持有',
+  is_a: '属于',
+  specializes: '特化',
+  specialize: '特化',
+  special_type_of: '特化为',
+  inherits_from: '继承自',
+  extends: '扩展',
+  extend: '扩展',
+  implements: '实现',
+  implement: '实现',
+
+  // 空间 / 挂载 / 承载 / 租赁
+  hosts: '承载',
+  host: '承载',
+  mounts: '挂载',
+  mount: '挂载',
+  mounted_at: '挂载于',
+  installs: '安装',
+  install: '安装',
+  located_in: '位于',
+  leases: '承租',
+  lease: '承租',
+  leased_by: '承租',
+  occupied_by: '被占用',
+  covered_by: '覆盖于',
+  signs: '签署',
+  sign: '签署',
+  binds: '绑定',
+  bind: '绑定',
+  binds_to: '绑定至',
+  bound_to: '绑定至',
+  attaches_to: '挂载于',
+  attached_to: '挂载于',
+  connects: '连接',
+  connect: '连接',
+  connected_to: '连接至',
+
+  // 描述 / 分类 / 规范 / 约束 / 模板
+  classifies: '分类',
+  classify: '分类',
+  classified_by: '归类于',
+  describes: '描述',
+  describe: '描述',
+  described_by: '描述依据',
+  defines: '定义',
+  define: '定义',
+  qualifies: '限定',
+  qualify: '限定',
+  governs: '约束',
+  govern: '约束',
+  governed_by: '受约束于',
+  restricts: '约束',
+  constrains: '约束',
+  follows: '遵循',
+  follow: '遵循',
+  followed_by: '衔接',
+  marks: '标记',
+  mark: '标记',
+  marked_by: '标记依据',
+  tagged_with: '标记为',
+  normalized_by: '归一化于',
+  interpreted_by: '判定依据',
+  uses_template: '采用模板',
+  templates: '模板化',
+  configures: '配置',
+  configure: '配置',
+  configured_by: '配置自',
+
+  // 流转 / 触发 / 派生 / 生成 / 转换 / 升级
+  triggers: '触发',
+  trigger: '触发',
+  triggered_by: '触发自',
+  converts_to: '转为',
+  convert_to: '转为',
+  converted_to: '转为',
+  generates: '生成',
+  generate: '生成',
+  generated_by: '生成自',
+  produces: '产生',
+  produce: '产生',
+  creates: '创建',
+  create: '创建',
+  created_by: '创建自',
+  derived_from: '派生自',
+  escalates_to: '升级为',
+  escalate_to: '升级为',
+  issued_as: '签发为',
+  issues: '签发',
+  issue: '签发',
+  activates: '激活',
+  activate: '激活',
+  pauses: '暂停',
+  pause: '暂停',
+  locks: '锁定',
+  lock: '锁定',
+  initiates: '发起',
+  starts: '发起',
+  completes: '完成',
+  closes: '关闭',
+  cancels: '取消',
+  raised_by: '触发自',
+  responds_to: '响应',
+  respond_to: '响应',
+  causes: '导致',
+  affects: '影响',
+  resolves: '解决',
+  mitigates: '缓解',
+  mitigate: '缓解',
+
+  // 执行 / 运维 / 审批 / 监管 / 协作
+  requires: '需要',
+  require: '需要',
+  executes: '执行',
+  execute: '执行',
+  performs: '执行',
+  perform: '执行',
+  performed_by: '执行方',
+  handles: '处理',
+  handle: '处理',
+  manages: '管理',
+  manage: '管理',
+  managed_by: '受管于',
+  approves: '审批',
+  approve: '审批',
+  approved_by: '审批自',
+  rejects: '驳回',
+  reviews: '复核',
+  review: '复核',
+  audits: '审计',
+  audit: '审计',
+  verifies: '核验',
+  verify: '核验',
+  verified_by: '核验自',
+  validates: '校验',
+  validate: '校验',
+  checks: '检查',
+  check: '检查',
+  supervises: '监管',
+  supervise: '监管',
+  fulfills: '履约',
+  fulfill: '履约',
+  submits: '提交',
+  submit: '提交',
+  prepares: '准备',
+  prepare: '准备',
+  practices: '演练',
+  practice: '演练',
+  assigns: '指派',
+  assign: '指派',
+  assigned_to: '指派给',
+  dispatches: '派发',
+  schedules: '排程',
+  scheduled_for: '排程用于',
+  registers: '登记',
+  register: '登记',
+  inspects: '巡检',
+  maintains: '维护',
+  repairs: '维修',
+  controls: '控制',
+  authorizes: '授权',
+  permits: '授权',
+
+  // 监测 / 计量 / 数据流 / 核算 / 计费
+  identifies: '识别',
+  identify: '识别',
+  finds: '发现',
+  find: '发现',
+  detected_in: '检出于',
+  monitors: '监测',
+  monitor: '监测',
+  tracks: '跟踪',
+  track: '跟踪',
+  records: '记录',
+  record: '记录',
+  logs: '记录',
+  stores: '存储',
+  reads: '抄读',
+  read: '抄读',
+  collects: '采集',
+  collect: '采集',
+  collected_by: '采集自',
+  measures: '计量',
+  measure: '计量',
+  measured_by: '计量于',
+  calibrates: '校准',
+  calibrate: '校准',
+  feeds: '供数',
+  feed: '供数',
+  feeds_into: '汇入',
+  feed_into: '汇入',
+  aggregates: '汇总',
+  aggregate: '汇总',
+  aggregates_to: '汇总为',
+  aggregate_to: '汇总为',
+  calculates: '计算',
+  calculate: '计算',
+  calculated_by: '核算依据',
+  calculated_with: '核算依据',
+  computes: '计算',
+  compute: '计算',
+  estimates: '估算',
+  evaluates: '评估',
+  assesses: '评估',
+  bills: '计费',
+  bill: '计费',
+  billed_to: '计费至',
+  bills_to: '出账至',
+  settled_by: '结算于',
+  settles: '结算',
+  invoices: '开票',
+  reconciles: '对账',
+  pays: '支付',
+  paid_by: '支付自',
+  rates: '计价',
+  prices: '计价',
+  adjusts: '调整',
+  adjust: '调整',
+  allocates: '分配',
+  distributes: '分摊',
+
+  // 引用 / 依赖 / 关联 / 通信
+  references: '引用',
+  reference: '引用',
+  uses: '使用',
+  use: '使用',
+  used_in: '用于',
+  used_by: '被用于',
+  applies: '应用',
+  apply: '应用',
+  supports: '支撑',
+  support: '支撑',
+  based_on: '基于',
+  depends_on: '依赖于',
+  depend_on: '依赖于',
+  associated_with: '关联',
+  relates_to: '关联',
+  related_to: '关联',
+  links: '关联',
+  links_to: '关联',
+  linked_to: '关联',
+  maps_to: '映射至',
+  map_to: '映射至',
+  mapped_to: '映射至',
+  publishes: '发布',
+  publish: '发布',
+  emits: '发出',
+  subscribes: '订阅',
+  subscribes_to: '订阅',
+  consumes: '消费',
+  notifies: '通知',
+  notify: '通知',
+  sent_to: '发送至',
+  send_to: '发送至',
+  reports: '上报',
+  reports_to: '上报至',
+  syncs: '同步',
+  sync: '同步',
+  syncs_with: '同步',
+  synced_with: '同步',
+  updates: '更新',
+  update: '更新',
+  invokes: '调用',
+  calls: '调用',
+  targets: '面向',
+  archives: '归档',
+  exports: '导出',
+  imports: '导入',
+  transfers: '转移',
+  transfers_to: '转移至',
+  replaces: '替换',
+});
+
+export function hasChineseText(text) {
+  return CJK_RE.test(String(text == null ? '' : text));
+}
+
+// 归一化关系谓词：支持大小写、驼峰（convertsTo）、空格/连字符/斜杠/点号统一转为小写下划线。
+export function normalizeRelationVerb(text) {
+  const s = String(text == null ? '' : text).trim();
+  if (!s) return '';
+  return s
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[\s\-/.]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .toLowerCase();
+}
+
+// 把英文关系谓词映射为中文动词；未命中时返回空字符串，由调用方优雅回退。
+export function translateRelationVerb(text) {
+  const key = normalizeRelationVerb(text);
+  if (!key) return '';
+  if (Object.prototype.hasOwnProperty.call(CONCEPT_RELATION_CN_MAP, key)) {
+    return CONCEPT_RELATION_CN_MAP[key];
+  }
+  // 仅在单三词尾还原后精确命中词典时生效，避免误译未知词。
+  if (key.endsWith('ies') && key.length > 4) {
+    const base = key.slice(0, -3) + 'y';
+    if (Object.prototype.hasOwnProperty.call(CONCEPT_RELATION_CN_MAP, base)) return CONCEPT_RELATION_CN_MAP[base];
+  }
+  if (key.endsWith('es') && key.length > 3) {
+    const base = key.slice(0, -2);
+    if (Object.prototype.hasOwnProperty.call(CONCEPT_RELATION_CN_MAP, base)) return CONCEPT_RELATION_CN_MAP[base];
+  }
+  if (key.endsWith('s') && key.length > 2) {
+    const base = key.slice(0, -1);
+    if (Object.prototype.hasOwnProperty.call(CONCEPT_RELATION_CN_MAP, base)) return CONCEPT_RELATION_CN_MAP[base];
+  }
+  return '';
+}
+
+function splitKindAndCardinality(raw) {
+  const text = String(raw == null ? '' : raw).trim();
+  if (!text) return { rawName: '', cardinality: '基数未登记', raw: '' };
+  const m = /^(.*?)\s*[·•]\s*(.+)$/.exec(text);
+  if (m) return { rawName: m[1].trim(), cardinality: m[2].trim(), raw: text };
+  return { rawName: text, cardinality: '基数未登记', raw: text };
+}
+
+// parseRelationKind 统一解析概念关系的中文名、原词、基数以及紧凑/双语展示文案。
+// 兼容传入字符串 kind 或关系对象 { kind, cnLabel, label, type, verb, relation }。
+export function parseRelationKind(kindOrRelation, explicitCnLabel = '') {
+  let rawKind = kindOrRelation;
+  let cnInput = explicitCnLabel;
+  if (kindOrRelation && typeof kindOrRelation === 'object') {
+    rawKind = kindOrRelation.kind ?? kindOrRelation.label ?? kindOrRelation.type ?? kindOrRelation.verb ?? kindOrRelation.relation ?? '';
+    if (!cnInput) cnInput = kindOrRelation.cnLabel ?? kindOrRelation.cnName ?? '';
+  }
+  const { rawName, cardinality, raw } = splitKindAndCardinality(rawKind);
+  const explicitCn = String(cnInput == null ? '' : cnInput).trim();
+  const hasExplicitCn = Boolean(explicitCn);
+  const rawHasCn = hasChineseText(rawName);
+  const mappedCn = (!hasExplicitCn && !rawHasCn && rawName) ? translateRelationVerb(rawName) : '';
+  const cnName = hasExplicitCn ? explicitCn : (rawHasCn ? rawName : mappedCn);
+  const name = cnName || rawName || '关系';
+  const isTranslated = Boolean(cnName && rawName && !rawHasCn && cnName !== rawName);
+  const bilingualName = isTranslated ? `${cnName} (${rawName})` : name;
+  const hasCard = Boolean(cardinality && cardinality !== '基数未登记');
+  const compactLabel = hasCard ? `${name} · ${cardinality}` : name;
+  const bilingualLabel = hasCard ? `${bilingualName} · ${cardinality}` : bilingualName;
+  return {
+    name,
+    cnName,
+    rawName,
+    cardinality,
+    raw,
+    hasCn: Boolean(cnName),
+    isTranslated,
+    compactLabel,
+    bilingualName,
+    bilingualLabel,
+  };
+}
+
+export function formatRelationLabel(kindOrRelation, mode = 'bilingual', explicitCnLabel = '') {
+  const meta = parseRelationKind(kindOrRelation, explicitCnLabel);
+  if (mode === 'compact') return meta.compactLabel;
+  if (mode === 'name') return meta.name;
+  if (mode === 'bilingualName') return meta.bilingualName;
+  return meta.bilingualLabel;
 }
 
 export function conceptGroupsOf(concepts, relations) {
@@ -112,57 +487,65 @@ function segCross(a, b, c, d) {
   const o1 = cross(a, b, c), o2 = cross(a, b, d), o3 = cross(c, d, a), o4 = cross(c, d, b);
   return o1 * o2 < -0.0001 && o3 * o4 < -0.0001;
 }
-function textW(text) {
-  // SVG 文字 10px：中文约 10px，其余字符（空格/符号/数字）约 3.8px。
+function textW(text, fontSize = 10) {
+  // 按字号区分中文全角与 ASCII 字符宽度，避免英文/双语胶囊宽度被低估导致遮挡或重叠。
+  const scale = fontSize / 10;
   let w = 0;
-  for (const ch of String(text || '').trimEnd()) w += /[\u4e00-\u9fff]/.test(ch) ? 10 : 3.8;
-  return w;
+  for (const ch of String(text || '').trimEnd()) {
+    if (/[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(ch)) w += 10.4;
+    else if (/[WM@]/.test(ch)) w += 8.2;
+    else if (/[A-Z]/.test(ch)) w += 6.8;
+    else if (/[a-z0-9_]/.test(ch)) w += 5.6;
+    else if (/[()·•\s]/.test(ch)) w += 3.8;
+    else w += 5.2;
+  }
+  return w * scale;
 }
 function labelBox(lines) {
-  const w = Math.ceil(Math.max(...lines.map(textW)) + 3);
+  const w = Math.ceil(Math.max(...lines.map((l) => textW(l, 10))) + 4);
   const h = 14 + (lines.length - 1) * 12;
   return { w, h };
 }
 // 标签放不进行列间隙时，把「关系语义 · 基数」拆成两行，宽度减半、不压概念节点。
 function wrapRelationLabel(text, maxBoxW) {
   const raw = String(text || '');
-  if (textW(raw) + 3 <= maxBoxW) return [raw];
+  if (textW(raw, 10) + 4 <= maxBoxW) return [raw];
   const m = /^(.*?)\s+·\s+(.+)$/.exec(raw);
   if (m) {
     const first = m[1].trim() + ' ';
     const second = '· ' + m[2].trim();
-    if (textW(first) + 3 <= maxBoxW && textW(second) + 3 <= maxBoxW) return [first, second];
+    if (textW(first, 10) + 4 <= maxBoxW && textW(second, 10) + 4 <= maxBoxW) return [first, second];
   }
   return [raw];
 }
-function labelOverlap(box, nodes, placed) {
+function labelOverlap(box, nodes, placed, nodePad = 2, labelPad = 4) {
   for (const n of nodes) {
-    if (box.x < n.x + n.w + 1 && box.x + box.w > n.x - 1 && box.y < n.y + n.h + 1 && box.y + box.h > n.y - 1) return true;
+    if (box.x < n.x + n.w + nodePad && box.x + box.w > n.x - nodePad && box.y < n.y + n.h + nodePad && box.y + box.h > n.y - nodePad) return true;
   }
   for (const b of placed) {
-    if (box.x < b.x + b.w + 2 && box.x + box.w > b.x - 2 && box.y < b.y + b.h + 2 && box.y + box.h > b.y - 2) return true;
+    if (box.x < b.x + b.w + labelPad && box.x + box.w > b.x - labelPad && box.y < b.y + b.h + labelPad && box.y + box.h > b.y - labelPad) return true;
   }
   return false;
 }
-function labelScore(box, nodes, placed) {
+function labelScore(box, nodes, placed, nodePad = 2, labelPad = 4) {
   let score = 0;
   for (const n of nodes) {
-    const ox = Math.max(0, Math.min(box.x + box.w, n.x + n.w + 1) - Math.max(box.x, n.x - 1));
-    const oy = Math.max(0, Math.min(box.y + box.h, n.y + n.h + 1) - Math.max(box.y, n.y - 1));
-    if (ox > 0 && oy > 0) score += ox * oy + 200;
+    const ox = Math.max(0, Math.min(box.x + box.w, n.x + n.w + nodePad) - Math.max(box.x, n.x - nodePad));
+    const oy = Math.max(0, Math.min(box.y + box.h, n.y + n.h + nodePad) - Math.max(box.y, n.y - nodePad));
+    if (ox > 0 && oy > 0) score += ox * oy + 240;
   }
   for (const b of placed) {
-    const ox = Math.max(0, Math.min(box.x + box.w, b.x + b.w + 2) - Math.max(box.x, b.x - 2));
-    const oy = Math.max(0, Math.min(box.y + box.h, b.y + b.h + 2) - Math.max(box.y, b.y - 2));
-    if (ox > 0 && oy > 0) score += ox * oy + 100;
+    const ox = Math.max(0, Math.min(box.x + box.w, b.x + b.w + labelPad) - Math.max(box.x, b.x - labelPad));
+    const oy = Math.max(0, Math.min(box.y + box.h, b.y + b.h + labelPad) - Math.max(box.y, b.y - labelPad));
+    if (ox > 0 && oy > 0) score += ox * oy + 120;
   }
   return score;
 }
 
 const BOARD = {
   pad: 18,
-  gap: 56,
-  rowGap: 52,
+  gap: 68,
+  rowGap: 56,
   cols: 3,
   maxRowW: 1180,
   headerH: 38,
@@ -348,13 +731,14 @@ export function layoutConceptGroup(group) {
       const a = nodeByKey.get(r.fromKey);
       const b = nodeByKey.get(r.toKey);
       if (!a || !b) return null;
-      const meta = parseRelationKind(r.kind);
+      const meta = parseRelationKind(r);
       const p = borderEndpoints(a, b);
       const mx = (p.sx + p.tx) / 2;
       const my = (p.sy + p.ty) / 2;
       return {
         id: r.id || `${r.fromKey}->${r.toKey}-${i}`,
         relation: r, ...meta,
+        labelText: meta.compactLabel,
         x1: p.sx, y1: p.sy, x2: p.tx, y2: p.ty,
         labelX: Math.round(mx), labelY: Math.round(my) + 3,
         d: `M ${p.sx.toFixed(1)} ${p.sy.toFixed(1)} L ${p.tx.toFixed(1)} ${p.ty.toFixed(1)}`,
@@ -529,9 +913,8 @@ export function layoutConceptBoard(concepts, relations, options = {}) {
       const a = nodeByKey.get(r.fromKey);
       const b = nodeByKey.get(r.toKey);
       if (!a || !b) continue;
-      const meta = parseRelationKind(r.kind);
-      const labelText = meta.cardinality && meta.cardinality !== '基数未登记'
-        ? `${meta.name} · ${meta.cardinality}` : meta.name;
+      const meta = parseRelationKind(r);
+      const labelText = meta.compactLabel;
       const p = borderEndpoints(a, b);
       const p0 = { x: p.sx, y: p.sy };
       const p1 = { x: p.tx, y: p.ty };
@@ -741,6 +1124,11 @@ export function layoutConceptBoard(concepts, relations, options = {}) {
 
   const crossEdges = [];
   const placedCrossLabels = [];
+  // 跨上下文胶囊避障对象：所有概念节点 + 所有分组卡片标题栏，避免胶囊压盖「域名 / 上下文 / N 个概念」标题栏。
+  const pillObstacles = [
+    ...nodes,
+    ...placedGroups.map((g) => ({ x: g.x, y: g.y, w: g.w, h: BOARD.headerH })),
+  ];
   let maxCrossCorridorY = rowBottoms.length ? rowBottoms[rowBottoms.length - 1] : 0;
   let maxCrossCorridorX = width;
 
@@ -751,10 +1139,9 @@ export function layoutConceptBoard(concepts, relations, options = {}) {
     const gb = nb ? groupByKey.get(nb.groupKey) : null;
     if (!na || !nb || !ga || !gb || ga.key === gb.key) continue;
 
-    const meta = parseRelationKind(r.kind);
-    const labelText = meta.cardinality && meta.cardinality !== '基数未登记'
-      ? `${meta.name} · ${meta.cardinality}` : meta.name;
-    const pillW = Math.max(54, Math.ceil(textW(labelText) * 1.12) + 18);
+    const meta = parseRelationKind(r);
+    const labelText = meta.bilingualLabel;
+    const pillW = Math.max(58, Math.ceil(textW(labelText, 10.5) * 1.08) + 20);
     const pillH = 20;
     let pts = [];
     let labelAnchor = null;
@@ -842,18 +1229,49 @@ export function layoutConceptBoard(concepts, relations, options = {}) {
     let lx = Math.round(labelAnchor.x);
     let ly = Math.round(labelAnchor.y);
     const pillBox = (cx, cy) => ({ x: cx - pillW / 2, y: cy - pillH / 2, w: pillW, h: pillH });
-    const pillBlocked = (box) => labelOverlap(box, nodes, placedCrossLabels);
+    const pillOutOfBounds = (box) => box.x < 4 || box.y < 4;
+    const pillBlocked = (box) => pillOutOfBounds(box) || labelOverlap(box, pillObstacles, placedCrossLabels, 3, 6);
+    // 同行相邻分组的跨上下文关系在竖直列走廊里，优先沿列走廊向下微调；跨行关系在水平行走廊里，优先沿行走廊左右错开。
+    const isVerticalCorridor = ga.row === gb.row && Math.abs(ga.col - gb.col) === 1;
     if (pillBlocked(pillBox(lx, ly))) {
-      const tries = [[0, -22], [0, 22], [-34, 0], [34, 0], [0, -40], [0, 40], [-60, 0], [60, 0]];
+      const tries = isVerticalCorridor
+        ? [
+          [0, 18], [0, 32], [0, -16], [0, 48],
+          [-24, 24], [24, 24], [-40, 0], [40, 0],
+          [0, 64], [0, -34], [-64, 0], [64, 0],
+        ]
+        : [
+          [-96, 0], [96, 0], [-140, 0], [140, 0],
+          [0, -16], [0, 16], [-64, -14], [64, -14],
+          [-64, 14], [64, 14], [-185, 0], [185, 0],
+          [0, -28], [0, 28],
+        ];
+      let picked = false;
       for (const [dx, dy] of tries) {
         if (!pillBlocked(pillBox(lx + dx, ly + dy))) {
           lx += dx;
           ly += dy;
+          picked = true;
           break;
         }
       }
+      if (!picked) {
+        let bestScore = Infinity;
+        let bestPos = { x: lx, y: ly };
+        for (const [dx, dy] of [[0, 0], ...tries]) {
+          const b = pillBox(lx + dx, ly + dy);
+          if (pillOutOfBounds(b)) continue;
+          const sc = labelScore(b, pillObstacles, placedCrossLabels, 3, 6);
+          if (sc < bestScore) { bestScore = sc; bestPos = { x: lx + dx, y: ly + dy }; }
+        }
+        lx = bestPos.x;
+        ly = bestPos.y;
+      }
     }
-    placedCrossLabels.push(pillBox(lx, ly));
+    const finalPill = pillBox(lx, ly);
+    placedCrossLabels.push(finalPill);
+    maxCrossCorridorX = Math.max(maxCrossCorridorX, Math.ceil(finalPill.x + finalPill.w + 8));
+    maxCrossCorridorY = Math.max(maxCrossCorridorY, Math.ceil(finalPill.y + finalPill.h + 8));
 
     const first = pts[0];
     const last = pts[pts.length - 1];

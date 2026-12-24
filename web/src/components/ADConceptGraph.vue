@@ -149,7 +149,7 @@ const selectedRelation = computed(() => {
       || board.value.crossEdges.find((e) => e.id === selectedRelationKey.value);
     if (hit) return hit;
     const plain = (props.relations || []).find((r) => (r.id || '') === selectedRelationKey.value);
-    if (plain) return { id: plain.id, relation: plain, ...parseRelationKind(plain.kind) };
+    if (plain) return { id: plain.id, relation: plain, ...parseRelationKind(plain) };
   }
   return null;
 });
@@ -184,7 +184,7 @@ function selectRelation(e) {
 }
 function selectRelationRow(r) {
   if (!r) return;
-  selectRelation({ id: r.id || `${r.fromKey}->${r.toKey}`, relation: r, ...parseRelationKind(r.kind) });
+  selectRelation({ id: r.id || `${r.fromKey}->${r.toKey}`, relation: r, ...parseRelationKind(r) });
 }
 function selectFlow(f) {
   if (!f) return;
@@ -204,13 +204,13 @@ function zoomBy(factor) {
 function resetZoom() { zoom.value = 1; }
 
 function edgeLabel(e) {
-  const name = e.name || parseRelationKind(e.kind).name;
-  const card = e.cardinality || parseRelationKind(e.kind).cardinality;
-  return card && card !== '基数未登记' ? `${name} · ${card}` : name;
+  if (e && e.labelText) return e.labelText;
+  const meta = parseRelationKind((e && e.relation) || (e && e.kind) || '');
+  return meta.compactLabel;
 }
 function relationText(r) {
-  const m = parseRelationKind(r.kind);
-  return `${r.fromName || r.fromKey} —${m.name}${m.cardinality && m.cardinality !== '基数未登记' ? ' ' + m.cardinality : ''}→ ${r.toName || r.toKey}`;
+  const m = parseRelationKind(r);
+  return `${r.fromName || r.fromKey} —${m.bilingualLabel}→ ${r.toName || r.toKey}`;
 }
 function sourceText(c) {
   if (!c) return '';
@@ -367,6 +367,7 @@ watch(() => [props.concepts.length, props.relations.length], () => {
             :data-to="e.relation.toKey"
             :data-cardinality="e.cardinality"
             :data-kind="e.name"
+            :data-raw-kind="e.rawName"
             @mouseenter="hoveredEdgeId = e.id"
             @mouseleave="hoveredEdgeId === e.id && (hoveredEdgeId = '')"
             @click.stop="selectRelation(e)"
@@ -387,6 +388,7 @@ watch(() => [props.concepts.length, props.relations.length], () => {
             :data-to="e.relation.toKey"
             :data-cardinality="e.cardinality"
             :data-kind="e.name"
+            :data-raw-kind="e.rawName"
             @mouseenter="hoveredEdgeId = e.id"
             @mouseleave="hoveredEdgeId === e.id && (hoveredEdgeId = '')"
             @click.stop="selectRelation(e)"
@@ -412,6 +414,7 @@ watch(() => [props.concepts.length, props.relations.length], () => {
             :data-to="e.relation.toKey"
             :data-cardinality="e.cardinality"
             :data-kind="e.name"
+            :data-raw-kind="e.rawName"
             @mouseenter="hoveredEdgeId = e.id"
             @mouseleave="hoveredEdgeId === e.id && (hoveredEdgeId = '')"
             @click.stop="selectRelation(e)"
@@ -462,6 +465,7 @@ watch(() => [props.concepts.length, props.relations.length], () => {
           :data-to="e.relation.toKey"
           :data-cardinality="e.cardinality"
           :data-kind="e.name"
+          :data-raw-kind="e.rawName"
           :title="relationText(e.relation) + '（点击查看关系语义）'"
           @mouseenter="hoveredEdgeId = e.id"
           @mouseleave="hoveredEdgeId === e.id && (hoveredEdgeId = '')"
@@ -505,11 +509,11 @@ watch(() => [props.concepts.length, props.relations.length], () => {
         :key="'rel-' + (r.id || r.fromKey + r.toKey)"
         class="ad-concept-rel-row"
         data-testid="ad-overview-concept-relation"
-        :data-cardinality="parseRelationKind(r.kind).cardinality"
+        :data-cardinality="parseRelationKind(r).cardinality"
         @click="selectRelationRow(r)"
       >
         <b class="small">{{ r.fromName || r.fromKey }}</b>
-        <span class="ov-arrow">—{{ parseRelationKind(r.kind).name }}<template v-if="parseRelationKind(r.kind).cardinality !== '基数未登记'"> · {{ parseRelationKind(r.kind).cardinality }}</template>→</span>
+        <span class="ov-arrow">—{{ parseRelationKind(r).bilingualLabel }}→</span>
         <b class="small">{{ r.toName || r.toKey }}</b>
         <span class="small muted">{{ r.unit || '系统' }}</span>
       </div>
@@ -574,7 +578,7 @@ watch(() => [props.concepts.length, props.relations.length], () => {
             @click="selectConcept(conceptByKey.get(x.otherKey))"
           >
             {{ x.dir === 'out' ? '→' : '←' }} {{ x.otherName }}
-            <span class="muted">（{{ parseRelationKind(x.relation.kind).name }}<template v-if="parseRelationKind(x.relation.kind).cardinality !== '基数未登记'"> · {{ parseRelationKind(x.relation.kind).cardinality }}</template>）</span>
+            <span class="muted">（{{ parseRelationKind(x.relation).bilingualLabel }}）</span>
           </button>
           <div v-if="!selectedRelated.length" class="small muted">没有登记概念关系</div>
         </div>
@@ -594,9 +598,9 @@ watch(() => [props.concepts.length, props.relations.length], () => {
         </div>
         <div class="drawer-section">
           <h5>关系语义</h5>
-          <div class="small"><span class="muted">关系</span>：{{ parseRelationKind(selectedRelation.relation.kind).name }}</div>
-          <div class="small"><span class="muted">基数</span>：{{ parseRelationKind(selectedRelation.relation.kind).cardinality }}</div>
-          <div class="small"><span class="muted">原始标注</span>：{{ selectedRelation.relation.kind || '未登记' }}</div>
+          <div class="small"><span class="muted">关系</span>：{{ parseRelationKind(selectedRelation.relation).bilingualName }}</div>
+          <div class="small"><span class="muted">基数</span>：{{ parseRelationKind(selectedRelation.relation).cardinality }}</div>
+          <div class="small"><span class="muted">原始标注</span>：{{ selectedRelation.relation.kind || '未登记' }}<template v-if="selectedRelation.relation.cnLabel">（中文：{{ selectedRelation.relation.cnLabel }}）</template></div>
         </div>
         <div class="drawer-section">
           <h5>端点</h5>
@@ -726,7 +730,7 @@ watch(() => [props.concepts.length, props.relations.length], () => {
 .ad-concept-edge:hover .edge-line, .ad-concept-edge.selected .edge-line { stroke: #c4440e; stroke-width: 2.8; }
 .ad-concept-edge-label text {
   font-size: 10px; fill: var(--ad-dim, var(--tx-7)); text-anchor: middle;
-  paint-order: stroke; stroke: var(--ad-canvas, var(--bg-card)); stroke-width: 4px; stroke-linejoin: round;
+  paint-order: stroke; stroke: var(--ad-paper, var(--bg-card)); stroke-width: 4.5px; stroke-linejoin: round;
   transition: opacity .18s ease, fill .18s ease;
 }
 .ad-concept-edge-label:hover text, .ad-concept-edge-label.selected text { fill: var(--ad-accent, #c45120); font-weight: 600; }
