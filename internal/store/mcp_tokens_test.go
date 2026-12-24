@@ -66,3 +66,60 @@ func TestProjectMCPTokensBadPayload(t *testing.T) {
 		t.Fatal("解不开的载荷应按账本损坏报错")
 	}
 }
+
+func TestProjectMCPTokensPlatformScopeAndLegacyCompat(t *testing.T) {
+	facts := []Fact{
+		// 存量单项目事实：无 scope 字段，仅含 proj="p1"。
+		mcpTokenFact(t, FactMCPTokenIssued, map[string]any{"id": "mt-legacy", "proj": "p1", "mask": "leg****0001"}),
+		// 新版平台级全项目事实：含 scope="all" 与 label。
+		mcpTokenFact(t, FactMCPTokenIssued, MCPToken{ID: "mt-all", Scope: MCPTokenScopeAll, Label: "张三 · MacBook", Mask: "all****0002"}),
+		// 轮换全项目令牌时不传 label 应保留原 label。
+		mcpTokenFact(t, FactMCPTokenIssued, MCPToken{ID: "mt-all", Scope: MCPTokenScopeAll, Mask: "all****0003"}),
+		// 预留多项目白名单字段测试。
+		mcpTokenFact(t, FactMCPTokenIssued, MCPToken{ID: "mt-wl", Scope: MCPTokenScopeAll, AllowedProjects: []string{"p1", "p2"}, Mask: "wl****0004"}),
+	}
+
+	allView, err := ProjectMCPTokens(facts, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(allView.List) != 3 {
+		t.Fatalf("全量查询应返回 3 把令牌：%+v", allView.List)
+	}
+
+	leg, ok := allView.MCPTokenByID("mt-legacy")
+	if !ok || leg.Scope != MCPTokenScopeProject || leg.IsAllProjects() || leg.Proj != "p1" {
+		t.Fatalf("存量单项目令牌应自动归一化为 scope=project：%+v", leg)
+	}
+	if !leg.AllowsProject("p1") || leg.AllowsProject("p2") {
+		t.Fatalf("存量单项目令牌访问边界不对：%+v", leg)
+	}
+
+	plat, ok := allView.MCPTokenByID("mt-all")
+	if !ok || plat.Scope != MCPTokenScopeAll || !plat.IsAllProjects() || plat.Proj != "" {
+		t.Fatalf("平台全项目令牌归一化不对：%+v", plat)
+	}
+	if plat.Label != "张三 · MacBook" || plat.Mask != "all****0003" {
+		t.Fatalf("轮换应保留原 label 并更新 mask：%+v", plat)
+	}
+	if !plat.AllowsProject("p1") || !plat.AllowsProject("p-any") {
+		t.Fatalf("全项目令牌应允许任意活跃项目：%+v", plat)
+	}
+
+	wl, ok := allView.MCPTokenByID("mt-wl")
+	if !ok || !wl.AllowsProject("p1") || !wl.AllowsProject("p2") || wl.AllowsProject("p3") {
+		t.Fatalf("预留 AllowedProjects 白名单边界不对：%+v", wl)
+	}
+
+	// 按项目过滤保持兼容：只返回显式绑定 p1 的旧令牌。
+	scopedView, err := ProjectMCPTokens(facts, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scopedView.List) != 1 || scopedView.List[0].ID != "mt-legacy" {
+		t.Fatalf("按 proj=p1 过滤应仅返回绑定 p1 的旧令牌：%+v", scopedView.List)
+	}
+	if got := allView.ActiveMCPTokens(""); len(got) != 3 {
+		t.Fatalf("ActiveMCPTokens(\"\") 应返回全部 3 把未吊销令牌：%+v", got)
+	}
+}

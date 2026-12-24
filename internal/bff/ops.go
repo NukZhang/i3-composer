@@ -956,9 +956,11 @@ func auditFromIntegrationFact(f store.Fact, proj string) (opsAuditRecord, bool) 
 		return base, true
 	case store.FactMCPTokenIssued, store.FactMCPTokenRevoked:
 		var p struct {
-			ID   string `json:"id"`
-			Proj string `json:"proj"`
-			Mask string `json:"mask"`
+			ID    string `json:"id"`
+			Scope string `json:"scope"`
+			Proj  string `json:"proj"`
+			Label string `json:"label"`
+			Mask  string `json:"mask"`
 		}
 		_ = json.Unmarshal(f.Payload, &p)
 		if proj != "" && p.Proj != "" && p.Proj != proj {
@@ -968,9 +970,25 @@ func auditFromIntegrationFact(f store.Fact, proj string) (opsAuditRecord, bool) 
 		if f.Type == store.FactMCPTokenRevoked {
 			action = "吊销 MCP 令牌"
 		}
+		scopeTag := ""
+		if f.Type == store.FactMCPTokenIssued {
+			if p.Scope == store.MCPTokenScopeProject || (p.Scope == "" && p.Proj != "") {
+				scopeTag = "（单项目 " + p.Proj + "）"
+			} else {
+				scopeTag = "（全项目）"
+			}
+		}
+		detail := p.Mask
+		if strings.TrimSpace(p.Label) != "" {
+			if detail != "" {
+				detail = strings.TrimSpace(p.Label) + " · " + detail
+			} else {
+				detail = strings.TrimSpace(p.Label)
+			}
+		}
 		base.Proj = p.Proj
 		base.Target = "MCP 令牌 " + p.ID
-		base.Summary = fmt.Sprintf("%s %s", action, p.Mask)
+		base.Summary = strings.TrimSpace(fmt.Sprintf("%s%s %s", action, scopeTag, detail))
 		return base, true
 	default:
 		return opsAuditRecord{}, false

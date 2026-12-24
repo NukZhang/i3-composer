@@ -83,14 +83,39 @@ const (
 	CodeToolFailed = -32003
 )
 
-// 五个工具名。工具是「WorkBuddy 里的 AI 读写、获取模板与校验锦程 BRD」的唯一入口。
+// 六个工具名。工具是「WorkBuddy 里的 AI 发现项目、读写、获取模板与校验锦程 BRD」的唯一入口。
+// 不提供 create_project：项目必须先在锦程工作台创建。
 const (
+	ToolListProjects     = "list_projects"
 	ToolListBRDVersions  = "list_brd_versions"
 	ToolGetBRDVersion    = "get_brd_version"
 	ToolSubmitBRDDraft   = "submit_brd_draft"
 	ToolGetBRDTemplate   = "get_brd_template"
 	ToolCheckBRDTemplate = "check_brd_template"
 )
+
+// 令牌权限作用域与路由来源常量。
+const (
+	ScopeAll     = "all"
+	ScopeProject = "project"
+
+	RouteExplicit    = "explicit"
+	RouteLastProject = "last_project"
+	RouteTokenScope  = "token_scope"
+)
+
+// 项目路由引导错误码（通过 tools/call 的 isError=true 结构化 JSON 返回，供客户端直接引导用户选择）。
+const (
+	ErrCodeProjectSelectionRequired = "PROJECT_SELECTION_REQUIRED"
+	ErrCodeNoProjectsAvailable      = "NO_PROJECTS_AVAILABLE"
+	ErrCodeAmbiguousProject         = "AMBIGUOUS_PROJECT"
+	ErrCodeProjectNotFound          = "PROJECT_NOT_FOUND"
+	ErrCodeProjectArchived          = "PROJECT_ARCHIVED"
+	ErrCodeLastProjectUnavailable   = "LAST_PROJECT_UNAVAILABLE"
+)
+
+// maxGuidanceProjects 限制单次错误引导回执中携带的项目候选条数，避免超长上下文。
+const maxGuidanceProjects = 50
 
 // VersionSummary 是版本线上一个版本的字数与状态，绝不带正文：
 // 「列版本」是选版本用的，把整篇正文塞进列表会让一次读取变成几 MiB。
@@ -160,16 +185,48 @@ type DraftTemplateSummary struct {
 }
 
 // DraftResult 是一次提交的回执。Unchanged=true 表示同一外部版本已经落过，没有新增。
+// 无论显式指定还是沿用上次项目，ProjectName 与 Message 均清晰展示本次目标项目名称。
 type DraftResult struct {
-	Project       string                `json:"project"`
-	ProjectName   string                `json:"projectName,omitempty"`
-	V             string                `json:"version"`
-	Unchanged     bool                  `json:"unchanged"`
-	Source        string                `json:"source"`
-	External      *ExternalRef          `json:"external,omitempty"`
-	TemplateCheck *DraftTemplateSummary `json:"templateCheck,omitempty"`
-	BRDPageURL    string                `json:"brdPageUrl,omitempty"`
-	Message       string                `json:"message"`
+	Project         string                `json:"project"`
+	ProjectID       string                `json:"projectId,omitempty"`
+	ProjectName     string                `json:"projectName"`
+	RoutedFrom      string                `json:"routedFrom,omitempty"`
+	UsedLastProject bool                  `json:"usedLastProject"`
+	V               string                `json:"version"`
+	Unchanged       bool                  `json:"unchanged"`
+	Source          string                `json:"source"`
+	External        *ExternalRef          `json:"external,omitempty"`
+	TemplateCheck   *DraftTemplateSummary `json:"templateCheck,omitempty"`
+	BRDPageURL      string                `json:"brdPageUrl,omitempty"`
+	Message         string                `json:"message"`
+}
+
+// ProjectSummary 是 list_projects 返回的轻量活跃项目摘要（不含 BRD 正文）。
+type ProjectSummary struct {
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	WorkspaceID      string `json:"workspaceId,omitempty"`
+	WorkspaceName    string `json:"workspaceName,omitempty"`
+	LatestBRDVersion string `json:"latestBrdVersion,omitempty"`
+	BRDStatus        string `json:"brdStatus,omitempty"`
+	BRDPageURL       string `json:"brdPageUrl,omitempty"`
+	IsLastProject    bool   `json:"isLastProject,omitempty"`
+}
+
+// ProjectLookup 用于在活跃项目未命中时精准区分「项目已归档」与「项目不存在」。
+type ProjectLookup struct {
+	Found    bool
+	Archived bool
+	Project  ProjectSummary
+}
+
+// ResolvedProject 是一次工具调用经项目路由解析后的目标项目上下文。
+// 未来扩展单元级 PRD / AD / AT 工具时可直接复用此解析结果，再叠加单元定位。
+type ResolvedProject struct {
+	ID         string
+	Name       string
+	BRDPageURL string
+	RoutedFrom string // RouteExplicit | RouteLastProject | RouteTokenScope
 }
 
 // TemplateSection 是标准 BRD 模板中单个章节的规范摘要。
@@ -191,11 +248,17 @@ type TemplateDoc struct {
 	Sections []TemplateSection `json:"sections"`
 }
 
-// Service 是工具语义的落点。锦程里由 BFF 实现，复用既有 BRD 写入、模板与校验路径。
+// Service 是工具语义的落点。锦程里由 BFF 实现，复用既有项目与 BRD 读写、模板与校验路径。
 //
 // 约定：实现返回的 error 文本会原样进 tools/call 的 content（isError=true），
 // 所以错误信息必须说清「是什么失败」，不能是「失败」两个字。
 type Service interface {
+	// 平台项目发现与路由偏好（供 BRD 与未来 PRD/AD/AT 复用）。
+	ListProjects(ctx context.Context, query string) ([]ProjectSummary, error)
+	LookupProject(ctx context.Context, idOrName string) (ProjectLookup, error)
+	RecordLastProject(ctx context.Context, projectID, projectName string) error
+
+	// BRD 模块。
 	ListBRDVersions(ctx context.Context, project string) ([]VersionSummary, error)
 	GetBRDVersion(ctx context.Context, project, version string) (VersionText, error)
 	SubmitBRDDraft(ctx context.Context, project string, in DraftInput) (DraftResult, error)
@@ -203,13 +266,57 @@ type Service interface {
 	CheckBRDTemplate(ctx context.Context, text, file string) (any, error)
 }
 
-// Scope 是本次请求的令牌范围。Project 非空时，工具参数留空即自动绑定该项目；
-// 若调用方传入项目 ID 或页面可见项目名称，必须与令牌绑定项目一致，否则 403 防误推。
+// Scope 是本次请求的令牌权限范围与默认项目路由上下文。
+//   - Mode == ScopeAll（或 Mode=="" && Project==""）：平台级全项目令牌，支持通过 project/projectName
+//     显式路由或沿用 LastProject（首次无记录时引导用户从已有项目列表选择）。
+//   - Mode == ScopeProject（或 Project != ""）：存量/受限单项目令牌，严格锁定单一项目，越权返回 403。
 type Scope struct {
-	TokenID     string
-	Project     string
-	ProjectName string
-	BRDPageURL  string
+	TokenID         string
+	TokenLabel      string
+	Mode            string
+	Project         string
+	ProjectName     string
+	BRDPageURL      string
+	AllowedProjects []string
+	OwnerID         string
+	LastProject     string
+	LastProjectName string
+}
+
+// IsProjectScoped 报告当前令牌是否被锁定在单一项目。
+func (sc Scope) IsProjectScoped() bool {
+	if sc.Mode == ScopeProject {
+		return true
+	}
+	if sc.Mode == ScopeAll {
+		return false
+	}
+	return strings.TrimSpace(sc.Project) != ""
+}
+
+// IsAllProjects 报告当前令牌是否为平台级全项目令牌。
+func (sc Scope) IsAllProjects() bool {
+	return !sc.IsProjectScoped()
+}
+
+// allowsProject 校验目标项目 ID 是否在当前令牌权限边界内。
+func (sc Scope) allowsProject(projectID string) bool {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return false
+	}
+	if sc.IsProjectScoped() {
+		return sc.Project == projectID
+	}
+	if len(sc.AllowedProjects) == 0 {
+		return true
+	}
+	for _, allowed := range sc.AllowedProjects {
+		if strings.TrimSpace(allowed) == projectID {
+			return true
+		}
+	}
+	return false
 }
 
 // Server 是协议层。零值不可用，至少要装 Service。
@@ -420,12 +527,14 @@ func (s *Server) initialize(params json.RawMessage) (any, *failure) {
 		"protocolVersion": s.negotiate(p.ProtocolVersion),
 		"capabilities":    map[string]any{"tools": map[string]any{}},
 		"serverInfo":      map[string]any{"name": DefaultServerName, "version": s.serverVersion()},
-		"instructions": "锦程 · 项目 BRD 读写与模板校验。" +
-			"所有读写工具的 project / projectName 均可留空（自动解析为当前连接器绑定的项目），" +
-			"也可直接传锦程页面上可见的项目名称用于防误推校验，无需记忆项目 ID。" +
-			"建议先无参调用 list_brd_versions 获取绑定项目名称、版本线与页面路径；" +
-			"get_brd_template 获取标准 BRD 模板与章节规范；check_brd_template 按模板做只读完整性体检（不落账）；" +
-			"submit_brd_draft 只落一版草稿，确认由人在锦程页面完成，工具不会替你确认。",
+		"instructions": "锦程 · 平台级项目 BRD 读写与模板校验（向下兼容存量单项目令牌）。\n" +
+			"1. 只往锦程已有项目推送，不支持自动新建项目；可用 list_projects 查询已有活跃项目列表。\n" +
+			"2. list_brd_versions / get_brd_version / submit_brd_draft 的 project / projectName 支持传锦程页面可见项目名称或项目 ID，也可留空：\n" +
+			"   - 平台级全项目令牌留空且已记住上次推送项目时，自动沿用上次推送的项目；\n" +
+			"   - 首次推送且未指定项目时，工具会返回已有项目列表，请先向用户展示列表确认目标项目后再调用；\n" +
+			"   - 存量单项目令牌留空自动使用绑定项目，跨项目返回 403。\n" +
+			"3. 每次 submit_brd_draft 完成后，向用户汇报结果时必须醒目展示：目标项目名称（projectName）、版本号（version）、是否沿用上次项目（usedLastProject）及锦程确认页链接（brdPageUrl）。\n" +
+			"4. get_brd_template 获取标准模板，check_brd_template 做只读体检（不落账）；submit_brd_draft 只落草稿，确认由人在锦程页面完成，工具不会替你确认。",
 	}, nil
 }
 
@@ -659,6 +768,11 @@ func hasDuplicateTokens(tokens []string) bool {
 	return false
 }
 
+// ProjectNameMatches 暴露与协议层完全一致的防误推项目名称匹配规则，供 BFF 归档项目探测复用。
+func ProjectNameMatches(input, actual string) bool {
+	return projectNameMatches(input, actual)
+}
+
 // projectNameMatches 判断调用方提供的页面可见项目名称是否指向令牌绑定的真实项目。
 //
 // 严格防误推口径（杜绝共享品牌前缀、公共后缀、重复词凑长度、倒序与跨词边界子串绕过）：
@@ -736,13 +850,184 @@ func projectMismatchFailure(scope Scope, given string) *failure {
 	}
 }
 
-// scopeProject 合并工具参数（project / projectName）与令牌范围：
-// 两者都留空时自动解析为令牌绑定的项目；提供项目 ID 或页面可见项目名称时，
-// 核对是否与令牌绑定项目一致，不一致返回 403 并明确告知当前实际绑定的项目名称以防误推。
-func scopeProject(argProject, argProjectName string, scope Scope) (string, *failure) {
+func projectForbiddenFailure(projectID, projectName string) *failure {
+	if projectName != "" {
+		return &failure{
+			status:  http.StatusForbidden,
+			code:    CodeForbidden,
+			message: fmt.Sprintf("当前令牌无权访问项目「%s」（%s），已拦截操作以防越权", projectName, projectID),
+		}
+	}
+	return &failure{
+		status:  http.StatusForbidden,
+		code:    CodeForbidden,
+		message: fmt.Sprintf("当前令牌无权访问项目 %s", projectID),
+	}
+}
+
+// filterVisibleProjects 按令牌作用域裁剪可见项目列表，标记并置顶上次推送项目。
+func filterVisibleProjects(raw []ProjectSummary, scope Scope) []ProjectSummary {
+	out := make([]ProjectSummary, 0, len(raw))
+	for _, p := range raw {
+		if !scope.allowsProject(p.ID) {
+			continue
+		}
+		if scope.IsAllProjects() && scope.LastProject != "" && p.ID == scope.LastProject {
+			p.IsLastProject = true
+		} else {
+			p.IsLastProject = false
+		}
+		out = append(out, p)
+	}
+	// 上次推送项目置顶，便于 AI 与用户一眼识别当前默认目标；其余保持服务层给定顺序。
+	if scope.IsAllProjects() && scope.LastProject != "" {
+		for i := 1; i < len(out); i++ {
+			if out[i].IsLastProject {
+				top := out[i]
+				copy(out[1:i+1], out[0:i])
+				out[0] = top
+				break
+			}
+		}
+	}
+	return out
+}
+
+func filterProjectsByQuery(projects []ProjectSummary, query string) []ProjectSummary {
+	q := normalizeProjectLabel(query)
+	if q == "" {
+		return projects
+	}
+	compactQ := compactProjectLabel(q)
+	out := make([]ProjectSummary, 0, len(projects))
+	for _, p := range projects {
+		fields := []string{p.Name, p.ID, p.WorkspaceName}
+		matched := false
+		for _, f := range fields {
+			nf := normalizeProjectLabel(f)
+			if nf == "" {
+				continue
+			}
+			if strings.Contains(nf, q) || (compactQ != "" && strings.Contains(compactProjectLabel(nf), compactQ)) {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// matchProjectInList 按三档确定性规则在活跃项目列表里定位目标项目：
+//  1. 精确 ID 匹配（若输入命中 looksLikeProjectID，则严禁退化为名称模糊匹配）；
+//  2. 归一化去标点后的精确项目名匹配；
+//  3. 结构化名称/简称匹配（复用 projectNameMatches 防误推口径）。
+func matchProjectInList(input string, projects []ProjectSummary) []ProjectSummary {
+	input = strings.TrimSpace(input)
+	if input == "" {
+		return nil
+	}
+	for _, p := range projects {
+		if p.ID == input {
+			return []ProjectSummary{p}
+		}
+	}
+	normIn := normalizeProjectLabel(input)
+	if normIn == "" || looksLikeProjectID(normIn) {
+		return nil
+	}
+	compactIn := compactProjectLabel(normIn)
+	if compactIn != "" {
+		var exact []ProjectSummary
+		for _, p := range projects {
+			if compactProjectLabel(normalizeProjectLabel(p.Name)) == compactIn {
+				exact = append(exact, p)
+			}
+		}
+		if len(exact) > 0 {
+			return exact
+		}
+	}
+	var fuzzy []ProjectSummary
+	for _, p := range projects {
+		if projectNameMatches(input, p.Name) {
+			fuzzy = append(fuzzy, p)
+		}
+	}
+	return fuzzy
+}
+
+func intersectProjects(a, b []ProjectSummary) []ProjectSummary {
+	set := make(map[string]struct{}, len(b))
+	for _, p := range b {
+		set[p.ID] = struct{}{}
+	}
+	var out []ProjectSummary
+	for _, p := range a {
+		if _, ok := set[p.ID]; ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func projectGuidanceError(code, message string, projects []ProjectSummary) *callResult {
+	type guidanceItem struct {
+		ID               string `json:"id"`
+		Name             string `json:"name"`
+		WorkspaceName    string `json:"workspaceName,omitempty"`
+		LatestBRDVersion string `json:"latestBrdVersion,omitempty"`
+		IsLastProject    bool   `json:"isLastProject,omitempty"`
+	}
+	total := len(projects)
+	truncated := false
+	shown := projects
+	if len(shown) > maxGuidanceProjects {
+		shown = shown[:maxGuidanceProjects]
+		truncated = true
+	}
+	items := make([]guidanceItem, 0, len(shown))
+	for _, p := range shown {
+		items = append(items, guidanceItem{
+			ID:               p.ID,
+			Name:             p.Name,
+			WorkspaceName:    p.WorkspaceName,
+			LatestBRDVersion: p.LatestBRDVersion,
+			IsLastProject:    p.IsLastProject,
+		})
+	}
+	payload := struct {
+		Code      string         `json:"code"`
+		Message   string         `json:"message"`
+		Total     int            `json:"total"`
+		Truncated bool           `json:"truncated,omitempty"`
+		Projects  []guidanceItem `json:"projects"`
+	}{
+		Code:      code,
+		Message:   message,
+		Total:     total,
+		Truncated: truncated,
+		Projects:  items,
+	}
+	body, err := marshalMCPJSON(payload)
+	if err != nil {
+		res := textResult(message, true)
+		return &res
+	}
+	res := textResult(body, true)
+	return &res
+}
+
+// resolveProject 统一收口平台级全项目令牌与存量单项目令牌的目标项目解析（15 场景决策表）。
+// 返回三元组：解析成功目标 / 工具级结构化引导错误（isError=true）/ 协议或权限级错误（403 或 -32602）。
+func (s *Server) resolveProject(ctx context.Context, argProject, argProjectName string, scope Scope) (ResolvedProject, *callResult, *failure) {
 	argProject = strings.TrimSpace(argProject)
 	argProjectName = strings.TrimSpace(argProjectName)
-	if scope.Project != "" {
+
+	// 分支 A：存量/受限单项目令牌（保持 100% 既有防误推 403 语义）。
+	if scope.IsProjectScoped() {
 		matchesBound := func(candidate string) bool {
 			if candidate == scope.Project {
 				return true
@@ -750,26 +1035,183 @@ func scopeProject(argProject, argProjectName string, scope Scope) (string, *fail
 			return scope.ProjectName != "" && projectNameMatches(candidate, scope.ProjectName)
 		}
 		if argProject != "" && !matchesBound(argProject) {
-			return "", projectMismatchFailure(scope, argProject)
+			return ResolvedProject{}, nil, projectMismatchFailure(scope, argProject)
 		}
 		if argProjectName != "" && !matchesBound(argProjectName) {
-			return "", projectMismatchFailure(scope, argProjectName)
+			return ResolvedProject{}, nil, projectMismatchFailure(scope, argProjectName)
 		}
-		return scope.Project, nil
+		return ResolvedProject{
+			ID:         scope.Project,
+			Name:       scope.ProjectName,
+			BRDPageURL: scope.BRDPageURL,
+			RoutedFrom: RouteTokenScope,
+		}, nil, nil
 	}
+
+	// 分支 B：平台级全项目令牌。
+	rawProjects, err := s.Service.ListProjects(ctx, "")
+	if err != nil {
+		res := toolError(err)
+		return ResolvedProject{}, &res, nil
+	}
+	visible := filterVisibleProjects(rawProjects, scope)
+
+	// B1：调用方未指定项目 → 查上次推送项目（A 方案）或首次引导选择。
+	if argProject == "" && argProjectName == "" {
+		lastID := strings.TrimSpace(scope.LastProject)
+		if lastID == "" {
+			if len(visible) == 0 {
+				return ResolvedProject{}, projectGuidanceError(
+					ErrCodeNoProjectsAvailable,
+					"锦程当前还没有任何活跃项目。MCP 不支持自动新建项目，请先在锦程工作台创建项目后再推送。",
+					nil,
+				), nil
+			}
+			return ResolvedProject{}, projectGuidanceError(
+				ErrCodeProjectSelectionRequired,
+				"首次推送请先指定目标项目（推送成功后将自动记住该项目，后续未指定项目时默认沿用）。MCP 不支持自动新建项目，请先从以下锦程已有项目中选择：",
+				visible,
+			), nil
+		}
+		for _, p := range visible {
+			if p.ID == lastID {
+				return ResolvedProject{
+					ID:         p.ID,
+					Name:       p.Name,
+					BRDPageURL: p.BRDPageURL,
+					RoutedFrom: RouteLastProject,
+				}, nil, nil
+			}
+		}
+		// 上次推送项目已归档或不存在：绝不盲推到其他项目，提示用户重新选择。
+		lastLabel := strings.TrimSpace(scope.LastProjectName)
+		if lookup, lerr := s.Service.LookupProject(ctx, lastID); lerr == nil && lookup.Found && strings.TrimSpace(lookup.Project.Name) != "" {
+			lastLabel = strings.TrimSpace(lookup.Project.Name)
+		}
+		if lastLabel == "" {
+			lastLabel = lastID
+		}
+		msg := fmt.Sprintf("上次推送的项目「%s」已归档或不存在，无法继续沿用。MCP 不支持自动新建项目，请从以下锦程已有项目中重新选择目标项目：", lastLabel)
+		if len(visible) == 0 {
+			msg = fmt.Sprintf("上次推送的项目「%s」已归档或不存在，且锦程当前没有其他活跃项目。MCP 不支持自动新建项目，请先在锦程恢复或创建项目后再推送。", lastLabel)
+		}
+		return ResolvedProject{}, projectGuidanceError(ErrCodeLastProjectUnavailable, msg, visible), nil
+	}
+
+	// B2：显式指定了 project 和/或 projectName。
+	var matched []ProjectSummary
+	queryLabel := argProject
 	if argProject != "" && argProjectName != "" {
-		if argProject != argProjectName && normalizeProjectLabel(argProject) != normalizeProjectLabel(argProjectName) {
-			return "", rpcFail(CodeInvalidParams, "project（%s）与 projectName（%s）不一致，请只传一个或保持一致", argProject, argProjectName)
+		m1 := matchProjectInList(argProject, rawProjects)
+		m2 := matchProjectInList(argProjectName, rawProjects)
+		if len(m1) > 0 && len(m2) > 0 {
+			inter := intersectProjects(m1, m2)
+			if len(inter) == 0 {
+				return ResolvedProject{}, nil, rpcFail(CodeInvalidParams,
+					"project（%s）与 projectName（%s）指向不同项目，请只传一个或保持一致", argProject, argProjectName)
+			}
+			matched = inter
+		} else if len(m1) > 0 || len(m2) > 0 {
+			return ResolvedProject{}, nil, rpcFail(CodeInvalidParams,
+				"project（%s）与 projectName（%s）不一致，请只传一个或保持一致", argProject, argProjectName)
+		} else {
+			if argProject != argProjectName && normalizeProjectLabel(argProject) != normalizeProjectLabel(argProjectName) {
+				return ResolvedProject{}, nil, rpcFail(CodeInvalidParams,
+					"project（%s）与 projectName（%s）不一致，请只传一个或保持一致", argProject, argProjectName)
+			}
+			matched = nil
 		}
-		return argProject, nil
+	} else {
+		if queryLabel == "" {
+			queryLabel = argProjectName
+		}
+		matched = matchProjectInList(queryLabel, rawProjects)
 	}
-	if argProject != "" {
-		return argProject, nil
+
+	if len(matched) == 1 {
+		target := matched[0]
+		if !scope.allowsProject(target.ID) {
+			return ResolvedProject{}, nil, projectForbiddenFailure(target.ID, target.Name)
+		}
+		return ResolvedProject{
+			ID:         target.ID,
+			Name:       target.Name,
+			BRDPageURL: target.BRDPageURL,
+			RoutedFrom: RouteExplicit,
+		}, nil, nil
 	}
-	if argProjectName != "" {
-		return argProjectName, nil
+	if len(matched) > 1 {
+		// 仅保留令牌可见候选，避免透出白名单外项目。
+		allowedMatched := filterVisibleProjects(matched, scope)
+		if len(allowedMatched) == 1 {
+			target := allowedMatched[0]
+			return ResolvedProject{
+				ID:         target.ID,
+				Name:       target.Name,
+				BRDPageURL: target.BRDPageURL,
+				RoutedFrom: RouteExplicit,
+			}, nil, nil
+		}
+		if len(allowedMatched) == 0 {
+			return ResolvedProject{}, nil, projectForbiddenFailure(queryLabel, "")
+		}
+		return ResolvedProject{}, projectGuidanceError(
+			ErrCodeAmbiguousProject,
+			fmt.Sprintf("「%s」同时匹配到 %d 个已有项目，为防误推已停止操作，请向用户确认具体目标项目后再重试：", queryLabel, len(allowedMatched)),
+			allowedMatched,
+		), nil
 	}
-	return "", rpcFail(CodeInvalidParams, "缺少 project（项目名称或项目 id）")
+
+	// 0 命中活跃项目：检查是否命中已归档项目以给精准提示，否则提示不存在且不自动新建。
+	if lookup, lerr := s.Service.LookupProject(ctx, queryLabel); lerr == nil && lookup.Found && lookup.Archived {
+		if !scope.allowsProject(lookup.Project.ID) {
+			return ResolvedProject{}, nil, projectForbiddenFailure(lookup.Project.ID, lookup.Project.Name)
+		}
+		name := strings.TrimSpace(lookup.Project.Name)
+		if name == "" {
+			name = lookup.Project.ID
+		}
+		return ResolvedProject{}, projectGuidanceError(
+			ErrCodeProjectArchived,
+			fmt.Sprintf("项目「%s」（%s）已归档，无法经 MCP 操作；请先在锦程恢复该项目，或从以下活跃项目中选择：", name, lookup.Project.ID),
+			visible,
+		), nil
+	}
+	return ResolvedProject{}, projectGuidanceError(
+		ErrCodeProjectNotFound,
+		fmt.Sprintf("未找到匹配「%s」的已有项目。MCP 不支持自动新建项目，请先在锦程工作台创建该项目，或从以下已有项目中选择：", queryLabel),
+		visible,
+	), nil
+}
+
+func formatDraftMessage(r DraftResult) string {
+	name := strings.TrimSpace(r.ProjectName)
+	if name == "" {
+		name = r.Project
+	}
+	if r.Unchanged {
+		extID, extVer := "", ""
+		if r.External != nil {
+			extID, extVer = r.External.ID, r.External.Version
+		}
+		if r.UsedLastProject {
+			return fmt.Sprintf("已是最新（自动沿用上次推送的项目「%s」）：外部文档 %s 版本 %s 已落为 %s，本次未新增",
+				name, extID, extVer, r.V)
+		}
+		return fmt.Sprintf("已是最新：项目「%s」的外部文档 %s 版本 %s 已落为 %s，本次未新增",
+			name, extID, extVer, r.V)
+	}
+	switch r.RoutedFrom {
+	case RouteLastProject:
+		return fmt.Sprintf("已自动沿用上次推送的项目「%s」：新增 BRD 草稿 %s（未确认；确认请在锦程页面完成）。如需推送到其他项目，下次请指定项目名称。",
+			name, r.V)
+	case RouteExplicit:
+		return fmt.Sprintf("已推送到项目「%s」：新增 BRD 草稿 %s（未确认；确认请在锦程页面完成）",
+			name, r.V)
+	default:
+		return fmt.Sprintf("已为项目「%s」新增草稿 %s（未确认；确认请在锦程页面完成）",
+			name, r.V)
+	}
 }
 
 func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Scope) (any, *failure) {
@@ -789,6 +1231,68 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 	}
 
 	switch p.Name {
+	case ToolListProjects:
+		var args struct {
+			Query string `json:"query"`
+		}
+		if fail := decodeArgs(p.Arguments, &args); fail != nil {
+			return nil, fail
+		}
+		rawProjects, err := s.Service.ListProjects(ctx, "")
+		if err != nil {
+			return toolError(err), nil
+		}
+		visible := filterVisibleProjects(rawProjects, scope)
+		filtered := filterProjectsByQuery(visible, args.Query)
+		lastValid := false
+		lastName := strings.TrimSpace(scope.LastProjectName)
+		if scope.IsAllProjects() && scope.LastProject != "" {
+			for _, p := range visible {
+				if p.ID == scope.LastProject {
+					lastValid = true
+					if strings.TrimSpace(p.Name) != "" {
+						lastName = strings.TrimSpace(p.Name)
+					}
+					break
+				}
+			}
+		}
+		tokenScope := ScopeAll
+		boundProject := ""
+		if scope.IsProjectScoped() {
+			tokenScope = ScopeProject
+			boundProject = scope.Project
+		}
+		payload := struct {
+			TokenScope       string           `json:"tokenScope"`
+			BoundProject     string           `json:"boundProject,omitempty"`
+			LastProject      string           `json:"lastProject,omitempty"`
+			LastProjectName  string           `json:"lastProjectName,omitempty"`
+			LastProjectValid *bool            `json:"lastProjectValid,omitempty"`
+			Total            int              `json:"total"`
+			Matched          int              `json:"matched"`
+			Projects         []ProjectSummary `json:"projects"`
+			Note             string           `json:"note"`
+		}{
+			TokenScope:   tokenScope,
+			BoundProject: boundProject,
+			Total:        len(visible),
+			Matched:      len(filtered),
+			Projects:     filtered,
+			Note:         "仅列出锦程已有活跃项目；MCP 不支持自动新建项目，如需新建请先在锦程工作台创建。",
+		}
+		if scope.IsAllProjects() && scope.LastProject != "" {
+			payload.LastProject = scope.LastProject
+			payload.LastProjectName = lastName
+			v := lastValid
+			payload.LastProjectValid = &v
+		}
+		body, err := marshalMCPJSON(payload)
+		if err != nil {
+			return nil, rpcFail(CodeInternalError, "序列化项目列表失败：%v", err)
+		}
+		return textResult(body, false), nil
+
 	case ToolListBRDVersions:
 		var args struct {
 			Project     string `json:"project"`
@@ -797,15 +1301,18 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 		if fail := decodeArgs(p.Arguments, &args); fail != nil {
 			return nil, fail
 		}
-		project, fail := scopeProject(args.Project, args.ProjectName, scope)
+		resolved, guidance, fail := s.resolveProject(ctx, args.Project, args.ProjectName, scope)
 		if fail != nil {
 			return nil, fail
 		}
-		versions, err := s.Service.ListBRDVersions(ctx, project)
+		if guidance != nil {
+			return *guidance, nil
+		}
+		versions, err := s.Service.ListBRDVersions(ctx, resolved.ID)
 		if err != nil {
 			return toolError(err), nil
 		}
-		view, err := storeListPayload(project, scope, versions)
+		view, err := storeListPayload(resolved, versions)
 		if err != nil {
 			return nil, rpcFail(CodeInternalError, "序列化 BRD 版本摘要失败：%v", err)
 		}
@@ -820,15 +1327,35 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 		if fail := decodeArgs(p.Arguments, &args); fail != nil {
 			return nil, fail
 		}
-		project, fail := scopeProject(args.Project, args.ProjectName, scope)
-		if fail != nil {
-			return nil, fail
-		}
 		version := strings.TrimSpace(args.Version)
+		if scope.IsProjectScoped() {
+			resolved, guidance, fail := s.resolveProject(ctx, args.Project, args.ProjectName, scope)
+			if fail != nil {
+				return nil, fail
+			}
+			if guidance != nil {
+				return *guidance, nil
+			}
+			if version == "" {
+				return nil, rpcFail(CodeInvalidParams, "get_brd_version 缺少 version（如 v0.1）")
+			}
+			doc, err := s.Service.GetBRDVersion(ctx, resolved.ID, version)
+			if err != nil {
+				return toolError(err), nil
+			}
+			return textResult(doc.Text, false), nil
+		}
 		if version == "" {
 			return nil, rpcFail(CodeInvalidParams, "get_brd_version 缺少 version（如 v0.1）")
 		}
-		doc, err := s.Service.GetBRDVersion(ctx, project, version)
+		resolved, guidance, fail := s.resolveProject(ctx, args.Project, args.ProjectName, scope)
+		if fail != nil {
+			return nil, fail
+		}
+		if guidance != nil {
+			return *guidance, nil
+		}
+		doc, err := s.Service.GetBRDVersion(ctx, resolved.ID, version)
 		if err != nil {
 			return toolError(err), nil
 		}
@@ -850,31 +1377,64 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 		if fail := decodeArgs(p.Arguments, &args); fail != nil {
 			return nil, fail
 		}
-		project, fail := scopeProject(args.Project, args.ProjectName, scope)
-		if fail != nil {
-			return nil, fail
+		externalID := strings.TrimSpace(args.ExternalID)
+		externalVersion := strings.TrimSpace(args.ExternalVersion)
+		var resolved ResolvedProject
+		if scope.IsProjectScoped() {
+			var guidance *callResult
+			var fail *failure
+			resolved, guidance, fail = s.resolveProject(ctx, args.Project, args.ProjectName, scope)
+			if fail != nil {
+				return nil, fail
+			}
+			if guidance != nil {
+				return *guidance, nil
+			}
 		}
 		if args.Text == nil {
 			return nil, rpcFail(CodeInvalidParams, "submit_brd_draft 缺少 text（BRD 正文 Markdown）")
 		}
-		externalID := strings.TrimSpace(args.ExternalID)
-		externalVersion := strings.TrimSpace(args.ExternalVersion)
 		if (externalID == "") != (externalVersion == "") {
 			return nil, rpcFail(CodeInvalidParams, "externalId 与 externalVersion 需要同时提供，否则无法判幂等")
 		}
-		result, err := s.Service.SubmitBRDDraft(ctx, project, DraftInput{
-			Project: project, Text: *args.Text, Note: args.Note,
+		if scope.IsAllProjects() {
+			var guidance *callResult
+			var fail *failure
+			resolved, guidance, fail = s.resolveProject(ctx, args.Project, args.ProjectName, scope)
+			if fail != nil {
+				return nil, fail
+			}
+			if guidance != nil {
+				return *guidance, nil
+			}
+		}
+		result, err := s.Service.SubmitBRDDraft(ctx, resolved.ID, DraftInput{
+			Project: resolved.ID, Text: *args.Text, Note: args.Note,
 			ExternalID: externalID, ExternalVersion: externalVersion, Source: strings.TrimSpace(args.Source),
 		})
 		if err != nil {
 			return toolError(err), nil
 		}
-		if result.ProjectName == "" && scope.ProjectName != "" {
-			result.ProjectName = scope.ProjectName
+		result.Project = resolved.ID
+		result.ProjectID = resolved.ID
+		if strings.TrimSpace(result.ProjectName) == "" {
+			result.ProjectName = strings.TrimSpace(resolved.Name)
 		}
-		if result.BRDPageURL == "" && scope.BRDPageURL != "" {
-			result.BRDPageURL = scope.BRDPageURL
+		if result.ProjectName == "" {
+			result.ProjectName = resolved.ID
 		}
+		if result.BRDPageURL == "" && resolved.BRDPageURL != "" {
+			result.BRDPageURL = resolved.BRDPageURL
+		}
+		result.RoutedFrom = resolved.RoutedFrom
+		result.UsedLastProject = resolved.RoutedFrom == RouteLastProject
+		result.Message = formatDraftMessage(result)
+
+		// 仅全项目令牌在 submit_brd_draft 成功后更新上次推送项目偏好（尽力而为，不反悔已落账草稿）。
+		if scope.IsAllProjects() {
+			_ = s.Service.RecordLastProject(ctx, resolved.ID, result.ProjectName)
+		}
+
 		body, err := marshalMCPJSON(result)
 		if err != nil {
 			return nil, rpcFail(CodeInternalError, "序列化提交回执失败：%v", err)
@@ -921,8 +1481,8 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 
 	default:
 		// MCP 规定未知工具名按「参数不合法」处理（-32602），不是「方法不存在」。
-		return nil, rpcFail(CodeInvalidParams, "未知工具 %q；可用工具：%s、%s、%s、%s、%s",
-			p.Name, ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft, ToolGetBRDTemplate, ToolCheckBRDTemplate)
+		return nil, rpcFail(CodeInvalidParams, "未知工具 %q；可用工具：%s、%s、%s、%s、%s、%s",
+			p.Name, ToolListProjects, ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft, ToolGetBRDTemplate, ToolCheckBRDTemplate)
 	}
 }
 
@@ -949,7 +1509,7 @@ func marshalMCPJSON(v any) (string, error) {
 	return strings.TrimRight(buf.String(), "\n"), nil
 }
 
-func storeListPayload(project string, scope Scope, versions []VersionSummary) (string, error) {
+func storeListPayload(resolved ResolvedProject, versions []VersionSummary) (string, error) {
 	if versions == nil {
 		versions = []VersionSummary{}
 	}
@@ -957,6 +1517,8 @@ func storeListPayload(project string, scope Scope, versions []VersionSummary) (s
 		Project               string           `json:"project"`
 		ProjectID             string           `json:"projectId"`
 		ProjectName           string           `json:"projectName,omitempty"`
+		RoutedFrom            string           `json:"routedFrom,omitempty"`
+		UsedLastProject       bool             `json:"usedLastProject,omitempty"`
 		Versions              []VersionSummary `json:"versions"`
 		Current               string           `json:"current,omitempty"`
 		LatestVersion         string           `json:"latestVersion,omitempty"`
@@ -964,11 +1526,13 @@ func storeListPayload(project string, scope Scope, versions []VersionSummary) (s
 		LatestExternalVersion string           `json:"latestExternalVersion,omitempty"`
 		BRDPageURL            string           `json:"brdPageUrl,omitempty"`
 	}{
-		Project:     project,
-		ProjectID:   project,
-		ProjectName: scope.ProjectName,
-		Versions:    versions,
-		BRDPageURL:  scope.BRDPageURL,
+		Project:         resolved.ID,
+		ProjectID:       resolved.ID,
+		ProjectName:     resolved.Name,
+		RoutedFrom:      resolved.RoutedFrom,
+		UsedLastProject: resolved.RoutedFrom == RouteLastProject,
+		Versions:        versions,
+		BRDPageURL:      resolved.BRDPageURL,
 	}
 	if len(versions) > 0 {
 		latest := versions[len(versions)-1]
@@ -987,15 +1551,17 @@ func storeListPayload(project string, scope Scope, versions []VersionSummary) (s
 	return marshalMCPJSON(payload)
 }
 
-// ToolDefinitions 是五张工具名片的唯一来源：协议层 tools/list、文档与测试都读它。
+// ToolDefinitions 是六张工具名片的唯一来源：协议层 tools/list、文档与测试都读它。
 func ToolDefinitions() []map[string]any {
 	project := map[string]any{
-		"type":        "string",
-		"description": "可选：目标项目名称（锦程页面可见的项目名）或项目 id；留空自动使用当前连接器绑定的项目。若与绑定项目不一致，将拒绝操作以防误推。",
+		"type": "string",
+		"description": "可选：目标项目名称（锦程页面可见的项目名）或项目 id。" +
+			"平台级全项目令牌留空时自动沿用上次推送的项目（首次无记录将返回已有项目列表供选择）；" +
+			"存量单项目令牌留空自动使用绑定项目，跨项目返回 403。",
 	}
 	projectName := map[string]any{
 		"type":        "string",
-		"description": "可选：目标项目在锦程页面上可见的名称，用于防误推校验；留空自动使用当前连接器绑定的项目。",
+		"description": "可选：目标项目在锦程页面上可见的名称，语义同 project；若同时传 project 与 projectName 须指向同一项目。",
 	}
 	object := func(props map[string]any, required ...string) map[string]any {
 		req := required
@@ -1011,9 +1577,20 @@ func ToolDefinitions() []map[string]any {
 	}
 	return []map[string]any{
 		{
+			"name": ToolListProjects,
+			"description": "列出锦程中已有的活跃项目（不含已归档项目），返回项目名称、项目 id、所属工作空间、最近 BRD 版本及是否为本令牌上次推送项目。" +
+				"用于确认目标项目或切换推送目标；MCP 不支持自动新建项目，新项目请先在锦程工作台创建。",
+			"inputSchema": object(map[string]any{
+				"query": map[string]any{
+					"type":        "string",
+					"description": "可选：按项目名称、项目 id 或工作空间名称关键字筛选（忽略大小写与全半角标点）。",
+				},
+			}),
+		},
+		{
 			"name": ToolListBRDVersions,
-			"description": "列出当前连接器绑定项目的元信息（projectName、brdPageUrl、latestVersion、latestExternalId/Version）与 BRD 版本线摘要。" +
-				"支持无参调用，无需记忆项目 ID；只返回摘要，不返回正文。",
+			"description": "列出目标项目的元信息（projectName、brdPageUrl、latestVersion、latestExternalId/Version）与 BRD 版本线摘要。" +
+				"可按项目名/ID 查询或留空沿用上次推送项目；只返回摘要，不返回正文，且不会改变上次推送项目记录。",
 			"inputSchema": object(map[string]any{
 				"project":     project,
 				"projectName": projectName,
@@ -1021,7 +1598,7 @@ func ToolDefinitions() []map[string]any {
 		},
 		{
 			"name": ToolGetBRDVersion,
-			"description": "读取项目某一版 BRD 的正文 Markdown（project / projectName 留空自动使用绑定项目）。版本不存在或正文超过 1 MiB 时返回错误，不截断。",
+			"description": "读取项目某一版 BRD 的正文 Markdown（project / projectName 可传项目名或留空沿用上次项目/绑定项目）。版本不存在或正文超过 1 MiB 时返回错误，不截断。",
 			"inputSchema": object(map[string]any{
 				"project":     project,
 				"projectName": projectName,
@@ -1030,8 +1607,9 @@ func ToolDefinitions() []map[string]any {
 		},
 		{
 			"name": ToolSubmitBRDDraft,
-			"description": "把一份 BRD 正文作为一个**草稿版本**写进锦程（project / projectName 留空自动写入当前连接器绑定项目，也可传页面可见项目名做防误推校验；不自动确认，确认由人在锦程页面完成）。" +
-				"回执包含 projectName、version、templateCheck 摘要与 brdPageUrl。同时给出 externalId 与 externalVersion 时按「外部 id + 外部版本」幂等。",
+			"description": "把一份 BRD 正文作为一个**草稿版本**写进锦程已有项目（不自动新建项目；不自动确认，确认由人在锦程页面完成）。" +
+				"留空项目参数时：若本令牌已记住上次推送项目则自动沿用，首次无记录则返回已有项目列表引导选择；指定项目推送成功后更新上次推送项目记录。" +
+				"回执必含目标项目名称（projectName）、version、usedLastProject、templateCheck 摘要与 brdPageUrl。同时给出 externalId 与 externalVersion 时按「外部 id + 外部版本」幂等。",
 			"inputSchema": object(map[string]any{
 				"project":     project,
 				"projectName": projectName,

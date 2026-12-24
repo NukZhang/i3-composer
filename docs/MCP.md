@@ -1,15 +1,15 @@
-# 锦程侧 MCP 服务器（Gitee #IL367H）
+# 锦程侧 MCP 服务器（Gitee #IL367H / #IL5Q0M）
 
-本文是 MCP 接入的唯一口径：协议与传输选择、五个工具的语义、鉴权与幂等、
-WorkBuddy 侧的配置步骤、安全边界，以及**没做**的部分。
+本文是 MCP 接入的唯一口径：协议与传输选择、六个工具的语义、平台级全项目令牌与默认项目路由（A 方案）、
+鉴权与幂等、WorkBuddy 侧的配置步骤、安全边界，以及**没做**与演进预留的部分。
 
 配套代码：
 
-- `internal/mcp/mcp.go` —— 协议层（JSON-RPC 2.0、握手、工具名片、错误码）。只依赖一个 `Service` 接口，能单独测。
-- `internal/bff/mcp.go` —— 鉴权、令牌生命周期、五个工具的实现（复用既有 BRD 读写与模板校验路径）。
-- `internal/store/mcp_tokens.go` —— 令牌事实与投影（账本只落元数据，不含明文与摘要）。
-- `web/src/components/McpAccess.vue` + `web/src/mcpAccess.js` —— 配置页的「MCP 接入」区块与展示层纯函数。
-- `internal/bff/mcp_test.go`、`internal/mcp/mcp_test.go`、`web/test/mcpAccess.test.mjs` —— 单测。
+- `internal/mcp/mcp.go` —— 协议层（JSON-RPC 2.0、握手、六张工具名片、项目路由决策表、错误码）。只依赖一个 `Service` 接口，能单独测。
+- `internal/bff/mcp.go` —— 鉴权、平台级/存量单项目令牌生命周期、Dapr 偏好键（`lastProject`）与六个工具实现（复用既有项目与 BRD 读写及模板校验路径）。
+- `internal/store/mcp_tokens.go` —— 令牌事实与投影（账本只落元数据与掩码，不含明文与摘要；存量无 `scope` 事实零迁移归一化）。
+- `web/src/components/McpAccess.vue` + `web/src/mcpAccess.js` —— 配置页的「MCP 接入」平台级区块与展示层纯函数。
+- `internal/bff/mcp_test.go`、`internal/mcp/mcp_test.go`、`internal/store/mcp_tokens_test.go`、`web/test/mcpAccess.test.mjs`、`web/e2e/acceptance_mcp.cjs` —— 单测与验收脚本。
 
 ## 一、方向：客户机上的 WorkBuddy 连到服务器
 
@@ -40,10 +40,10 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 
 **为什么无状态、为什么不 SSE：**
 
-1. 五个工具都是「读一次 / 校验一次 / 写一次」的短请求，没有需要服务端主动推送的进度或长任务；
+1. 六个工具都是「读一次 / 校验一次 / 写一次」的短请求，没有需要服务端主动推送的进度或长任务；
    开 SSE 只是多一条长连接与断线重连的状态机，没有对应收益。
 2. 无状态意味着任一请求可以落到任一 BFF 副本，不需要为握手在 Redis 里再存一份会话状态。
-   握手之后的「会话」只剩令牌本身，令牌绑定项目，鉴权在 HTTP 层完成。
+   握手之后的「会话」只剩令牌本身（平台级全项目令牌在 Dapr 偏好键记录 `lastProject`，存量单项目令牌绑定单项目），鉴权在 HTTP 层完成。
 3. 不 SSE 也不影响迁就：需要流式的客户端（例如想收 progress notification 的）可以照常 POST，
    只是收不到流式事件——协议上这是合法的（响应就是一条 JSON）。
 
@@ -54,7 +54,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 | `initialize` | 返回 `protocolVersion`、`capabilities: { tools: {} }`、`serverInfo: { name: "jincheng", version }`、一段 `instructions` |
 | `notifications/initialized` | 通知：HTTP `204`，无响应体 |
 | `ping` | 回空 `result`，握手期客户端常调 |
-| `tools/list` | 五个工具的 `name` / `description` / `inputSchema` |
+| `tools/list` | 六个工具的 `name` / `description` / `inputSchema`（不提供 `create_project`） |
 | `tools/call` | 按 `name` 分发，返回 `{ content: [{type:"text", text}], isError? }` |
 
 其他通知（任意以 `notifications/` 开头的无 id 请求）一律 `204`，不回错误对象——
@@ -82,23 +82,72 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 `result: { content: [{type:"text", text:"…原因原文…"}], isError: true }`。
 这样客户端才能把这句话原样展示给用户——「版本 v9.9 不存在」和「请求不合协议」是两件事。
 
-## 三、五个工具
+## 三、六个工具与默认项目路由
+
+### `list_projects`
+
+入参：`{ "query": "可选：按项目名 / id / 工作空间名关键字筛选" }`
+
+返回 JSON 文本块（**仅列出已有活跃项目，不含已归档项目；不提供自动新建项目能力**）：
+
+```json
+{
+  "tokenScope": "all",
+  "lastProject": "p7e69",
+  "lastProjectName": "GinSpace（锦域）园区版",
+  "lastProjectValid": true,
+  "total": 2,
+  "matched": 2,
+  "projects": [
+    {
+      "id": "p7e69",
+      "name": "GinSpace（锦域）园区版",
+      "workspaceId": "w01",
+      "workspaceName": "智慧园区",
+      "latestBrdVersion": "v0.2",
+      "brdStatus": "draft",
+      "brdPageUrl": "https://i3.example.com/?view=brd&project=p7e69",
+      "isLastProject": true
+    }
+  ],
+  "note": "仅列出锦程已有活跃项目；MCP 不支持自动新建项目，如需新建请先在锦程工作台创建。"
+}
+```
+
+- 排序规则：`isLastProject=true` 排首位，其余按最近新建靠前排列（完全确定性）。
+- 存量单项目令牌调用 `list_projects` 仅返回其绑定的 1 个项目，不泄漏平台其他项目。
+
+### 默认项目路由（A 方案）与防误推边界
+
+`list_brd_versions` / `get_brd_version` / `submit_brd_draft` 的 `project` 与 `projectName` 均为可选：
+
+1. **首次无参调用（全项目令牌尚无 `lastProject`）**：返回 `isError: true` 的结构化引导 JSON（`code: "PROJECT_SELECTION_REQUIRED"` 或 `"NO_PROJECTS_AVAILABLE"`）并附带已有活跃项目列表，引导用户先选一次目标项目；**零落账**。
+2. **显式指定项目（ID / 项目全名 / 合理简称）**：按「精确 ID → 归一化精确名 → 结构化防误推简称」匹配。全字母 hex ID 形态（如 `pface`）严禁走名称模糊匹配；命中多个项目返回 `AMBIGUOUS_PROJECT` 候选列表；命中已归档项目返回 `PROJECT_ARCHIVED`；0 命中返回 `PROJECT_NOT_FOUND`（明示不支持自动新建项目）。`project` 与 `projectName` 指向不同项目返回 JSON-RPC `-32602`。
+3. **后续无参调用（A 方案）**：直接自动沿用本令牌上次推送成功的 `lastProject`（`routedFrom: "last_project"`、`usedLastProject: true`）。若 `lastProject` 已被归档或失效，返回 `LAST_PROJECT_UNAVAILABLE` 并附活跃项目列表引导重选，**绝不盲推到其他项目**。
+4. **只读不篡改偏好**：仅 `submit_brd_draft` 成功（含幂等命中）更新 `lastProject`；`list_projects` / `list_brd_versions` / `get_brd_version` 严禁修改 `lastProject`。
+5. **存量单项目令牌**：留空使用绑定项目；跨项目或名称不匹配维持 HTTP `403` / `-32002`。
 
 ### `list_brd_versions`
 
-入参：`{ "project": "p1" }`
+入参：`{ "project": "可选：项目名称或项目 id", "projectName": "可选：页面可见项目名称" }`
 
 返回一个 JSON 文本块（**只有摘要，不含正文**）：
 
 ```json
 {
   "project": "p1",
+  "projectId": "p1",
+  "projectName": "悦府智慧物业",
+  "routedFrom": "last_project",
+  "usedLastProject": true,
   "versions": [
     { "version": "v0.1", "status": "superseded", "source": "手动编辑", "by": "PA", "at": "12-16 10:00", "words": 812 },
     { "version": "v0.2", "status": "draft", "source": "WorkBuddy", "by": "WorkBuddy · mt3fa2…", "at": "12-16 10:31", "words": 903,
       "confirmedBy": "", "confirmedAt": "" }
   ],
-  "current": "v0.2"
+  "current": "v0.2",
+  "latestVersion": "v0.2",
+  "brdPageUrl": "https://i3.example.com/?view=brd&project=p1"
 }
 ```
 
@@ -106,7 +155,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 
 ### `get_brd_version`
 
-入参：`{ "project": "p1", "version": "v0.2" }`
+入参：`{ "project": "可选", "projectName": "可选", "version": "v0.2" }`
 
 返回该版正文 Markdown（纯文本块，不做任何包装）。
 
@@ -120,7 +169,8 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 
 ```json
 {
-  "project": "p1",
+  "project": "可选：项目名称或项目 id",
+  "projectName": "可选：页面可见项目名称",
   "text": "# 需求说明书\n\n…",
   "note": "可选：保存说明",
   "externalId": "可选：外部文档 id",
@@ -129,16 +179,21 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 }
 ```
 
-落到 BRD 的**一版草稿**，回执：
+落到 BRD 的**一版草稿**，回执必显目标项目名称（`projectName`）、路由来源（`routedFrom` / `usedLastProject`）、版本号、模板体检摘要与 `brdPageUrl`：
 
 ```json
 {
   "project": "p1",
+  "projectId": "p1",
+  "projectName": "悦府智慧物业",
+  "routedFrom": "last_project",
+  "usedLastProject": true,
   "version": "v0.3",
   "unchanged": false,
   "source": "WorkBuddy",
   "external": { "source": "mcp", "id": "wb-doc-1", "version": "7", "readAt": "12-16 10:40" },
-  "message": "已新增草稿 v0.3（未确认；确认请在锦程页面完成）"
+  "brdPageUrl": "https://i3.example.com/?view=brd&project=p1",
+  "message": "已自动沿用上次推送的项目「悦府智慧物业」：新增 BRD 草稿 v0.3（未确认；确认请在锦程页面完成）。如需推送到其他项目，下次请指定项目名称。"
 }
 ```
 
@@ -220,11 +275,12 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 
 ### 令牌
 
-- 每个「MCP 连接」一把长期令牌：`i3mcp_` + 32 字节随机数的 base64url。前缀只给人看，不是安全性的一部分。
-- **服务端只存 SHA-256 摘要**，写进 Dapr 状态存储（两格：`i3-mcp-token-d-<hex>` 反查格、
-  `i3-mcp-token-i-<id>` 指针格），**不进账本**。
-- 账本（`integrations`）只落：`id`、绑定项目 `proj`、掩码 `mask`（头尾各 4 位）、创建人、时间、吊销状态。
-  连摘要也不进账本：账本可导出、可审计，把「用来验凭据的那份值」放进去等于给离线爆破留对照物。
+- 默认签发**平台级全项目令牌**（`scope="all"`，1 人 1 把覆盖所有已有活跃项目），同时向下兼容存量单项目令牌（`scope="project"`）：`i3mcp_` + 32 字节随机数的 base64url。前缀只给人看，不是安全性的一部分。
+- **服务端只存 SHA-256 摘要**，写进 Dapr 状态存储（三格，均带 `LEDGER_PREFIX` 隔离）：
+  - `i3-mcp-token-d-<hex>` 反查格（`{id, scope, proj}`）；
+  - `i3-mcp-token-i-<id>` 指针格（`{digest, scope, proj}`，轮换走 ETag CAS 更新）；
+  - `i3-mcp-token-pref-<id>` 路由偏好格（`{lastProject, lastProjectName, lastPushedAt, lastUnitsByProject}`，仅全项目令牌在 `submit_brd_draft` 成功后走 ETag CAS 更新，不写进 `integrations` 账本，轮换保留，吊销清理）。
+- 账本（`integrations`）只落：`id`、`scope`、`proj`（单项目时）、`label`（可选备注，≤40 字）、掩码 `mask`（头尾各 4 位）、创建人、时间、吊销状态，并预留 `allowedProjects` / `ownerId` / `capabilities` 字段支撑未来多项目白名单与企业用户权限演进。存量账本与 Redis 索引缺 `scope` 时自动按 `proj != ""` 归一化，零迁移兼容。
 - 明文只出现在**生成（或轮换）那一次**的响应里，之后接口与页面只有掩码。
 
 ### 请求与判定
@@ -234,9 +290,8 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 1. 头缺失 / 格式不对 / 令牌为空 → **401**。
 2. 摘要反查格不存在 → **401**（写错、已轮换、已吊销，或者索引被清理过）。
 3. 指针格里的摘要与本次令牌不一致 → **401**（轮换过的旧令牌立即失效，不依赖删除是否成功）。
-4. 账本登记不存在 / 已吊销 / 索引与登记的项目不一致 → **401**（吊销以账本事实为准）。
-5. 工具参数里的 `project` 与令牌绑定的项目不一致 → **403**（跨项目不是「参数写错了」）；
-   `project` 留空时按令牌的项目。
+4. 账本登记不存在 / 已吊销 / 索引与登记的范围或项目不一致 → **401**（吊销以账本事实为准）。
+5. 存量单项目令牌访问其他项目、或未来白名单外项目 → **403**（`-32002`）；全项目令牌走默认项目路由决策表。
 
 401 与 403 的响应体仍是 JSON-RPC 错误对象，客户端一眼能看出「是令牌的问题」。
 
@@ -244,19 +299,19 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 
 | 动作 | 接口 | 权限 |
 |---|---|---|
-| 读列表 | `GET /api/integrations/mcp?proj=<项目>` | 签名会话 + PA / SA |
-| 生成 | `POST /api/integrations/mcp/tokens` `{project}` | 签名会话 + `config` + SA |
-| 轮换 | `POST /api/integrations/mcp/tokens` `{project, tokenId}` | 同上 |
-| 吊销 | `DELETE /api/integrations/mcp/tokens/{id}?proj=<项目>` | 同上 |
+| 读列表 | `GET /api/integrations/mcp`（可选 `?proj=<项目>` 保留兼容过滤） | 签名会话 + PA / SA |
+| 生成 | `POST /api/integrations/mcp/tokens` `{scope?, label?, project?}`（默认 `scope="all"`；仅传 `project` 兼容签发单项目） | 签名会话 + `config` + SA |
+| 轮换 | `POST /api/integrations/mcp/tokens` `{tokenId, label?}` | 同上 |
+| 吊销 | `DELETE /api/integrations/mcp/tokens/{id}`（可选 `?proj=<项目>` 保留兼容核对） | 同上 |
 
-- 轮换：同一个 `id` 换新值——新摘要写进反查格与指针格、旧反查格尽力删除，
-  落一条新的 `mcp.token.issued`（投影只显示当前掩码）。旧令牌**立即**失效。
-- 吊销：先落 `mcp.token.revoked` 事实（权威），再删索引格（清理）。重复吊销幂等，返回当前状态。
+- 轮换：同一个 `id` 换新值——新摘要写进反查格、指针格走 ETag CAS 更新、旧反查格尽力删除，
+  落一条新的 `mcp.token.issued`（投影只显示当前掩码并保留原作用域与备注）。旧令牌**立即**失效，且**保留 `lastProject` 偏好**。
+- 吊销：先落 `mcp.token.revoked` 事实（权威），再删索引格与偏好格（清理）。重复吊销幂等，返回当前状态。
 - 已吊销的令牌不能轮换（400），只能新生成一把。
 
 ## 六、WorkBuddy 侧配置步骤
 
-1. 在锦程「配置 · MCP 接入」里选好项目 → 「生成 MCP 访问令牌」→ 复制明文（只显示这一次）。
+1. 在锦程「配置 · MCP 接入」直接输入可选备注（如 `张三 · MacBook`，无需先选项目）→ 点击「生成 MCP 访问令牌」→ 复制明文（只显示这一次）。
 2. 在客户机上编辑 `~/.workbuddy/mcp.json`（WorkBuddy 桌面端「连接器 → 自定义连接器 → 添加 MCP」实际读取路径，无前导点；项目级或插件级才使用 `.mcp.json`），在 `mcpServers` 里加：
 
 ```json
@@ -278,8 +333,8 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
    - 配的是 `example.com` / `example.org` / `localhost` / `127.0.0.1` / `::1` 这类示例或本机地址：
      值照实显示（那是部署方配的，页面不自己换），旁边另标「示例 / 本机地址」并说明不能直接给客户机用。
    - **未配置 `I3_PUBLIC_URL`：显示「未配置对外地址」并点名这个环境变量**，不编一个地址出来。
-4. 重启 WorkBuddy（或重连 MCP）；首次接入该自定义 MCP 连接器时，进入 WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」界面点击「信任」确认启用，它会在握手时调 `initialize` → `notifications/initialized` → `tools/list` 并载入 5 个工具。
-5. 之后客户机上的 AI 即可读写该项目 BRD：获取模板、模板体检、列版本、取正文、提交草稿。
+4. 重启 WorkBuddy（或重连 MCP）；首次接入该自定义 MCP 连接器时，进入 WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」界面点击「信任」确认启用，它会在握手时调 `initialize` → `notifications/initialized` → `tools/list` 并载入 6 个工具。
+5. 之后客户机上的 AI 即可通过同一把令牌向锦程任意已有项目推送 BRD：首次未指定项目会先列出已有项目供选择，推送成功后自动记住并沿用，每次回执都会醒目展示目标项目名称。
 
 网络要求：客户机能出站访问服务器的 MCP 端点。若中间有反向代理，注意 `/mcp` 必须允许 POST 与
 `Authorization` 头，且不要缓冲长响应（本实现响应很短，一般无需调整）。
@@ -287,23 +342,21 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 ## 七、安全边界
 
 - 令牌只存摘要；账本与接口回执里都搜不到明文与摘要（单测断言）。
-- 令牌绑定项目：一个令牌只对签发它的项目生效，跨项目 403。
+- 权限边界清晰：默认全项目令牌仅允许操作已有活跃项目（禁止自动新建项目，禁止写入已归档项目）；存量单项目令牌严格锁定原项目，跨项目 403 且 `list_projects` 不泄漏他项。
 - 可吊销、可轮换：吊销与轮换立即生效（鉴权同时核对指针格与账本吊销状态）。
-- 401/403 与所有参数错误都不落事实：一次没通过的调用不是一次调用。
+- 401/403 与所有参数/引导错误都不落事实：一次没通过的调用不是一次调用；只读工具严禁篡改 `lastProject`。
 - 令牌管理是平台配置（SA），与会拿凭据去连外部地址的连接器登记同一口径。
 - 工具只落草稿，不自动确认；确认仍需人在锦程页面完成（`brd.confirmed` 只由确认路径写）。
 - 未做速率限制与审计计数的独立账本：MCP 写入会以 `WorkBuddy · <令牌 id>` 为 actor 落进 `units` 账本，
   可按 actor 过滤出「哪些版本来自 MCP」。
 
-## 八、没做的部分
+## 八、没做的部分与演进预留
 
+- **本期仅支持项目级 BRD，暂不含单元级 PRD / AD / AT**：已为后续在同一把令牌上增量扩展 `list_units` 及 PRD/AD/AT 草稿推送预留了 `ResolvedProject`、`Capabilities` 与 `LastUnitsByProject` 演进位。
+- **不做自动新建项目（无 `create_project`）**：坚持先在锦程工作台建好项目再推送。
 - **不做 SSE 流式响应**：一次 POST 一个 JSON 响应。需要 progress notification 的客户端收不到流式事件。
 - **不做 OAuth 授权码流程**：只有长期 Bearer 令牌（人在配置页签发）。没有动态客户端注册、
   没有 `WWW-Authenticate` 引导的授权发现。
-- **不做多租户隔离**：令牌绑项目，不绑租户；同一部署内的项目共用一套账本与一套令牌索引。
-  多租户需要独立的账本前缀与凭据域，不在本单范围。
+- **不做多租户隔离与个人 SSO 绑定**：已在令牌模型预留 `ownerId` / `allowedProjects` 字段，待企业账号体系落地后对接。
 - **不做 JSON-RPC 批量请求**；不做 `resources/*`、`prompts/*`、`sampling`。
 - **不做客户端程序分发**：本单的前提就是客户机不需要装任何额外程序。
-- **未与真实 WorkBuddy 联调**：协议与鉴权按 WorkBuddy 应用包内的 schema 与 MCP 规范实现，
-  单测与验收用的是模拟 MCP 客户端（HTTP 直连）。真机联调需要客户的 WorkBuddy 版本与网络环境，
-  仓库里没有该凭据，也不假装已经接通。

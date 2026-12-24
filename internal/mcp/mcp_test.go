@@ -14,19 +14,59 @@ import (
 // 工具语义（落草稿、幂等、鉴权）在 internal/bff/mcp_test.go 里对真实 HTTP 验证。
 
 type fakeService struct {
-	versions    []VersionSummary
-	text        VersionText
-	listErr     error
-	getErr      error
-	submit      func(in DraftInput) (DraftResult, error)
-	got         DraftInput
-	templateDoc TemplateDoc
-	templateErr error
-	gotProjName string
-	checkReport any
-	checkErr    error
-	gotCheckTxt string
-	gotCheckFil string
+	projects          []ProjectSummary
+	archived          []ProjectSummary
+	listProjectsErr   error
+	recordedLastID    string
+	recordedLastName  string
+	recordLastCalls   int
+	versions          []VersionSummary
+	text              VersionText
+	listErr           error
+	getErr            error
+	submit            func(in DraftInput) (DraftResult, error)
+	got               DraftInput
+	templateDoc       TemplateDoc
+	templateErr       error
+	gotProjName       string
+	checkReport       any
+	checkErr          error
+	gotCheckTxt       string
+	gotCheckFil       string
+	disableDefaultPrj bool
+}
+
+func (f *fakeService) ListProjects(context.Context, string) ([]ProjectSummary, error) {
+	if f.listProjectsErr != nil {
+		return nil, f.listProjectsErr
+	}
+	if f.projects != nil || f.disableDefaultPrj {
+		return f.projects, nil
+	}
+	return []ProjectSummary{{ID: "p1", Name: "默认测试项目", BRDPageURL: "/?view=brd&project=p1"}}, nil
+}
+
+func (f *fakeService) LookupProject(_ context.Context, idOrName string) (ProjectLookup, error) {
+	idOrName = strings.TrimSpace(idOrName)
+	for _, p := range f.archived {
+		if p.ID == idOrName || compactProjectLabel(normalizeProjectLabel(p.Name)) == compactProjectLabel(normalizeProjectLabel(idOrName)) || projectNameMatches(idOrName, p.Name) {
+			return ProjectLookup{Found: true, Archived: true, Project: p}, nil
+		}
+	}
+	list, _ := f.ListProjects(context.Background(), "")
+	for _, p := range list {
+		if p.ID == idOrName {
+			return ProjectLookup{Found: true, Archived: false, Project: p}, nil
+		}
+	}
+	return ProjectLookup{}, nil
+}
+
+func (f *fakeService) RecordLastProject(_ context.Context, projectID, projectName string) error {
+	f.recordedLastID = projectID
+	f.recordedLastName = projectName
+	f.recordLastCalls++
+	return nil
 }
 
 func (f *fakeService) ListBRDVersions(context.Context, string) ([]VersionSummary, error) {
@@ -188,13 +228,16 @@ func TestToolsListShape(t *testing.T) {
 			t.Fatalf("%s 的 inputSchema 缺 required", name)
 		}
 	}
-	for _, want := range []string{ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft, ToolGetBRDTemplate, ToolCheckBRDTemplate} {
+	for _, want := range []string{ToolListProjects, ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft, ToolGetBRDTemplate, ToolCheckBRDTemplate} {
 		if !names[want] {
 			t.Fatalf("tools/list 缺 %s：%v", want, names)
 		}
 	}
-	if len(tools) != 5 {
-		t.Fatalf("应有 5 个工具，实际 %d", len(tools))
+	if len(tools) != 6 {
+		t.Fatalf("应有 6 个工具，实际 %d", len(tools))
+	}
+	if names["create_project"] {
+		t.Fatal("MCP 严禁暴露 create_project")
 	}
 }
 
@@ -236,7 +279,6 @@ func TestInvalidParams(t *testing.T) {
 		{"get 缺 version", map[string]any{"name": ToolGetBRDVersion, "arguments": map[string]any{"project": "p1"}}},
 		{"submit 缺 text", map[string]any{"name": ToolSubmitBRDDraft, "arguments": map[string]any{"project": "p1"}}},
 		{"check 缺 text", map[string]any{"name": ToolCheckBRDTemplate, "arguments": map[string]any{"file": "a.md"}}},
-		{"list 缺 project 且令牌不绑项目", map[string]any{"name": ToolListBRDVersions, "arguments": map[string]any{}}},
 		{"只给了 externalId", map[string]any{"name": ToolSubmitBRDDraft, "arguments": map[string]any{"project": "p1", "text": "# x", "externalId": "a"}}},
 		{"arguments 不是对象", map[string]any{"name": ToolListBRDVersions, "arguments": "p1"}},
 		{"tools/call 缺 name", map[string]any{"arguments": map[string]any{}}},
@@ -646,5 +688,200 @@ func TestUnboundScopeConflictAndMCPExternalPriority(t *testing.T) {
 	}
 	if _, hasID := listOnlyOther["latestExternalId"]; hasID {
 		t.Fatalf("仅存在非 mcp 来源时不应返回 latestExternalId：%v", listOnlyOther)
+	}
+}
+
+func TestPlatformTokenRoutingAndListProjects(t *testing.T) {
+	svc := &fakeService{
+		projects: []ProjectSummary{
+			{ID: "p-a", Name: "GinSpace（锦域）园区版", WorkspaceName: "智慧园区", LatestBRDVersion: "v0.2", BRDPageURL: "https://i3.example.com/?view=brd&project=p-a"},
+			{ID: "p-b", Name: "供应链协同平台", WorkspaceName: "企业服务", BRDPageURL: "https://i3.example.com/?view=brd&project=p-b"},
+			{ID: "p-dup1", Name: "智慧园区管理平台", WorkspaceName: "华东区", BRDPageURL: "https://i3.example.com/?view=brd&project=p-dup1"},
+			{ID: "p-dup2", Name: "智慧园区管理平台", WorkspaceName: "华南区", BRDPageURL: "https://i3.example.com/?view=brd&project=p-dup2"},
+		},
+		archived: []ProjectSummary{
+			{ID: "p-arch", Name: "已归档老项目"},
+		},
+		versions: []VersionSummary{{V: "v0.1", St: "draft", Words: 20}},
+		text:     VersionText{V: "v0.1", St: "draft", Text: "# 正文"},
+	}
+	s := newServer(svc)
+	allScope := Scope{TokenID: "mt-all", Mode: ScopeAll}
+
+	// 1) list_projects：全项目令牌可见全部 4 个，支持 query 筛选；有 lastProject 时置顶。
+	rec, out := call(t, s, 1, MethodToolsCall, map[string]any{
+		"name": ToolListProjects, "arguments": map[string]any{},
+	}, Scope{TokenID: "mt-all", Mode: ScopeAll, LastProject: "p-b"})
+	if rec.Code != http.StatusOK || out["error"] != nil {
+		t.Fatalf("list_projects 应成功：%d %v", rec.Code, out)
+	}
+	txt := out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var lp struct {
+		TokenScope       string           `json:"tokenScope"`
+		LastProject      string           `json:"lastProject"`
+		LastProjectValid bool             `json:"lastProjectValid"`
+		Total            int              `json:"total"`
+		Projects         []ProjectSummary `json:"projects"`
+	}
+	if err := json.Unmarshal([]byte(txt), &lp); err != nil {
+		t.Fatal(err)
+	}
+	if lp.TokenScope != ScopeAll || lp.Total != 4 || !lp.LastProjectValid || lp.Projects[0].ID != "p-b" || !lp.Projects[0].IsLastProject {
+		t.Fatalf("list_projects 置顶或元数据不对：%+v", lp)
+	}
+
+	// query 筛选。
+	_, out = call(t, s, 2, MethodToolsCall, map[string]any{
+		"name": ToolListProjects, "arguments": map[string]any{"query": "供应链"},
+	}, allScope)
+	txt = out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var lpQ struct {
+		Total    int              `json:"total"`
+		Matched  int              `json:"matched"`
+		Projects []ProjectSummary `json:"projects"`
+	}
+	if err := json.Unmarshal([]byte(txt), &lpQ); err != nil {
+		t.Fatal(err)
+	}
+	if lpQ.Total != 4 || lpQ.Matched != 1 || lpQ.Projects[0].ID != "p-b" {
+		t.Fatalf("list_projects query 筛选不对：%+v", lpQ)
+	}
+
+	// 存量单项目令牌调用 list_projects：只返回绑定项目，绝不泄漏其他项目。
+	_, out = call(t, s, 3, MethodToolsCall, map[string]any{
+		"name": ToolListProjects, "arguments": map[string]any{},
+	}, Scope{TokenID: "mt-leg", Mode: ScopeProject, Project: "p-a", ProjectName: "GinSpace（锦域）园区版"})
+	txt = out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if strings.Contains(txt, "供应链协同平台") || !strings.Contains(txt, "p-a") {
+		t.Fatalf("单项目令牌 list_projects 泄漏了其他项目：%s", txt)
+	}
+
+	// 2) 首次无参推送 → PROJECT_SELECTION_REQUIRED + 已有项目列表，且不落账。
+	svc.got = DraftInput{}
+	_, out = call(t, s, 4, MethodToolsCall, map[string]any{
+		"name": ToolSubmitBRDDraft, "arguments": map[string]any{"text": "# 初稿"},
+	}, allScope)
+	res := out["result"].(map[string]any)
+	if res["isError"] != true {
+		t.Fatalf("首次无参应返回引导错误：%v", res)
+	}
+	txt = res["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(txt, ErrCodeProjectSelectionRequired) || !strings.Contains(txt, "供应链协同平台") || svc.got.Text != "" {
+		t.Fatalf("首次无参引导应含项目列表且不调用提交：%s", txt)
+	}
+
+	// 3) 显式简称推送成功 → 必显项目名称、routedFrom=explicit、触发 RecordLastProject。
+	svc.recordLastCalls = 0
+	_, out = call(t, s, 5, MethodToolsCall, map[string]any{
+		"name": ToolSubmitBRDDraft, "arguments": map[string]any{"project": "GinSpace 园区版", "text": "# 园区 BRD"},
+	}, allScope)
+	txt = out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var dr DraftResult
+	if err := json.Unmarshal([]byte(txt), &dr); err != nil {
+		t.Fatal(err)
+	}
+	if dr.Project != "p-a" || dr.ProjectName != "GinSpace（锦域）园区版" || dr.RoutedFrom != RouteExplicit || dr.UsedLastProject {
+		t.Fatalf("显式推送回执不对：%+v", dr)
+	}
+	if !strings.Contains(dr.Message, "GinSpace（锦域）园区版") || svc.recordedLastID != "p-a" || svc.recordLastCalls != 1 {
+		t.Fatalf("回执须含项目名且更新 lastProject：msg=%q last=%s calls=%d", dr.Message, svc.recordedLastID, svc.recordLastCalls)
+	}
+
+	// 4) 后续无参推送（A 方案）→ 自动沿用 lastProject，回执标 usedLastProject=true 且醒目显项目名。
+	withLast := Scope{TokenID: "mt-all", Mode: ScopeAll, LastProject: "p-a", LastProjectName: "GinSpace（锦域）园区版"}
+	_, out = call(t, s, 6, MethodToolsCall, map[string]any{
+		"name": ToolSubmitBRDDraft, "arguments": map[string]any{"text": "# 二稿"},
+	}, withLast)
+	txt = out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if err := json.Unmarshal([]byte(txt), &dr); err != nil {
+		t.Fatal(err)
+	}
+	if dr.Project != "p-a" || dr.RoutedFrom != RouteLastProject || !dr.UsedLastProject || !strings.Contains(dr.Message, "沿用上次推送的项目「GinSpace（锦域）园区版」") {
+		t.Fatalf("沿用 lastProject 回执不对：%+v", dr)
+	}
+
+	// 5) 只读调用其他项目（list_brd_versions / get_brd_version）绝不修改 lastProject。
+	callsBeforeRead := svc.recordLastCalls
+	_, out = call(t, s, 7, MethodToolsCall, map[string]any{
+		"name": ToolListBRDVersions, "arguments": map[string]any{"project": "供应链协同平台"},
+	}, withLast)
+	if out["result"].(map[string]any)["isError"] == true {
+		t.Fatalf("只读 list_brd_versions 应成功：%v", out)
+	}
+	_, out = call(t, s, 8, MethodToolsCall, map[string]any{
+		"name": ToolGetBRDVersion, "arguments": map[string]any{"project": "供应链协同平台", "version": "v0.1"},
+	}, withLast)
+	if out["result"].(map[string]any)["isError"] == true {
+		t.Fatalf("只读 get_brd_version 应成功：%v", out)
+	}
+	if svc.recordLastCalls != callsBeforeRead {
+		t.Fatalf("只读工具不得修改 lastProject：before=%d after=%d", callsBeforeRead, svc.recordLastCalls)
+	}
+
+	// 6) 多命中歧义 → AMBIGUOUS_PROJECT，零落写。
+	svc.got = DraftInput{}
+	_, out = call(t, s, 9, MethodToolsCall, map[string]any{
+		"name": ToolSubmitBRDDraft, "arguments": map[string]any{"project": "智慧园区管理平台", "text": "# 歧义"},
+	}, withLast)
+	txt = out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if out["result"].(map[string]any)["isError"] != true || !strings.Contains(txt, ErrCodeAmbiguousProject) || !strings.Contains(txt, "华东区") || !strings.Contains(txt, "华南区") || svc.got.Text != "" {
+		t.Fatalf("多命中应返回 AMBIGUOUS_PROJECT 且零落写：%s", txt)
+	}
+
+	// 7) 0 命中（含全字母 hex ID pface）→ PROJECT_NOT_FOUND，严禁自动新建项目。
+	_, out = call(t, s, 10, MethodToolsCall, map[string]any{
+		"name": ToolSubmitBRDDraft, "arguments": map[string]any{"project": "pface", "text": "# 不存在"},
+	}, withLast)
+	txt = out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if out["result"].(map[string]any)["isError"] != true || !strings.Contains(txt, ErrCodeProjectNotFound) || !strings.Contains(txt, "不支持自动新建项目") {
+		t.Fatalf("不存在项目应返回 PROJECT_NOT_FOUND：%s", txt)
+	}
+
+	// 8) 显式指定已归档项目 → PROJECT_ARCHIVED。
+	_, out = call(t, s, 11, MethodToolsCall, map[string]any{
+		"name": ToolSubmitBRDDraft, "arguments": map[string]any{"project": "p-arch", "text": "# 归档"},
+	}, withLast)
+	txt = out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if out["result"].(map[string]any)["isError"] != true || !strings.Contains(txt, ErrCodeProjectArchived) {
+		t.Fatalf("已归档项目应返回 PROJECT_ARCHIVED：%s", txt)
+	}
+
+	// 9) lastProject 已归档/失效时无参推送 → LAST_PROJECT_UNAVAILABLE，绝不盲推。
+	svc.got = DraftInput{}
+	staleLast := Scope{TokenID: "mt-all", Mode: ScopeAll, LastProject: "p-arch", LastProjectName: "已归档老项目"}
+	_, out = call(t, s, 12, MethodToolsCall, map[string]any{
+		"name": ToolSubmitBRDDraft, "arguments": map[string]any{"text": "# 失效沿用"},
+	}, staleLast)
+	txt = out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if out["result"].(map[string]any)["isError"] != true || !strings.Contains(txt, ErrCodeLastProjectUnavailable) || !strings.Contains(txt, "已归档老项目") || svc.got.Text != "" {
+		t.Fatalf("失效 lastProject 应返回 LAST_PROJECT_UNAVAILABLE 且零落写：%s", txt)
+	}
+
+	// 10) project 与 projectName 指向不同项目 → -32602。
+	_, out = call(t, s, 13, MethodToolsCall, map[string]any{
+		"name": ToolSubmitBRDDraft, "arguments": map[string]any{"project": "p-a", "projectName": "供应链协同平台", "text": "# 冲突"},
+	}, withLast)
+	if code := errCode(t, out); code != CodeInvalidParams {
+		t.Fatalf("project 与 projectName 指向不同项目应返回 -32602，实际 %d (%v)", code, out)
+	}
+
+	// 11) 未来 AllowedProjects 白名单拦截 → 403 / -32002。
+	wlScope := Scope{TokenID: "mt-wl", Mode: ScopeAll, AllowedProjects: []string{"p-a"}}
+	rec, out = call(t, s, 14, MethodToolsCall, map[string]any{
+		"name": ToolSubmitBRDDraft, "arguments": map[string]any{"project": "p-b", "text": "# 越白名单"},
+	}, wlScope)
+	if rec.Code != http.StatusForbidden || errCode(t, out) != CodeForbidden {
+		t.Fatalf("白名单外项目应返回 403 / -32002，实际 %d %v", rec.Code, out)
+	}
+
+	// 12) 无活跃项目时首次无参 → NO_PROJECTS_AVAILABLE。
+	emptySvc := &fakeService{disableDefaultPrj: true}
+	emptySrv := newServer(emptySvc)
+	_, out = call(t, emptySrv, 15, MethodToolsCall, map[string]any{
+		"name": ToolSubmitBRDDraft, "arguments": map[string]any{"text": "# 空平台"},
+	}, allScope)
+	txt = out["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if out["result"].(map[string]any)["isError"] != true || !strings.Contains(txt, ErrCodeNoProjectsAvailable) {
+		t.Fatalf("无活跃项目应返回 NO_PROJECTS_AVAILABLE：%s", txt)
 	}
 }

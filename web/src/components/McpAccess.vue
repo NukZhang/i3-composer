@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
-import { S, currentProject, toast } from '../store.js';
+import { S, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import {
@@ -10,25 +10,28 @@ import {
   canReadTokens,
   configSnippet,
   endpointState,
+  tokenLastProjectState,
   tokenPlainOnce,
   tokenRowState,
+  tokenScopeState,
 } from '../mcpAccess.js';
 
-// MCP 接入（Gitee #IL367H）：WorkBuddy 在客户机上作为 MCP 客户端**出站**连到锦程。
+// MCP 接入（Gitee #IL367H / #IL5Q0M）：WorkBuddy 在客户机上作为 MCP 客户端**出站**连到锦程。
 //
-// 三条口径写在页面上，不是写在注释里：
+// 四条口径写在页面上，不是写在注释里：
 //   1. 方向是客户的 WorkBuddy 连过来，服务器不读客户机文件、不需要入向端口；
-//   2. 令牌明文只在生成/轮换那一次显示，之后只有掩码；
-//   3. 没配 I3_PUBLIC_URL 就写「未配置对外地址」并点名环境变量，不编一个地址。
+//   2. 默认签发平台级全项目令牌（无需先选项目，1 人 1 把覆盖全部已有项目，兼容存量单项目令牌）；
+//   3. 令牌明文只在生成/轮换那一次显示，之后只有掩码；
+//   4. 没配 I3_PUBLIC_URL 就写「未配置对外地址」并点名环境变量，不编一个地址。
 const canRead = computed(() => canReadTokens({ signed: S.roleSigned, role: S.role }));
 const canManage = computed(() => canManageTokens({ signed: S.roleSigned, role: S.role, acts: S.acts }));
 
-const proj = computed(() => currentProject());
 const info = ref(null);
 const loading = ref(false);
 const error = ref('');
 const issuing = ref(false);
 const revoking = ref('');
+const newLabel = ref('');
 const plain = ref(null); // 生成/轮换后那一次的明文，只活在这个组件里
 
 const endpoint = computed(() => endpointState(info.value || {}));
@@ -44,14 +47,14 @@ const snippet = computed(() =>
 );
 
 async function load() {
-  if (!canRead.value || !proj.value) {
+  if (!canRead.value) {
     info.value = null;
     return;
   }
   loading.value = true;
   error.value = '';
   try {
-    info.value = await api.mcpAccess(proj.value.id);
+    info.value = await api.mcpAccess();
   } catch (e) {
     error.value = e.message;
   } finally {
@@ -60,14 +63,16 @@ async function load() {
 }
 
 async function issue(tokenId) {
-  if (!canManage.value || !proj.value || issuing.value) return;
+  if (!canManage.value || issuing.value) return;
   issuing.value = true;
   plain.value = null;
   try {
-    const body = { project: proj.value.id };
-    if (tokenId) body.tokenId = tokenId;
+    const body = tokenId
+      ? { tokenId }
+      : { scope: 'all', label: newLabel.value.trim() };
     const j = await api.issueMCPToken(body);
     plain.value = tokenPlainOnce(j);
+    if (!tokenId) newLabel.value = '';
     toast(j.rotated ? '已轮换：旧令牌立即失效，新令牌只显示这一次' : '令牌只显示这一次，收起后只剩掩码', 'ok');
     await load();
   } catch (e) {
@@ -79,10 +84,11 @@ async function issue(tokenId) {
 
 async function revoke(row) {
   if (!canManage.value || revoking.value) return;
-  if (!window.confirm('吊销令牌「' + row.mask + '」？吊销后该客户机立即连不上，需重新生成并更新 ~/.workbuddy/mcp.json。')) return;
+  const labelPart = row.label ? `（${row.label}）` : '';
+  if (!window.confirm('吊销令牌「' + row.mask + '」' + labelPart + '？吊销后该客户机立即连不上，需重新生成并更新 ~/.workbuddy/mcp.json。')) return;
   revoking.value = row.id;
   try {
-    await api.revokeMCPToken(row.id, proj.value.id);
+    await api.revokeMCPToken(row.id);
     toast('已吊销', 'ok');
     if (plain.value) plain.value = null;
     await load();
@@ -102,20 +108,19 @@ async function copy(text) {
   }
 }
 
-watch([canRead, () => (proj.value ? proj.value.id : '')], load, { immediate: true });
+watch(canRead, load, { immediate: true });
 </script>
 
 <template>
   <div v-if="canRead" class="card" data-mcp-card>
     <div class="ch">
       <span v-html="icon('plug')" /><h3>MCP 接入 · WorkBuddy 出站连接</h3><span class="spacer" />
-      <span class="small muted">令牌只存摘要，绑定项目，可轮换可吊销</span>
+      <span class="small muted">平台级全项目令牌（1 人 1 把），只存摘要，可轮换可吊销</span>
     </div>
 
     <p class="small muted" data-mcp-direction>{{ direction }}</p>
 
-    <p v-if="!proj" class="small muted">先选一个项目：令牌按项目签发，一把令牌只能读写它所属的项目。</p>
-    <p v-else-if="loading && !info" class="small muted">正在读取 MCP 接入信息…</p>
+    <p v-if="loading && !info" class="small muted">正在读取 MCP 接入信息…</p>
     <div v-else-if="error" class="honest" role="alert" data-mcp-error>
       <b>读不到 MCP 接入信息。</b>{{ error }}
       <button class="btn small" style="margin-left: 8px" @click="load">重新加载</button>
@@ -140,12 +145,37 @@ watch([canRead, () => (proj.value ? proj.value.id : '')], load, { immediate: tru
       </div>
 
       <table v-if="tokens.length" class="tb" data-mcp-tokens>
-        <thead><tr><th style="width: 160px">令牌</th><th style="width: 110px">状态</th><th>签发 / 吊销</th><th style="width: 190px">操作</th></tr></thead>
+        <thead>
+          <tr>
+            <th style="width: 175px">令牌 / 备注</th>
+            <th style="width: 155px">权限范围</th>
+            <th style="width: 195px">最近推送项目</th>
+            <th>状态与记录</th>
+            <th style="width: 150px">操作</th>
+          </tr>
+        </thead>
         <tbody>
           <tr v-for="row in tokens" :key="row.id">
-            <td class="mono small">{{ row.mask }}</td>
-            <td><span class="tag" :class="tokenRowState(row).tone">{{ tokenRowState(row).label }}</span></td>
-            <td class="small muted">{{ tokenRowState(row).detail }}</td>
+            <td>
+              <div class="mono small">{{ row.mask }}</div>
+              <div v-if="row.label" class="small muted" style="margin-top: 2px">{{ row.label }}</div>
+            </td>
+            <td>
+              <span class="tag" :class="tokenScopeState(row).tone" data-mcp-row-scope>{{ tokenScopeState(row).label }}</span>
+              <div v-if="!tokenScopeState(row).isAll" class="small muted" style="margin-top: 2px">{{ tokenScopeState(row).detail }}</div>
+            </td>
+            <td data-mcp-row-last-project>
+              <div class="small" :style="tokenLastProjectState(row).stale ? 'color: var(--warn-2, var(--err-2))' : ''">
+                {{ tokenLastProjectState(row).text }}
+              </div>
+              <div v-if="tokenLastProjectState(row).sub" class="small muted" style="margin-top: 2px">
+                {{ tokenLastProjectState(row).sub }}
+              </div>
+            </td>
+            <td>
+              <span class="tag" :class="tokenRowState(row).tone">{{ tokenRowState(row).label }}</span>
+              <div class="small muted" style="margin-top: 2px">{{ tokenRowState(row).detail }}</div>
+            </td>
             <td>
               <div class="row wrap" style="gap: 4px">
                 <button v-if="!row.revoked" class="btn small" :disabled="!canManage || issuing || !!revoking" @click="issue(row.id)">轮换</button>
@@ -156,14 +186,22 @@ watch([canRead, () => (proj.value ? proj.value.id : '')], load, { immediate: tru
           </tr>
         </tbody>
       </table>
-      <p v-else class="small muted" data-mcp-empty>这个项目还没有 MCP 访问令牌。{{ canManage ? '生成一把后即可在 WorkBuddy 里配置连接。' : '需要 SA 生成。' }}</p>
+      <p v-else class="small muted" data-mcp-empty>还没有 MCP 访问令牌。{{ canManage ? '生成一把平台级全项目令牌后即可在 WorkBuddy 里推送所有已有项目。' : '需要 SA 生成。' }}</p>
 
       <div class="row wrap" style="gap: 8px; align-items: center; margin-top: 8px">
+        <input
+          v-if="canManage"
+          v-model="newLabel"
+          maxlength="40"
+          data-mcp-label
+          placeholder="备注 / 使用人（可选，如：张三 · MacBook）"
+          style="width: 260px"
+        />
         <button class="btn small primary" :disabled="!canManage || issuing" data-mcp-issue @click="issue('')">
           {{ issuing ? '生成中…' : '生成 MCP 访问令牌' }}
         </button>
         <span v-if="!canManage" class="small muted">生成 / 轮换 / 吊销只对 SA 开放（需要签名会话与配置权限）。</span>
-        <span v-else class="small muted">明文只在生成那一刻出现一次，之后只保留掩码。</span>
+        <span v-else class="small muted">默认签发全项目令牌，明文只在生成那一刻出现一次。</span>
       </div>
 
       <!-- 明文只出现一次：生成/轮换之后在页面顶部亮出，关掉就只剩掩码。 -->
@@ -188,11 +226,11 @@ watch([canRead, () => (proj.value ? proj.value.id : '')], load, { immediate: tru
       </div>
 
       <div class="small muted" style="margin-top: 8px" data-mcp-scope>
-        一个令牌只对签发它的项目有效；配置完成后在 WorkBuddy 中直接说「把文档整理成标准 BRD 推到锦程」或按项目名称与业务域名称指示即可，无需记忆项目 ID 与内部接口参数（跨项目或项目名不匹配自动拦截并返回 403）。令牌吊销后立即失效，客户端会收到 401，
+        默认签发平台级全项目令牌（1 人 1 把覆盖所有已有项目，兼容历史单项目令牌）。首次在 WorkBuddy 中推送未指定项目时，会先列出锦程已有项目供您选择；推送成功后自动记住该项目，后续未指定项目将直接沿用上次项目落草稿，并在回执中醒目展示目标项目名称（不自动新建项目，新项目请先在锦程工作台创建）。令牌吊销后立即失效，客户端会收到 401，
         需要在这里重新生成并更新客户机的 <span class="mono">~/.workbuddy/mcp.json</span>。
-        工具：<span class="mono">list_brd_versions</span> / <span class="mono">get_brd_version</span> /
-        <span class="mono">get_brd_template</span> / <span class="mono">check_brd_template</span> /
-        <span class="mono">submit_brd_draft</span>（只落草稿，不自动确认）。
+        工具：<span class="mono">list_projects</span> / <span class="mono">list_brd_versions</span> /
+        <span class="mono">get_brd_version</span> / <span class="mono">get_brd_template</span> /
+        <span class="mono">check_brd_template</span> / <span class="mono">submit_brd_draft</span>（只落草稿，不自动确认）。
       </div>
     </template>
   </div>
