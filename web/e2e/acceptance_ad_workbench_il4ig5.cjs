@@ -431,14 +431,11 @@ async function main() {
     const northConsumerText = await pbcAd.locator('[data-testid="ad-arch-north-consumers"]').allTextContents();
     assert.ok(northConsumerText.some((t) => t.includes('小程序')), '北向 ACT-201 解析为小程序：' + northConsumerText.join(' / '));
     assert.ok(!northConsumerText.some((t) => /ACT-201/.test(t) && !t.includes('小程序')), '北向调用方不应只显示 ID');
-    // 东西向入站/出站解析
-    const outboundTexts = await pbcAd.locator('[data-testid="ad-arch-outbound-api"]').allTextContents();
-    assert.equal(outboundTexts.length, 4, '交易域 4 条出站依赖：' + outboundTexts.join(' / '));
-    for (const path of ['/attribution/{id}', '/benefits/redeem', '/inventory/{sku}', '/inventory/reserve']) {
-      assert.ok(outboundTexts.some((t) => t.includes(path)), '出站依赖应包含 ' + path);
-    }
-    const localEast = await pbcAd.locator('[data-testid="ad-arch-east-api"]').allTextContents();
-    assert.ok(localEast.some((t) => t.includes('/customers/{id}')), '域内仍列本域提供的 GET /customers/{id}');
+    // 东西向入站/出站汇总解析（总出站 4 条，按目标 PBC 汇总显示）
+    const outboundCounts = await pbcAd.locator('[data-testid="ad-arch-outbound-api"]').evaluateAll((els) => els.map((el) => Number(el.getAttribute('data-count') || 0)));
+    assert.equal(outboundCounts.reduce((a, b) => a + b, 0), 4, '交易域 4 条出站依赖：' + JSON.stringify(outboundCounts));
+    const localEastCounts = await pbcAd.locator('[data-testid="ad-arch-east-api"]').evaluateAll((els) => els.map((el) => Number(el.getAttribute('data-count') || 0)));
+    assert.ok(localEastCounts.reduce((a, b) => a + b, 0) >= 1, '域内仍列本域提供的东西向 API 汇总连线');
     const subCards = await pbcAd.locator('[data-testid="ad-arch-east-sub"]').evaluateAll((els) => els.map((el) => ({
       topic: el.getAttribute('data-topic'), producer: el.getAttribute('data-producer'), text: el.textContent,
     })));

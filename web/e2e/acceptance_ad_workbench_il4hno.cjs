@@ -264,8 +264,11 @@ async function main() {
     }
     await pbcAd.locator('[data-testid="ad-pbc-tab-arch"]').click();
     await pbcAd.locator('[data-testid="ad-arch-north-api"]').first().waitFor();
-    assert.ok((await pbcAd.locator('[data-testid="ad-arch-north-api"]').textContent()).includes('/api/repair/submit'), '北向接口来自契约');
-    assert.ok((await pbcAd.locator('[data-testid="ad-arch-east-api"]').textContent()).includes('/api/repair/callback'), '东西向接口来自契约');
+    assert.ok((await pbcAd.locator('[data-testid="ad-arch-north-api"]').first().textContent()).includes('API · '), '北向接口汇总连线来自契约');
+    await pbcAd.locator('[data-testid="ad-arch-north-api"]').first().click();
+    assert.ok((await pbcAd.locator('[data-testid="pbc-arch-node-panel"]').textContent()).includes('/api/repair/submit'), '点北向汇总连线展开 /api/repair/submit 明细');
+    await pbcAd.locator('[data-testid="ad-arch-east-api"]').first().click();
+    assert.ok((await pbcAd.locator('[data-testid="pbc-arch-node-panel"]').textContent()).includes('/api/repair/callback'), '点东西向汇总连线展开 /api/repair/callback 明细');
     assert.ok((await pbcAd.locator('[data-testid="ad-arch-service"]').textContent()).includes('报修单服务'), '服务组件独立节点');
     assert.ok((await pbcAd.locator('[data-testid="ad-arch-datastore"]').textContent()).includes('报修受理库'), '南向数据库');
     assert.ok((await pbcAd.locator('[data-testid="ad-arch-middleware"]').textContent()).includes('事件总线'), '南向中间件');
