@@ -498,36 +498,183 @@ func compactProjectLabel(norm string) string {
 	return b.String()
 }
 
-// looksLikeProjectID 判断输入是否像项目内部 ID（如 p1、p7e69、p-mcp-b），
-// 这类输入只允许按真实项目 ID 精确匹配，绝不做名称模糊匹配以免放过跨项目 ID。
+// looksLikeProjectID 精确识别项目内部 ID 形态：
+//   - ^p[0-9a-f]{4,}$：覆盖 newID("p") 产出的全部十六进制 ID（包含约 1.98% 全字母 hex 如 pface/pfeed/pcafe）；
+//   - ^p[0-9]+$：兼容 p1 / p2 / p9999 等数字 ID；
+//   - ^p[-_][a-z0-9_-]+$：兼容 p-mcp-a / p-zero-id 等显式前缀 ID。
+//
+// 英文单词前缀（如 portal-2026）不命中上述规则，避免误伤正常英文项目简称；
+// 命中者只允许按真实项目 ID 精确匹配，绝不走名称简称匹配。
 func looksLikeProjectID(norm string) bool {
 	if len(norm) < 2 || norm[0] != 'p' {
 		return false
 	}
-	hasDigitOrSep := false
-	for _, r := range norm[1:] {
-		if (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			hasDigitOrSep = true
+	rest := norm[1:]
+	// 规则 1：纯数字 ID（如 p1、p9999）。
+	allDigits := true
+	for _, r := range rest {
+		if r < '0' || r > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		return true
+	}
+	// 规则 2：p + ≥4 位十六进制（覆盖 newID("p") 含全字母 hex ID 如 pface/pfeed/pcafe）。
+	if len(rest) >= 4 {
+		allHex := true
+		for _, r := range rest {
+			if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+				allHex = false
+				break
+			}
+		}
+		if allHex {
+			return true
+		}
+	}
+	// 规则 3：p- / p_ 显式前缀 ID（如 p-mcp-b、p-zero-id）。
+	if len(rest) >= 2 && (rest[0] == '-' || rest[0] == '_') {
+		for _, r := range rest[1:] {
+			if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// splitProjectTokens 按空白、标点以及「ASCII 字母数字 ↔ 非 ASCII 文字」边界切分语义词段。
+// 不切分连续英文词（deepface/ginspace/portal 保持完整）也不切分连续中文词组（园区版/智慧园区管理平台保持完整），
+// 杜绝跨词边界子串（如 space锦域园、pface 从 deepface 切出）误匹配。
+func splitProjectTokens(norm string) []string {
+	var out []string
+	var cur []rune
+	curClass := 0 // 0=none, 1=ascii-alnum, 2=other(cjk/unicode letter)
+	flush := func() {
+		if len(cur) > 0 {
+			out = append(out, string(cur))
+			cur = cur[:0]
+			curClass = 0
+		}
+	}
+	for _, r := range norm {
+		if unicode.IsSpace(r) || strings.ContainsRune("()-_:/,，、.|", r) {
+			flush()
 			continue
 		}
-		if r >= 'a' && r <= 'z' {
-			continue
+		cls := 2
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			cls = 1
 		}
+		if curClass != 0 && cls != curClass {
+			flush()
+		}
+		cur = append(cur, r)
+		curClass = cls
+	}
+	flush()
+	return out
+}
+
+// stripParenthetical 去掉名称中的括号别名片段（例如把 ginspace(锦域)园区版 变为 ginspace 园区版）。
+func stripParenthetical(norm string) string {
+	var b strings.Builder
+	b.Grow(len(norm))
+	depth := 0
+	for _, r := range norm {
+		switch r {
+		case '(':
+			if depth == 0 {
+				b.WriteByte(' ')
+			}
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+				if depth == 0 {
+					b.WriteByte(' ')
+				}
+			}
+		default:
+			if depth == 0 {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// beforeLastDash 返回最后一个连字符之前的主干（用于剥离如 -WorkBuddy接入 这类尾部接入后缀）。
+func beforeLastDash(norm string) string {
+	idx := strings.LastIndexByte(norm, '-')
+	if idx <= 0 {
+		return ""
+	}
+	return strings.TrimSpace(norm[:idx])
+}
+
+func tokensRuneLen(tokens []string) int {
+	n := 0
+	for _, t := range tokens {
+		n += len([]rune(t))
+	}
+	return n
+}
+
+func tokensEqual(a, b []string) bool {
+	if len(a) != len(b) {
 		return false
 	}
-	return hasDigitOrSep
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func tokensHasPrefix(full, prefix []string) bool {
+	if len(prefix) == 0 || len(prefix) > len(full) {
+		return false
+	}
+	for i := range prefix {
+		if full[i] != prefix[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func hasDuplicateTokens(tokens []string) bool {
+	seen := make(map[string]struct{}, len(tokens))
+	for _, t := range tokens {
+		if _, dup := seen[t]; dup {
+			return true
+		}
+		seen[t] = struct{}{}
+	}
+	return false
 }
 
 // projectNameMatches 判断调用方提供的页面可见项目名称是否指向令牌绑定的真实项目。
-// 规则：
-//  1. 归一化去空白与全半角标点后完全一致 → 匹配；
-//  2. 若输入不是 ID 形态且有效字符 ≥ 4、占实际名称有效长度至少 1/3，且每个分词都出现在实际名称中 → 匹配
-//     （例如「GinSpace 园区版」匹配「GinSpace（锦域）园区版-WorkBuddy接入」）；
-//  3. 其余一律判为不匹配，宁可拦截提醒也不误推到错误项目。
+//
+// 严格防误推口径（杜绝共享品牌前缀、公共后缀、重复词凑长度、倒序与跨词边界子串绕过）：
+//  1. 命中项目 ID 形态（looksLikeProjectID）的输入绝不走名称匹配；
+//  2. 归一化去空白与标点后与真实项目名完全一致 → 匹配；
+//  3. 结构化简称匹配（须 ≥2 个不重复语义词段、唯一覆盖 ≥5 字符，且从首段有序边界对齐）：
+//     - 精确匹配「去括号别名」或「去尾部 -后缀」后的主干（如「GinSpace（锦域）园区版」「GinSpace 园区版」）；
+//     - 或构成完整名 / 去括号名的连续词段前缀且唯一覆盖长度严格超过目标的 50%（如「Portal-2026」匹配「Portal-2026 园区版」）；
+//  4. 其余一律判为不匹配，宁可 403 拦截提醒也不误推到同系列或错误项目。
 func projectNameMatches(input, actual string) bool {
 	normIn := normalizeProjectLabel(input)
 	normAct := normalizeProjectLabel(actual)
 	if normIn == "" || normAct == "" {
+		return false
+	}
+	if looksLikeProjectID(normIn) {
 		return false
 	}
 	compactIn := compactProjectLabel(normIn)
@@ -538,26 +685,39 @@ func projectNameMatches(input, actual string) bool {
 	if compactIn == compactAct {
 		return true
 	}
-	if looksLikeProjectID(normIn) {
+
+	inTokens := splitProjectTokens(normIn)
+	if len(inTokens) < 2 || tokensRuneLen(inTokens) < 5 || hasDuplicateTokens(inTokens) {
 		return false
 	}
-	inRunes := len([]rune(compactIn))
-	actRunes := len([]rune(compactAct))
-	if inRunes < 4 || inRunes*3 < actRunes {
-		return false
+
+	fullTokens := splitProjectTokens(normAct)
+	noParenNorm := stripParenthetical(normAct)
+	noParenTokens := splitProjectTokens(noParenNorm)
+
+	// 规则 3a：精确命中去括号 / 去尾部接入后缀（如 -WorkBuddy接入）的核心主干。
+	coreStems := [][]string{noParenTokens}
+	if stem := beforeLastDash(normAct); stem != "" {
+		coreStems = append(coreStems, splitProjectTokens(stem))
 	}
-	tokens := strings.FieldsFunc(normIn, func(r rune) bool {
-		return unicode.IsSpace(r) || strings.ContainsRune("()-_:/,，、.", r)
-	})
-	if len(tokens) == 0 {
-		return false
+	if stem := beforeLastDash(noParenNorm); stem != "" {
+		coreStems = append(coreStems, splitProjectTokens(stem))
 	}
-	for _, tok := range tokens {
-		if !strings.Contains(compactAct, tok) {
-			return false
+	for _, stemTokens := range coreStems {
+		if len(stemTokens) >= 2 && tokensEqual(inTokens, stemTokens) {
+			return true
 		}
 	}
-	return true
+
+	// 规则 3b：连续词段前缀匹配（如 Portal-2026 匹配 Portal-2026 园区版），
+	// 必须从首段起步、边界对齐、互不重叠且唯一覆盖长度严格超过 50%。
+	inRuneLen := tokensRuneLen(inTokens)
+	for _, candTokens := range [][]string{fullTokens, noParenTokens} {
+		if len(candTokens) >= 2 && tokensHasPrefix(candTokens, inTokens) && inRuneLen*2 > tokensRuneLen(candTokens) {
+			return true
+		}
+	}
+	return false
 }
 
 func projectMismatchFailure(scope Scope, given string) *failure {
@@ -596,6 +756,12 @@ func scopeProject(argProject, argProjectName string, scope Scope) (string, *fail
 			return "", projectMismatchFailure(scope, argProjectName)
 		}
 		return scope.Project, nil
+	}
+	if argProject != "" && argProjectName != "" {
+		if argProject != argProjectName && normalizeProjectLabel(argProject) != normalizeProjectLabel(argProjectName) {
+			return "", rpcFail(CodeInvalidParams, "project（%s）与 projectName（%s）不一致，请只传一个或保持一致", argProject, argProjectName)
+		}
+		return argProject, nil
 	}
 	if argProject != "" {
 		return argProject, nil
@@ -809,8 +975,10 @@ func storeListPayload(project string, scope Scope, versions []VersionSummary) (s
 		payload.Current = latest.V
 		payload.LatestVersion = latest.V
 	}
+	// 仅选取 MCP 通道落账的最近外部出处（source=="mcp" 或老单测缺省 source），
+	// 避免飞书等其它连接器（如 cx01）的外部版本号误导 WorkBuddy 自动递增。
 	for i := len(versions) - 1; i >= 0; i-- {
-		if ext := versions[i].External; ext != nil && ext.ID != "" {
+		if ext := versions[i].External; ext != nil && ext.ID != "" && (ext.Source == "" || ext.Source == "mcp") {
 			payload.LatestExternalID = ext.ID
 			payload.LatestExternalVersion = ext.Version
 			break

@@ -225,9 +225,17 @@ func (s *Server) mcpHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // mcpServer 给协议层装上工具实现。结构里只有指针与常量，
-// 每次请求新建是廉价的；工具调用的状态一律从账本现读。
+// 每次请求新建是廉价的；工具调用的状态一律从账本现读，鉴权阶段已查得的项目名直接复用。
 func (s *Server) mcpServer(scope mcp.Scope) *mcp.Server {
-	return &mcp.Server{Service: &mcpBRDService{s: s, tokenID: scope.TokenID}, Version: s.MCPVersion}
+	return &mcp.Server{
+		Service: &mcpBRDService{
+			s:           s,
+			tokenID:     scope.TokenID,
+			projectName: scope.ProjectName,
+			brdPageURL:  scope.BRDPageURL,
+		},
+		Version: s.MCPVersion,
+	}
 }
 
 // MCPPath 是 MCP 端点的实际路径。
@@ -272,8 +280,10 @@ func (s *Server) ConfigureMCP(rawPath string) error {
 
 // mcpBRDService 是五个工具的实现，复用既有 BRD 读写、标准模板与解析校验路径。
 type mcpBRDService struct {
-	s       *Server
-	tokenID string
+	s           *Server
+	tokenID     string
+	projectName string
+	brdPageURL  string
 }
 
 // mcpActor 是工具写账时用的操作者名：来源 + 令牌 id。
@@ -384,8 +394,14 @@ func (m *mcpBRDService) SubmitBRDDraft(ctx context.Context, project string, in m
 		return mcp.DraftResult{}, fmt.Errorf("%w：externalId 与 externalVersion 需要同时提供", errBadRequest)
 	}
 	actor := mcpActor(source, m.tokenID)
-	projectName := m.s.mcpProjectName(ctx, project)
-	brdPageURL := m.s.mcpBRDPageURL(project)
+	projectName := m.projectName
+	if projectName == "" {
+		projectName = m.s.mcpProjectName(ctx, project)
+	}
+	brdPageURL := m.brdPageURL
+	if brdPageURL == "" {
+		brdPageURL = m.s.mcpBRDPageURL(project)
+	}
 
 	for range 8 {
 		facts, err := m.s.sharedLog().Load(ctx, unitsLog)

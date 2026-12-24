@@ -39,7 +39,8 @@ func TestBRDStandardTemplateParsesCleanly(t *testing.T) {
 		"推荐 1–4 个 PBC",
 		"第 5 个",
 		"≥6 个",
-		"纯同步调用",
+		"单 PBC 纯同步调用",
+		"多 PBC 场景",
 		"死信",
 	} {
 		if !strings.Contains(md, want) {
