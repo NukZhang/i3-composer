@@ -1,8 +1,9 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import { S, refresh, toast, currentProject, currentWorkspace, unitsOfProject, ISSUE_SOURCE_FILTERS, sourceFilterMatches } from '../store.js';
 import { createUnitDraft, canSubmitUnitDraft, buildUnitCreatePayload, isActiveUnitDraft } from '../unitDraft.js';
+import { shouldShowFallbackEmptyBRDCard } from '../projectViewState.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { kindCls, kindText, WORKER_NAME } from '../derive.js';
@@ -32,6 +33,10 @@ const rows = computed(() =>
 const canBacklog = computed(() => (S.acts || []).includes('backlog'));
 const canPbc = computed(() => (S.acts || []).includes('pbc'));
 const canBrd = computed(() => (S.acts || []).includes('brd'));
+const overviewMode = ref('loading');
+const showFallbackEmptyBRD = computed(() =>
+  shouldShowFallbackEmptyBRDCard({ hasBRD: hasBRD.value, overviewMode: overviewMode.value }),
+);
 
 const unitDraft = ref(null);
 const nf = computed(() => unitDraft.value?.fields);
@@ -138,6 +143,16 @@ async function restoreProj() {
 function startCreate() {
   unitDraft.value = createUnitDraft(S.projId);
 }
+async function focusCreateUnit() {
+  if (!canPbc.value) return;
+  if (!unitDraft.value || unitDraft.value.proj !== S.projId) {
+    startCreate();
+  }
+  await nextTick();
+  const input = document.getElementById('new-unit-name');
+  input?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  input?.focus?.();
+}
 async function submitUnit() {
   const draft = unitDraft.value;
   if (!canSubmitUnitDraft(draft, S.projId)) return;
@@ -220,12 +235,19 @@ async function submitTask() {
 
   <template v-else>
     <!-- 项目概览（US-002 / #140）：五类制品状态、当前 Backlog、最近执行、唯一下一步 -->
-    <ProjectOverview />
+    <ProjectOverview
+      :can-create-brd="canBrd"
+      :can-create-unit="canPbc"
+      @mode-change="overviewMode = $event"
+      @create-brd="newBRD"
+      @create-unit="focusCreateUnit"
+    />
 
     <!-- 仓库与需求来源（005）：绑了仓库才有；没绑不显示空卡片。 -->
     <RepoFlowPanel v-if="proj && proj.repo" :repo="proj.repo" @refresh="refresh" />
 
-    <!-- BRD：有就给版本，没有就给入口 -->
+    <!-- BRD：已有 BRD 时展示版本摘要；无 BRD 时正常态由「项目概览」统一承接唯一「+ 新建 BRD」入口，
+         仅在概览接口异常时渲染兜底卡片（Gitee #IL5SKY）。 -->
     <div v-if="hasBRD" class="card">
       <div class="ch">
         <span v-html="icon('doc')" /><h3>BRD（项目级制品）</h3><span class="spacer" />
@@ -240,14 +262,13 @@ async function submitTask() {
         <span v-else-if="brd && brd.words" class="small muted">{{ (brd.versions || []).length }} 个版本 · {{ brd.words }} 字</span>
       </div>
     </div>
-    <div v-if="!hasBRD" class="card" style="border-style: dashed">
+    <div v-else-if="showFallbackEmptyBRD" class="card" style="border-style: dashed" data-testid="fallback-empty-brd">
       <div class="ch">
         <span v-html="icon('doc')" /><h3>还没有 BRD</h3><span class="spacer" />
         <span class="tag t-warn" style="font-size: 9px">待建</span>
       </div>
       <div class="small muted" style="line-height: 1.75">
-        BRD 是这个项目唯一的入口：没有 BRD 就没有可拆的交付单元。<br />
-        可以先写一版粗的，后面渐进补——它本来就不是一次写完的东西。
+        先写一版粗的 BRD，后面渐进补——写完再拆交付单元。
       </div>
       <div class="row" style="margin-top: 10px; gap: 6px">
         <button class="btn small primary" :disabled="!canBrd" @click="newBRD">
