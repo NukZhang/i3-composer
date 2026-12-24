@@ -707,8 +707,10 @@ func TestCodeRefusesCrossUnitInternalImport(t *testing.T) {
 
 // fakeJavaToolchain 让 Java+Vue 分支真的走到生成那一步。
 //
-// 只指目录不够：JavaVueToolchainMissing 还要 exec.LookPath("mvn")，所以往 PATH
-// 前面插一个假的 mvn。这样测的是跨单元拦截，不是工具链拦截。
+// 只指目录不够：JavaVueToolchainMissing 还要 exec.LookPath("java") 与 exec.LookPath("mvn")，
+// 精简的 Alpine go-test 容器没有宿主机自带的 /usr/bin/java，因此必须把 PATH 隔离到
+// 临时目录并同时提供可执行的假 java（返回 JDK 21 版本串）和假 mvn，避免在宿主机上
+// 静默穿透到宿主 /usr/bin/java。这样测的是跨单元拦截，不是工具链拦截。
 func fakeJavaToolchain(t *testing.T) {
 	t.Helper()
 	m2 := t.TempDir()
@@ -723,12 +725,16 @@ func fakeJavaToolchain(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
+	javaStub := "#!/bin/sh\necho 'openjdk version \"21.0.6\" 2025-01-21' >&2\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "java"), []byte(javaStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(bin, "mvn"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("I3_JAVA_M2", m2)
 	t.Setenv("I3_VUE_TOOLCHAIN", vue)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("PATH", bin)
 	if missing := JavaVueToolchainMissing(); len(missing) > 0 {
 		t.Fatalf("假工具链没搭好，仍缺：%v", missing)
 	}

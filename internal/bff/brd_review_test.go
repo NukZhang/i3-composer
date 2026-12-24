@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/store"
@@ -26,6 +27,7 @@ type reviewLLM struct {
 	mu       sync.Mutex
 	reply    string
 	fail     bool
+	gate     chan struct{} // 非 nil 时阻塞至关闭，供并发受理测试稳定保持「评审中」窗口
 	lastBody string
 }
 
@@ -48,8 +50,15 @@ func (r *reviewLLM) start(t *testing.T) *agentexec.ChatModel {
 		}
 		r.mu.Lock()
 		r.lastBody = user
-		reply, fail := r.reply, r.fail
+		reply, fail, gate := r.reply, r.fail, r.gate
 		r.mu.Unlock()
+		if gate != nil {
+			select {
+			case <-gate:
+			case <-req.Context().Done():
+				return
+			}
+		}
 		if fail {
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte(`{"error":{"message":"上游模型超时"}}`))
@@ -75,13 +84,32 @@ func (r *reviewLLM) prompt() string {
 	return r.lastBody
 }
 
-// waitBRDReview 等后台评审协程收尾。钩子在 finish 里同步触发，避免测试里轮询睡眠。
-func waitBRDReview(t *testing.T, h *harness) error {
+// armBRDReviewWait 在发起 POST /review 之前预先注册完成钩子，消除后台评审 goroutine 在
+// POST 返回与测试安装钩子之间提前收尾导致的永久阻塞超时（#IL5HV7）。
+func armBRDReviewWait(t *testing.T) func() error {
 	t.Helper()
 	done := make(chan error, 1)
-	prev := setBRDReviewDoneHook(func(_ string, _ string, err error) { done <- err })
-	t.Cleanup(func() { setBRDReviewDoneHook(prev) })
-	return <-done
+	prev := setBRDReviewDoneHook(func(_ string, _ string, err error) {
+		select {
+		case done <- err:
+		default:
+		}
+	})
+	var once sync.Once
+	restore := func() {
+		once.Do(func() { setBRDReviewDoneHook(prev) })
+	}
+	t.Cleanup(restore)
+	return func() error {
+		defer restore()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(15 * time.Second):
+			t.Fatal("等待 BRD 评审完成超时")
+			return nil
+		}
+	}
 }
 
 const reviewBlockReply = "```json\n" + `{
@@ -108,11 +136,12 @@ func TestBRDReviewLandsAndSurvivesRefresh(t *testing.T) {
 	brdText(t, h, project, "# 仓库领料\n\n## 2. 目标\n提升效率。\n\n## 3. 范围\n- 领料单\n- 出库单\n\n## 4. 关键规则\n单人复核。")
 	root := "/api/projects/" + project + "/brd/versions/v0.1/review"
 
+	wait := armBRDReviewWait(t)
 	code, started := brdRawStatus(t, h, http.MethodPost, root, nil, RoleBA)
 	if code != http.StatusAccepted || started["started"] != true || started["v"] != "v0.1" {
 		t.Fatalf("发起评审应 202 且 started=true：%d %v", code, started)
 	}
-	if err := waitBRDReview(t, h); err != nil {
+	if err := wait(); err != nil {
 		t.Fatalf("评审不应失败：%v", err)
 	}
 
@@ -226,10 +255,11 @@ func TestBRDReviewStaleAfterNewVersion(t *testing.T) {
 	brdText(t, h, project, "# 第一版\n\n## 3. 范围\n工单与任务混用。")
 	start := "/api/projects/" + project + "/brd/versions/v0.1/review"
 
+	waitFirst := armBRDReviewWait(t)
 	if code, out := brdRawStatus(t, h, http.MethodPost, start, nil, RoleBA); code != http.StatusAccepted {
 		t.Fatalf("发起评审失败：%d %v", code, out)
 	}
-	if err := waitBRDReview(t, h); err != nil {
+	if err := waitFirst(); err != nil {
 		t.Fatal(err)
 	}
 	before := brdFacts(t, h)
@@ -266,10 +296,11 @@ func TestBRDReviewStaleAfterNewVersion(t *testing.T) {
 	}
 
 	// 对新版重评之后，失效解除，且同一版本只保留最近一次评审。
+	waitSecond := armBRDReviewWait(t)
 	if code, out := brdRawStatus(t, h, http.MethodPost, "/api/projects/"+project+"/brd/versions/v0.2/review", nil, RoleBA); code != http.StatusAccepted {
 		t.Fatalf("对新版发起评审失败：%d %v", code, out)
 	}
-	if err := waitBRDReview(t, h); err != nil {
+	if err := waitSecond(); err != nil {
 		t.Fatal(err)
 	}
 	brd, err = store.ProjectBRD(brdFacts(t, h), project)
@@ -294,10 +325,11 @@ func TestBRDConfirmRequiresReasonOnBlock(t *testing.T) {
 	brdText(t, h, project, "# 领料\n\n## 3. 范围\n领料单与出库单混用。")
 	root := "/api/projects/" + project + "/brd/versions/v0.1"
 
+	wait := armBRDReviewWait(t)
 	if code, out := brdRawStatus(t, h, http.MethodPost, root+"/review", nil, RoleBA); code != http.StatusAccepted {
 		t.Fatalf("发起评审失败：%d %v", code, out)
 	}
-	if err := waitBRDReview(t, h); err != nil {
+	if err := wait(); err != nil {
 		t.Fatal(err)
 	}
 	prior := len(brdFacts(t, h))
@@ -420,7 +452,10 @@ func TestLegacyBRDLedgerReplaysWithoutReview(t *testing.T) {
 
 // 评审只接受当前最新版本；对历史版本、空正文或未配置模型都直接拒绝，且不落事实。
 func TestBRDReviewRejectsInvalidTargets(t *testing.T) {
-	llm := &reviewLLM{reply: reviewSuggestReply}
+	gate := make(chan struct{})
+	var closeGateOnce sync.Once
+	releaseGate := func() { closeGateOnce.Do(func() { close(gate) }) }
+	llm := &reviewLLM{reply: reviewSuggestReply, gate: gate}
 	h := newHarness(t)
 	project := newBRDProject(t, h, "目标校验项目")
 	brdText(t, h, project, "# 第一版")
@@ -434,6 +469,7 @@ func TestBRDReviewRejectsInvalidTargets(t *testing.T) {
 		t.Fatalf("未配置模型应 400：%d %v", code, out)
 	}
 	h.bff.WorkerModel = llm.start(t)
+	t.Cleanup(releaseGate)
 
 	// 越权、项目不存在、版本不存在、项目号对不上、历史版本，都不落事实。
 	for _, tc := range []struct {
@@ -456,6 +492,7 @@ func TestBRDReviewRejectsInvalidTargets(t *testing.T) {
 	}
 
 	// 当前最新版本可以评审；同一项目并发只有第一个真的开跑，其余回 202 说明现状。
+	wait := armBRDReviewWait(t)
 	code, out = brdRawStatus(t, h, http.MethodPost, root+"v0.2/review", nil, RoleBA)
 	if code != http.StatusAccepted || out["started"] != true {
 		t.Fatalf("最新版本应受理：%d %v", code, out)
@@ -463,7 +500,8 @@ func TestBRDReviewRejectsInvalidTargets(t *testing.T) {
 	if code, out := brdRawStatus(t, h, http.MethodPost, root+"v0.2/review", nil, RoleBA); code != http.StatusAccepted || out["started"] != false {
 		t.Fatalf("并发第二次应回 202 started=false：%d %v", code, out)
 	}
-	if err := waitBRDReview(t, h); err != nil {
+	releaseGate()
+	if err := wait(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -478,10 +516,11 @@ func TestBRDReviewModelFailureExposesRealError(t *testing.T) {
 	root := "/api/projects/" + project + "/brd/versions/v0.1/review"
 	prior := len(brdFacts(t, h))
 
+	wait := armBRDReviewWait(t)
 	if code, out := brdRawStatus(t, h, http.MethodPost, root, nil, RoleBA); code != http.StatusAccepted {
 		t.Fatalf("受理失败：%d %v", code, out)
 	}
-	if err := waitBRDReview(t, h); err == nil {
+	if err := wait(); err == nil {
 		t.Fatal("模型失败必须回错误")
 	}
 	if got := len(brdFacts(t, h)); got != prior {
@@ -518,14 +557,12 @@ func TestBRDReviewDroppedWhenVersionChangesMidRun(t *testing.T) {
 	}
 	h.bff.WorkerModel = model
 
-	done := make(chan error, 1)
-	prev := setBRDReviewDoneHook(func(_ string, _ string, err error) { done <- err })
-	t.Cleanup(func() { setBRDReviewDoneHook(prev) })
+	wait := armBRDReviewWait(t)
 
 	if code, out := brdRawStatus(t, h, http.MethodPost, root, nil, RoleBA); code != http.StatusAccepted {
 		t.Fatalf("受理失败：%d %v", code, out)
 	}
-	if err := <-done; err == nil || !strings.Contains(err.Error(), "已产生新版本") {
+	if err := wait(); err == nil || !strings.Contains(err.Error(), "已产生新版本") {
 		t.Fatalf("版本变化应丢掉本次结论并说明原因：%v", err)
 	}
 	for _, f := range brdFacts(t, h) {
