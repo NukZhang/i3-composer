@@ -257,9 +257,9 @@ async function joinW(id) {
               <option v-for="w in wsOptions" :key="w.id" :value="w.id">{{ w.name }}</option>
             </select>
           </div>
-          <label class="row" style="gap: 6px; align-items: center; font-size: var(--fz-sm); margin: 4px 0 8px">
+          <label class="row check-row" style="margin: 2px 0 10px">
             <input id="project-private" v-model="projPrivate" type="checkbox" :disabled="busy" />
-            设为私有项目（仅工作空间成员可访问，非成员返回 403）
+            <span>设为私有项目（仅工作空间成员可访问，非成员返回 403）</span>
           </label>
           <div class="field">
             <label for="project-start">起步方式</label>
@@ -297,9 +297,9 @@ async function joinW(id) {
             </div>
             <!-- 勾选即在工作流里把提交落到交付分支（i3/<unit>/<commit>），打 tag 后自动开评审。 -->
             <p v-if="repoReadOnly" class="small muted">Gitee 支持公开仓库读取。任务分支提交和手动评审由部署端授权。</p>
-            <label v-else class="row" style="gap: 6px; align-items: center; font-size: var(--fz-sm); margin-top: 6px">
+            <label v-else class="row check-row" style="margin: 2px 0 8px">
               <input id="repo-auto-pr" v-model="repoAutoPr" type="checkbox" :disabled="busy" data-testid="repo-auto-pr" />
-              交付后自动提交评审（提交落到 i3/&lt;unit&gt;/&lt;commit&gt; 交付分支）
+              <span>交付后自动提交评审（提交落到 i3/&lt;unit&gt;/&lt;commit&gt; 交付分支）</span>
             </label>
             <div class="msub" v-if="!providerCreds.length" style="color:var(--warn-2); margin-top: 4px">
               还没有 {{ repoProvider }} 凭据。先到「平台模块 · 配置」里加一把，再回来绑定。
@@ -327,9 +327,9 @@ async function joinW(id) {
               <option value="org">按客户 / 园区归集</option>
             </select>
           </div>
-          <label class="row" style="gap: 6px; align-items: center; font-size: var(--fz-sm); margin: 4px 0 8px">
+          <label class="row check-row" style="margin: 2px 0 10px">
             <input id="workspace-private" v-model="wsPrivate" type="checkbox" :disabled="busy" />
-            私有工作空间（仅成员可访问空间与空间内项目；创建时自动将当前角色加为管理员）
+            <span>私有工作空间（仅成员可访问空间与空间内项目；创建时自动将当前角色加为管理员）</span>
           </label>
           <div class="msub" style="margin-top: 0">团队工作空间统一管理成员（人与 Agent）、在跑状态、待办 Issue 与最近发布；BRD 与交付单元仍挂在项目上。</div>
           <div class="msub" v-if="!canCreate" style="color:var(--warn-2); margin-top: 4px">
