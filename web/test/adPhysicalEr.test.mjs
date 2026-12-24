@@ -215,6 +215,29 @@ test('ER 路由器（11 表 12 关系真实拓扑）：走廊轨道零重合、�
   }
 });
 
+test('ER 路由器（2 列布局右外走廊自环 + 多条绕行竖线）：自环胶囊绝不被外走廊竖线压盖', () => {
+  const boxes = [
+    { key: 'TBL-001', name: 'space_node', x: 98, y: 80, w: 360, h: 92 },
+    { key: 'TBL-003', name: 'device', x: 590, y: 80, w: 360, h: 108 },
+    { key: 'TBL-004', name: 'device_category', x: 590, y: 232, w: 360, h: 92 },
+    { key: 'TBL-005', name: 'spare_part', x: 590, y: 368, w: 360, h: 92 },
+    { key: 'TBL-006', name: 'special_equipment', x: 590, y: 504, w: 360, h: 92 },
+  ];
+  const relations = [
+    { id: 'r-cat-self', verified: true, kind: 'foreign', cardinality: 'N:1', fromTableId: 'TBL-004', fromTable: 'device_category', fromColumn: 'parent_id', toTableId: 'TBL-004', toTable: 'device_category', toColumn: 'id' },
+    { id: 'r-spare', verified: true, kind: 'foreign', cardinality: 'N:1', fromTableId: 'TBL-005', fromTable: 'spare_part', fromColumn: 'device_id', toTableId: 'TBL-003', toTable: 'device', toColumn: 'id' },
+    { id: 'r-spec', verified: true, kind: 'foreign', cardinality: '1:1', fromTableId: 'TBL-006', fromTable: 'special_equipment', fromColumn: 'device_id', toTableId: 'TBL-003', toTable: 'device', toColumn: 'id' },
+  ];
+  const edges = routeErEdges(boxes, relations);
+  const selfEdge = edges.find((e) => e.id === 'r-cat-self');
+  const selfRect = erPillRect(selfEdge, 18);
+  for (const other of edges) {
+    if (other.id === selfEdge.id) continue;
+    const hit = erPathHitsAnyBox(other.points, [{ key: 'self-pill', ...selfRect }], new Set(), 2);
+    assert.equal(hit, false, `外走廊竖线 ${other.id} 不得压盖自环胶囊：pill=${JSON.stringify(selfRect)} pts=${JSON.stringify(other.points)}`);
+  }
+});
+
 function createMemoryHost() {
   class Node {
     constructor(type) {
