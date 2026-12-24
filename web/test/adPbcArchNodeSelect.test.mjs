@@ -459,10 +459,13 @@ test('PBCArchGraph 交互：点击节点展示全部接口与事件、支持点�
     await Vue.nextTick();
     assert.equal(host.findByTestId(host.root, 'pbc-arch-node-panel'), null);
 
-    // 6) 选中节点后切换版本/单元自动清空选中态
+    // 6) 同单元/同版本 SSE 刷新替换 view 引用时保留当前选中态；切换单元/版本后自动清空
     carbonNode.listeners.click(noopEvt);
     await Vue.nextTick();
     assert.ok(host.findByTestId(host.root, 'pbc-arch-node-panel'));
+    state.view = buildDeviceIotView();
+    await Vue.nextTick();
+    assert.ok(host.findByTestId(host.root, 'pbc-arch-node-panel'), '同单元/同版本刷新 view 对象引用时不应误清空选中态');
     state.view = buildDeviceIotView({ unit: 'pbc-other', version: '2.0.0', etag: 'etag-2' });
     await Vue.nextTick();
     assert.equal(host.findByTestId(host.root, 'pbc-arch-node-panel'), null, '切换单元/版本后应自动清空选中态');
