@@ -15,7 +15,7 @@ import { S, refresh, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { isMermaidCode, renderMermaidSVG } from '../mermaidRender.js';
-import { conceptTone } from '../adConceptGraph.js';
+import { conceptTone, parseRelationKind } from '../adConceptGraph.js';
 import {
   apiGroups,
   authorizationSummary,
@@ -191,6 +191,13 @@ const tbBanner = computed(() => tracebackSummary(tbView.value));
 const tbDims = computed(() => tracebackDimensions(tbView.value));
 const tbRows = computed(() => tracebackRows(tbView.value));
 const sysDiagram = computed(() => systemDiagram(view.value));
+const conceptNameById = computed(() => {
+  const m = new Map();
+  for (const c of (view.value && view.value.concepts) || []) {
+    if (c && c.id) m.set(c.id, c.name || c.id);
+  }
+  return m;
+});
 const conceptGraph = computed(() => conceptDiagram(view.value));
 const groups = computed(() => (view.value && view.value.pbcGroups) || []);
 const activePBC = computed(() => {
@@ -1020,7 +1027,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         <div class="ad-box" style="margin-top: 6px">
           <div class="ad-box-h">关系（{{ (view.conceptRelations || []).length }}）</div>
           <div v-for="r in view.conceptRelations || []" :key="'rel-' + (r.id || r.fromConceptId + r.toConceptId)" class="small">
-            {{ r.fromConceptId }} —{{ r.kind || '关系' }}→ {{ r.toConceptId }}
+            {{ conceptNameById.get(r.fromConceptId) || r.fromConceptId }} —{{ parseRelationKind(r).bilingualLabel }}→ {{ conceptNameById.get(r.toConceptId) || r.toConceptId }}
           </div>
           <div v-if="!(view.conceptRelations || []).length" class="small muted">未登记概念关系</div>
         </div>

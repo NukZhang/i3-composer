@@ -258,6 +258,7 @@ type ADOverviewConceptRelation struct {
 	ToKey    string `json:"toKey"`
 	ToName   string `json:"toName,omitempty"`
 	Kind     string `json:"kind,omitempty"`
+	CnLabel  string `json:"cnLabel,omitempty"`
 	Unit     string `json:"unit,omitempty"`
 }
 
@@ -1111,7 +1112,7 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 			}
 			out.ConceptRelations = append(out.ConceptRelations, ADOverviewConceptRelation{
 				ID: r.ID, FromKey: from, FromName: conceptNames[r.FromConceptID],
-				ToKey: to, ToName: conceptNames[r.ToConceptID], Kind: r.Kind, Unit: unit,
+				ToKey: to, ToName: conceptNames[r.ToConceptID], Kind: r.Kind, CnLabel: r.CnLabel, Unit: unit,
 			})
 		}
 		// 7) 跨域时序（系统级）：附上每条消息的接口/事件映射与可追溯 AT。

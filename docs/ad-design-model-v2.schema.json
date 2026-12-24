@@ -419,6 +419,7 @@
         "fromConceptId": { "$ref": "#/$defs/id" },
         "toConceptId": { "$ref": "#/$defs/id" },
         "kind": { "type": "string" },
+        "cnLabel": { "type": "string" },
         "provenance": { "$ref": "#/$defs/provenance" },
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },

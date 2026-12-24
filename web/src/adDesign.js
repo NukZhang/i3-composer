@@ -6,6 +6,8 @@
 //
 // 判不了的地方一律返回显式的 unknown：不返回空图、空表冒充「没有」。
 
+import { parseRelationKind } from './adConceptGraph.js';
+
 const UNKNOWN = 'unknown';
 
 // 四色语义的展示文案。颜色值由服务端给（ADConcept* 常量），没给时显示「未定色」。
@@ -345,7 +347,7 @@ export function conceptDiagram(view) {
     const from = byID.get(r.fromConceptId);
     const to = byID.get(r.toConceptId);
     if (!from || !to) continue;
-    lines.push(`  ${from} -->|"${nodeText(r.kind || '关系')}"| ${to}`);
+    lines.push(`  ${from} -->|"${nodeText(parseRelationKind(r).bilingualLabel)}"| ${to}`);
     relsDrawn++;
   }
   // 四色分 classDef：只对真的出现的颜色下定义，颜色值来自服务端的枚举。

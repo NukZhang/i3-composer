@@ -219,6 +219,8 @@ type ADConceptRelation struct {
 	FromConceptID string `json:"fromConceptId,omitempty"`
 	ToConceptID   string `json:"toConceptId,omitempty"`
 	Kind          string `json:"kind,omitempty"`
+	// CnLabel 是关系的中文业务动词（可选，如 包含、签署、承载、转为）；未填时由前端按 kind 自动映射。
+	CnLabel string `json:"cnLabel,omitempty"`
 	ADMeta
 }
 

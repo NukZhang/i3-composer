@@ -139,7 +139,8 @@ var adContractObjects = map[string]adContractObjectDoc{
 			adField("id", "string", true, "稳定 ID，前缀 `CREL`，如 `CREL-001`"),
 			adField("fromConceptId", "string", true, "关系起点概念 ID（字段名是 `fromConceptId`，不是 from/source）"),
 			adField("toConceptId", "string", true, "关系终点概念 ID（字段名是 `toConceptId`，不是 to/target）"),
-			adField("kind", "string", false, "可选，关系类型"),
+			adField("kind", "string", false, "可选，关系类型（推荐中文业务动词如 `包含 · 1:N`，或常见英文谓词如 `contains` / `triggers`）"),
+			adField("cnLabel", "string", false, "可选，关系中文展示名（当 `kind` 为英文谓词时可显式给出中文动词，如 `包含`、`转为`）"),
 		},
 	},
 
