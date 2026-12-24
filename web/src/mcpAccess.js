@@ -61,6 +61,53 @@ export function tokenRowState(token) {
   return { tone: 't-ok', label: '有效', detail: `签发：${token.by || '—'} · ${token.at || '—'}` };
 }
 
+// tokenScopeState 归一令牌权限范围展示：平台级全项目 vs 存量单项目。
+export function tokenScopeState(token) {
+  if (!token) return { tone: 't-gray', label: '判不了', detail: '', isAll: false };
+  const isAll = token.scope === 'all' || (!token.scope && !token.proj);
+  if (isAll) {
+    return { tone: 't-info', label: '全项目', detail: '全部已有活跃项目', isAll: true };
+  }
+  const projLabel = token.projName || token.proj || '未指定项目';
+  const suffix = token.projArchived ? '（已归档）' : '';
+  return {
+    tone: 't-gray',
+    label: '单项目',
+    detail: projLabel + suffix,
+    isAll: false,
+  };
+}
+
+// tokenLastProjectState 展示全项目令牌的最近推送项目（A 方案默认目标）或单项目固定绑定目标。
+export function tokenLastProjectState(token) {
+  if (!token) return { text: '—', sub: '', stale: false };
+  const isAll = token.scope === 'all' || (!token.scope && !token.proj);
+  if (!isAll) {
+    const projLabel = token.projName || token.proj || '—';
+    return {
+      text: `固定：${projLabel}`,
+      sub: token.projArchived ? '绑定项目已归档' : '存量单项目绑定',
+      stale: !!token.projArchived,
+    };
+  }
+  if (!token.lastProject) {
+    return { text: '未推送', sub: '首次推送将引导选择项目', stale: false };
+  }
+  const name = token.lastProjectName || token.lastProject;
+  if (token.lastProjectValid === false || token.lastProjectArchived) {
+    return {
+      text: `${name}（已失效）`,
+      sub: '原项目已归档或不存在，下次需重选',
+      stale: true,
+    };
+  }
+  return {
+    text: name,
+    sub: token.lastPushedAt ? `最近推送：${token.lastPushedAt}` : '下次未指定项目时自动沿用',
+    stale: false,
+  };
+}
+
 // tokenPlainOnce 是一次生成/轮换之后的提示：明文只出现这一次。
 //
 // O 与 0、I 与 l 在等宽字体下几乎一样，人工把令牌抄进 ~/.workbuddy/mcp.json 时容易错一位。
@@ -79,7 +126,8 @@ export function tokenPlainOnce(result) {
 
 // mcpDirectionNote 是页面上一句不能省的话：方向是哪一头发起。
 export const MCP_DIRECTION_NOTE =
-  'WorkBuddy 主动连到锦程：客户机上的 WorkBuddy 作为 MCP 客户端出站访问锦程的 MCP 端点，' +
+  'WorkBuddy 主动连到锦程：客户机上的 WorkBuddy 作为 MCP 客户端出站访问锦程的 MCP 端点；' +
+  '默认签发平台级全项目令牌（1 人 1 把覆盖所有已有项目，兼容历史单项目令牌），' +
   '服务器不读客户机文件、不要求客户机开入向端口；需客户机与服务器网络可达。';
 
 // MCP_CLIENT_SETUP_NOTE 说明 WorkBuddy 桌面端实际配置文件路径与首次「信任」授权步骤。

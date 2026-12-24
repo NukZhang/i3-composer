@@ -160,8 +160,8 @@ func TestMCPHandshakeAndToolsListOverHTTP(t *testing.T) {
 
 	_, out = c.rpc("tools/list", nil)
 	tools := out["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 5 {
-		t.Fatalf("应有 5 个工具，实际 %d", len(tools))
+	if len(tools) != 6 {
+		t.Fatalf("应有 6 个工具，实际 %d", len(tools))
 	}
 
 	resp, out = c.rpc("ping", nil)
@@ -646,7 +646,7 @@ func TestMCPEndToEndClientFlow(t *testing.T) {
 	for _, tool := range out["result"].(map[string]any)["tools"].([]any) {
 		names = append(names, tool.(map[string]any)["name"].(string))
 	}
-	if strings.Join(names, ",") != "list_brd_versions,get_brd_version,submit_brd_draft,get_brd_template,check_brd_template" {
+	if strings.Join(names, ",") != "list_projects,list_brd_versions,get_brd_version,submit_brd_draft,get_brd_template,check_brd_template" {
 		t.Fatalf("工具清单不对：%v", names)
 	}
 	// 4) tools/call submit_brd_draft
@@ -1143,6 +1143,312 @@ func TestMCPAdversarialGuardsIdempotencyAndURLBoundary(t *testing.T) {
 	}
 	if len(ledgerFacts(t, h, unitsLog)) != beforeGin {
 		t.Fatal("任何被拦截的对抗请求均不得写入 units 账本")
+	}
+}
+
+func TestMCPPlatformTokenFullFlowAndBoundaries(t *testing.T) {
+	h := newHarness(t)
+	h.bff.PublicURL = "https://i3.example.com"
+
+	// 准备两个工作空间与多个项目（含同名歧义项目）。
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactWorkspaceCreated, "PA",
+		map[string]any{"id": "w-east", "name": "华东区"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactWorkspaceCreated, "PA",
+		map[string]any{"id": "w-south", "name": "华南区"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []map[string]any{
+		{"id": "p-alpha", "ws": "w-east", "name": "GinSpace（锦域）园区版"},
+		{"id": "p-beta", "ws": "w-south", "name": "供应链协同平台"},
+		{"id": "p-dup1", "ws": "w-east", "name": "智慧园区管理平台"},
+		{"id": "p-dup2", "ws": "w-south", "name": "智慧园区管理平台"},
+	} {
+		if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1) 签发平台级全项目令牌（不传 project，只传 label）+ 签发一把存量风格单项目令牌。
+	resp, issued := h.do(t, http.MethodPost, "/api/integrations/mcp/tokens",
+		map[string]any{"label": "张三 · WorkBuddy"}, RoleSA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("签发平台级令牌应 201，实际 %d %v", resp.StatusCode, issued)
+	}
+	if issued["scope"] != store.MCPTokenScopeAll || issued["proj"] != "" || issued["label"] != "张三 · WorkBuddy" {
+		t.Fatalf("平台级令牌回执字段不对：%v", issued)
+	}
+	tokenID := issued["id"].(string)
+	token := issued["token"].(string)
+
+	legacyID, legacyTok, _ := issueMCPToken(t, h, "p-alpha")
+
+	// 无 proj 读取全量令牌列表：应同时包含平台级与单项目旧令牌，且不泄漏明文与摘要。
+	resp, listAll := h.do(t, http.MethodGet, "/api/integrations/mcp", nil, RolePA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PA 无 proj 读列表应 200，实际 %d %v", resp.StatusCode, listAll)
+	}
+	if listAll["defaultScope"] != store.MCPTokenScopeAll {
+		t.Fatalf("应声明 defaultScope=all：%v", listAll)
+	}
+	if len(listAll["tokens"].([]any)) != 2 {
+		t.Fatalf("全量列表应有 2 把令牌：%v", listAll["tokens"])
+	}
+	listRaw := testJSON(t, listAll)
+	if strings.Contains(listRaw, token) || strings.Contains(listRaw, legacyTok) || strings.Contains(listRaw, "digest") {
+		t.Fatal("列表回执不得包含明文或摘要")
+	}
+
+	c := mcpClient{t: t, h: h, token: token}
+
+	// 2) list_projects：平台级令牌可见全部 4 个活跃项目；存量单项目令牌仅见绑定项目。
+	txt, isErr := toolText(t, resultOf(t, c, mcp.ToolListProjects, map[string]any{}))
+	if isErr {
+		t.Fatalf("list_projects 应成功：%s", txt)
+	}
+	if !strings.Contains(txt, "GinSpace（锦域）园区版") || !strings.Contains(txt, "供应链协同平台") {
+		t.Fatalf("list_projects 缺少已有项目：%s", txt)
+	}
+	cLegacy := mcpClient{t: t, h: h, token: legacyTok}
+	legTxt, legErr := toolText(t, resultOf(t, cLegacy, mcp.ToolListProjects, map[string]any{}))
+	if legErr || !strings.Contains(legTxt, "p-alpha") || strings.Contains(legTxt, "p-beta") {
+		t.Fatalf("单项目旧令牌 list_projects 只能见绑定项目：%s", legTxt)
+	}
+
+	// 3) 首次无参推送 → PROJECT_SELECTION_REQUIRED + 已有项目列表，且不落账。
+	unitsBefore := len(ledgerFacts(t, h, unitsLog))
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{"text": "# 初稿"}))
+	if !isErr || !strings.Contains(txt, mcp.ErrCodeProjectSelectionRequired) || !strings.Contains(txt, "供应链协同平台") {
+		t.Fatalf("首次无参推送应引导选择项目：isErr=%v %s", isErr, txt)
+	}
+	if len(ledgerFacts(t, h, unitsLog)) != unitsBefore {
+		t.Fatal("首次未选项目被引导时不得落账")
+	}
+
+	// 4) 显式简称推送到项目 A → 成功落 v0.1，回执必显项目名称与 brdPageUrl，并记住 lastProject=p-alpha。
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{
+		"project": "GinSpace 园区版", "text": "# 园区需求 v1",
+		"externalId": "doc-alpha", "externalVersion": "1",
+	}))
+	if isErr {
+		t.Fatalf("显式指定项目 A 推送应成功：%s", txt)
+	}
+	var dr mcp.DraftResult
+	if err := json.Unmarshal([]byte(txt), &dr); err != nil {
+		t.Fatal(err)
+	}
+	if dr.Project != "p-alpha" || dr.ProjectName != "GinSpace（锦域）园区版" || dr.V != "v0.1" || dr.RoutedFrom != mcp.RouteExplicit || dr.UsedLastProject {
+		t.Fatalf("项目 A 推送回执不对：%+v", dr)
+	}
+	if !strings.Contains(dr.Message, "GinSpace（锦域）园区版") || dr.BRDPageURL != "https://i3.example.com/?view=brd&project=p-alpha" {
+		t.Fatalf("项目 A 回执缺项目名或链接：%+v", dr)
+	}
+
+	// 管理页列表应回显 lastProject 与 lastProjectName。
+	_, listAfterPush := h.do(t, http.MethodGet, "/api/integrations/mcp", nil, RoleSA)
+	var platRow map[string]any
+	for _, item := range listAfterPush["tokens"].([]any) {
+		m := item.(map[string]any)
+		if m["id"] == tokenID {
+			platRow = m
+		}
+	}
+	if platRow["lastProject"] != "p-alpha" || platRow["lastProjectName"] != "GinSpace（锦域）园区版" || platRow["lastProjectValid"] != true {
+		t.Fatalf("管理页应展示最近推送项目：%v", platRow)
+	}
+
+	// 5) 后续无参推送（A 方案）→ 自动沿用 p-alpha 落 v0.2。
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{
+		"text": "# 园区需求 v2", "externalId": "doc-alpha", "externalVersion": "2",
+	}))
+	if isErr {
+		t.Fatalf("A 方案自动沿用推送应成功：%s", txt)
+	}
+	if err := json.Unmarshal([]byte(txt), &dr); err != nil {
+		t.Fatal(err)
+	}
+	if dr.Project != "p-alpha" || dr.V != "v0.2" || dr.RoutedFrom != mcp.RouteLastProject || !dr.UsedLastProject ||
+		!strings.Contains(dr.Message, "自动沿用上次推送的项目「GinSpace（锦域）园区版」") {
+		t.Fatalf("A 方案回执不对：%+v", dr)
+	}
+
+	// 6) 只读查询项目 B（list_brd_versions）绝不修改 lastProject；之后无参推送仍落到项目 A v0.3。
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolListBRDVersions, map[string]any{"project": "供应链协同平台"}))
+	if isErr || !strings.Contains(txt, "p-beta") {
+		t.Fatalf("只读查项目 B 应成功：%s", txt)
+	}
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{"text": "# 园区需求 v3"}))
+	if isErr {
+		t.Fatalf("只读他项后无参推送应仍落项目 A：%s", txt)
+	}
+	if err := json.Unmarshal([]byte(txt), &dr); err != nil {
+		t.Fatal(err)
+	}
+	if dr.Project != "p-alpha" || dr.V != "v0.3" || !dr.UsedLastProject {
+		t.Fatalf("只读他项不应改写 lastProject：%+v", dr)
+	}
+
+	// 7) 显式切换到项目 B → 落 p-beta v0.1，此后无参推送自动沿用 p-beta v0.2。
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{
+		"projectName": "供应链协同平台", "text": "# 供应链需求 v1",
+	}))
+	if isErr {
+		t.Fatalf("显式切项目 B 应成功：%s", txt)
+	}
+	if err := json.Unmarshal([]byte(txt), &dr); err != nil {
+		t.Fatal(err)
+	}
+	if dr.Project != "p-beta" || dr.ProjectName != "供应链协同平台" || dr.V != "v0.1" {
+		t.Fatalf("切项目 B 回执不对：%+v", dr)
+	}
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{"text": "# 供应链需求 v2"}))
+	if isErr {
+		t.Fatalf("切换后无参推送应沿用项目 B：%s", txt)
+	}
+	if err := json.Unmarshal([]byte(txt), &dr); err != nil {
+		t.Fatal(err)
+	}
+	if dr.Project != "p-beta" || dr.V != "v0.2" || !dr.UsedLastProject {
+		t.Fatalf("切换后应沿用 p-beta：%+v", dr)
+	}
+
+	// 8) 边界校验：不存在项目（含 hex ID）、歧义同名、冲突参数、归档项目。
+	projsBefore := len(ledgerFacts(t, h, projectsLog))
+	unitsBefore = len(ledgerFacts(t, h, unitsLog))
+
+	for _, missing := range []string{"不存在的新项目", "pface"} {
+		txt, isErr = toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{"project": missing, "text": "# x"}))
+		if !isErr || !strings.Contains(txt, mcp.ErrCodeProjectNotFound) || !strings.Contains(txt, "不支持自动新建项目") {
+			t.Fatalf("不存在项目 %q 应回 PROJECT_NOT_FOUND：%s", missing, txt)
+		}
+	}
+	txt, isErr = toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{"project": "智慧园区管理平台", "text": "# x"}))
+	if !isErr || !strings.Contains(txt, mcp.ErrCodeAmbiguousProject) {
+		t.Fatalf("同名项目应回 AMBIGUOUS_PROJECT：%s", txt)
+	}
+	_, outConflict := c.call(mcp.ToolSubmitBRDDraft, map[string]any{
+		"project": "p-alpha", "projectName": "供应链协同平台", "text": "# x",
+	})
+	if outConflict["error"].(map[string]any)["code"].(float64) != mcp.CodeInvalidParams {
+		t.Fatalf("冲突 project+projectName 应回 -32602：%v", outConflict)
+	}
+	if len(ledgerFacts(t, h, projectsLog)) != projsBefore || len(ledgerFacts(t, h, unitsLog)) != unitsBefore {
+		t.Fatal("拒绝的边界请求不得新建项目或写入 BRD")
+	}
+
+	// 9) 轮换平台级令牌（不传 project）→ 旧令牌 401、新令牌可用、且保留 label 与 lastProject=p-beta。
+	resp, rotated := h.do(t, http.MethodPost, "/api/integrations/mcp/tokens",
+		map[string]any{"tokenId": tokenID}, RoleSA)
+	if resp.StatusCode != http.StatusCreated || rotated["scope"] != store.MCPTokenScopeAll || rotated["label"] != "张三 · WorkBuddy" {
+		t.Fatalf("轮换平台令牌失败：%d %v", resp.StatusCode, rotated)
+	}
+	newTok := rotated["token"].(string)
+	if rOld, _ := c.rpc("ping", nil); rOld.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("轮换后旧令牌应 401，实际 %d", rOld.StatusCode)
+	}
+	cNew := mcpClient{t: t, h: h, token: newTok}
+	txt, isErr = toolText(t, resultOf(t, cNew, mcp.ToolSubmitBRDDraft, map[string]any{"text": "# 轮换后沿用项目 B"}))
+	if isErr {
+		t.Fatalf("轮换后新令牌应保留 lastProject：%s", txt)
+	}
+	if err := json.Unmarshal([]byte(txt), &dr); err != nil {
+		t.Fatal(err)
+	}
+	if dr.Project != "p-beta" || dr.V != "v0.3" || !dr.UsedLastProject {
+		t.Fatalf("轮换后应继续沿用 p-beta：%+v", dr)
+	}
+
+	// 10) 归档当前 lastProject（p-beta）→ 无参推送报 LAST_PROJECT_UNAVAILABLE，显式推 p-beta 报 PROJECT_ARCHIVED，绝不盲推。
+	if resp, archOut := h.do(t, http.MethodPost, "/api/projects/p-beta/archive", map[string]any{"reason": "测试归档"}, RolePA); resp.StatusCode != http.StatusOK {
+		t.Fatalf("归档项目 B 失败：%d %v", resp.StatusCode, archOut)
+	}
+	unitsBeforeArch := len(ledgerFacts(t, h, unitsLog))
+	txt, isErr = toolText(t, resultOf(t, cNew, mcp.ToolSubmitBRDDraft, map[string]any{"text": "# 归档后无参"}))
+	if !isErr || !strings.Contains(txt, mcp.ErrCodeLastProjectUnavailable) || !strings.Contains(txt, "供应链协同平台") {
+		t.Fatalf("归档 lastProject 后无参推送应报 LAST_PROJECT_UNAVAILABLE：%s", txt)
+	}
+	txt, isErr = toolText(t, resultOf(t, cNew, mcp.ToolSubmitBRDDraft, map[string]any{"project": "p-beta", "text": "# 归档后显式"}))
+	if !isErr || !strings.Contains(txt, mcp.ErrCodeProjectArchived) {
+		t.Fatalf("显式推已归档项目应报 PROJECT_ARCHIVED：%s", txt)
+	}
+	if len(ledgerFacts(t, h, unitsLog)) != unitsBeforeArch {
+		t.Fatal("归档项目拦截后不得落账")
+	}
+
+	// 11) 无 ?proj= 吊销平台令牌与存量单项目令牌：立即 401，且偏好键已清理。
+	if resp, out := h.do(t, http.MethodDelete, "/api/integrations/mcp/tokens/"+tokenID, nil, RoleSA); resp.StatusCode != http.StatusOK {
+		t.Fatalf("无 proj 吊销平台令牌应 200，实际 %d %v", resp.StatusCode, out)
+	}
+	if rRev, _ := cNew.rpc("ping", nil); rRev.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("吊销后应立即 401，实际 %d", rRev.StatusCode)
+	}
+	if pref, err := h.bff.loadMCPTokenPref(t.Context(), tokenID); err != nil || pref.LastProject != "" {
+		t.Fatalf("吊销后应清理偏好键：pref=%+v err=%v", pref, err)
+	}
+	if resp, out := h.do(t, http.MethodDelete, "/api/integrations/mcp/tokens/"+legacyID, nil, RoleSA); resp.StatusCode != http.StatusOK {
+		t.Fatalf("无 proj 吊销存量单项目令牌应 200，实际 %d %v", resp.StatusCode, out)
+	}
+}
+
+func TestMCPLegacyIndexWithoutScopeBackwardCompat(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a", "p-mcp-b")
+
+	// 手工构造旧版无 scope 字段的账本事实与旧版 Redis 索引载荷，验证零迁移升级兼容性。
+	const legacyPlain = "i3mcp_legacy_compat_token_without_scope_001"
+	const legacyID = "mtlegacy000001"
+	digest := mcpDigest(legacyPlain)
+	digestHex := hexOf(digest)
+
+	if _, err := h.st.Client().SetState(t.Context(), h.st.StateStore(), h.bff.mcpDigestKey(digest),
+		map[string]string{"id": legacyID, "proj": "p-mcp-a"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Client().SetState(t.Context(), h.st.StateStore(), h.bff.mcpPointerKey(legacyID),
+		map[string]string{"digest": digestHex, "proj": "p-mcp-a"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), integrationsLog, store.FactMCPTokenIssued, "SA",
+		map[string]string{"id": legacyID, "proj": "p-mcp-a", "mask": "i3mc****_001", "by": "SA", "at": "12-16 10:00"}); err != nil {
+		t.Fatal(err)
+	}
+
+	c := mcpClient{t: t, h: h, token: legacyPlain}
+	// 本项无参写入正常。
+	txt, isErr := toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{"text": "# 存量兼容"}))
+	if isErr || !strings.Contains(txt, "p-mcp-a") {
+		t.Fatalf("存量单项目令牌本项写入应成功：isErr=%v %s", isErr, txt)
+	}
+	// 跨项目仍返回 403。
+	resp, _ := c.call(mcp.ToolSubmitBRDDraft, map[string]any{"project": "p-mcp-b", "text": "# 越权"})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("存量单项目令牌跨项目应 403，实际 %d", resp.StatusCode)
+	}
+	// list_projects 仅返回本项。
+	lpTxt, isErr := toolText(t, resultOf(t, c, mcp.ToolListProjects, map[string]any{}))
+	if isErr || !strings.Contains(lpTxt, "p-mcp-a") || strings.Contains(lpTxt, "p-mcp-b") {
+		t.Fatalf("存量单项目令牌 list_projects 不应泄漏他项：%s", lpTxt)
+	}
+}
+
+func TestMCPTokenIssueValidationErrors(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a")
+	cases := []struct {
+		name string
+		body map[string]any
+	}{
+		{"全项目同时传 project", map[string]any{"scope": "all", "project": "p-mcp-a"}},
+		{"单项目缺 project", map[string]any{"scope": "project"}},
+		{"非法 scope", map[string]any{"scope": "admin"}},
+		{"备注超 40 字", map[string]any{"label": strings.Repeat("备", 41)}},
+	}
+	for _, tc := range cases {
+		resp, out := h.do(t, http.MethodPost, "/api/integrations/mcp/tokens", tc.body, RoleSA)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("[%s] 应返回 400，实际 %d %v", tc.name, resp.StatusCode, out)
+		}
 	}
 }
 

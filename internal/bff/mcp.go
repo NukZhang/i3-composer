@@ -9,73 +9,173 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/gitcred"
 	"github.com/zhangkun/i3-composer/internal/mcp"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-// 锦程侧 MCP 服务器（Gitee #IL367H）。
+// 锦程侧 MCP 服务器（Gitee #IL367H / #IL5Q0M）。
 //
 // 形态：WorkBuddy（客户机）作为 MCP 客户端，经自定义连接器**出站**连到锦程（服务器）。
 // 服务器不读客户机文件、不要求入向端口，也不需要分发任何客户端程序。
 //
 // 本文件收口三件事：
 //
-//  1. 鉴权：每个「MCP 连接」一把长期令牌，令牌绑定项目。服务端只保存 SHA-256 摘要
-//     （写进 Dapr 状态存储，不进账本），账本只落 id、绑定项目、掩码、创建人、时间与
-//     吊销状态。摘要的保存与比对参照 internal/bff/agent_invoke.go 的口径。
+//  1. 鉴权：默认签发平台级全项目令牌（scope="all"），同时向下兼容存量单项目令牌（scope="project"）。
+//     服务端只保存 SHA-256 摘要（写进 Dapr 状态存储，不进账本），账本只落 id、作用域、绑定项目（单项目时）、
+//     备注、掩码、创建人、时间与吊销状态；全项目令牌的最近推送项目（lastProject）落在独立 Dapr 偏好键上，
+//     避免高频 BRD 推送污染 integrations 配置审计账本。
 //  2. 令牌生命周期：生成 / 轮换 / 吊销是平台配置（签名会话 + ActConfig + SA），
 //     落在 integrations 账本上，可重放。明文只在生成（或轮换）那一次的响应里出现一次。
-//  3. 工具语义：五个工具复用既有 BRD 路径——写入沿用 saveBRD 同一条校验
-//     （validateBRDText）与同一个版本线递增 / 落账形状，读取走 loadBRD 的投影，
-//     模板与体检直接复用 domain.BRDStandardTemplateMarkdown / AnalyzeBRDTemplate，
-//     不复制校验逻辑，也不造第二套版本线。
+//  3. 工具语义：六个工具复用既有项目投影与 BRD 路径——list_projects 仅列出已有活跃项目（不建项目），
+//     写入沿用 saveBRD 同一条校验（validateBRDText）与版本线递增/落账形状，读取走 loadBRD 投影，
+//     模板与体检直接复用 domain.BRDStandardTemplateMarkdown / AnalyzeBRDTemplate。
 
 const (
 	// mcpTokenDigestKeyPrefix 是「摘要 → 令牌」的反查格。请求只带令牌、不带项目，
-	// 所以要按摘要直接找到「这是哪一把、绑哪个项目」，不能先知道项目再验。
+	// 所以要按摘要直接找到「这是哪一把、权限范围是什么」。
 	mcpTokenDigestKeyPrefix = "i3-mcp-token-d-"
 	// mcpTokenPointerKeyPrefix 是「令牌 id → 当前摘要」的指针格。
 	// 轮换与吊销要靠它找到旧摘要格去删；鉴权时也用它核对「这一把现在是不是还在用」，
 	// 这样即使旧摘要格没删干净，轮换过的令牌也立即失效。
 	mcpTokenPointerKeyPrefix = "i3-mcp-token-i-"
+	// mcpTokenPrefKeyPrefix 是「令牌 id → 路由偏好」的独立状态键（记录全项目令牌的 lastProject）。
+	// 轮换保留不删，吊销尽力清理；不写进 integrations 账本以免污染审计与引入 head 锁竞争。
+	mcpTokenPrefKeyPrefix = "i3-mcp-token-pref-"
 
-	// mcpTokenIDLength 是令牌 id 的随机字节数。比其它实体的 2 字节长：
+	// mcpTokenIDBytes 是令牌 id 的随机字节数。比其它实体的 2 字节长：
 	// 令牌 id 会进账本 actor，也会被页面拿来轮换/吊销，撞号的代价比别的 id 大。
 	mcpTokenIDBytes = 6
+
+	// mcpTokenLabelMaxRunes 是令牌备注/持有人标签的字符数上限。
+	mcpTokenLabelMaxRunes = 40
 )
 
 // DefaultMCPPath 是 MCP 端点默认路径（可用 I3_MCP_PATH 覆盖）。
 const DefaultMCPPath = "/mcp"
 
-// mcpDigestRecord 是反查格的载荷：只够回答「这把令牌是谁、绑哪」，不含明文。
+// mcpDigestRecord 是反查格的载荷：只够回答「这把令牌是谁、作用域与绑定项目」，不含明文。
+// 存量 Redis 记录缺少 Scope 字段时按 Proj != "" 自动归一化为 project，零迁移兼容。
 type mcpDigestRecord struct {
-	ID   string `json:"id"`
-	Proj string `json:"proj"`
+	ID    string `json:"id"`
+	Scope string `json:"scope,omitempty"`
+	Proj  string `json:"proj,omitempty"`
 }
 
-// mcpPointerRecord 是 id → 摘要的指针格。摘要用 hex 存，便于常时比较。
+// mcpPointerRecord 是 id → 摘要的指针格。摘要用 hex 存，便于比对。
 type mcpPointerRecord struct {
 	Digest string `json:"digest"`
-	Proj   string `json:"proj"`
+	Scope  string `json:"scope,omitempty"`
+	Proj   string `json:"proj,omitempty"`
+}
+
+// mcpTokenPrefRecord 是全项目令牌的可变路由偏好（独立 Dapr State 键，不进账本）。
+type mcpTokenPrefRecord struct {
+	LastProject     string `json:"lastProject,omitempty"`
+	LastProjectName string `json:"lastProjectName,omitempty"`
+	LastPushedAt    string `json:"lastPushedAt,omitempty"`
+	// LastUnitsByProject 为未来单元级 PRD / AD / AT 扩展预留（projectID -> unitID），本期不读写。
+	LastUnitsByProject map[string]string `json:"lastUnitsByProject,omitempty"`
+}
+
+func effectiveMCPScope(scope, proj string) string {
+	switch strings.TrimSpace(scope) {
+	case store.MCPTokenScopeAll:
+		return store.MCPTokenScopeAll
+	case store.MCPTokenScopeProject:
+		return store.MCPTokenScopeProject
+	default:
+		if strings.TrimSpace(proj) != "" {
+			return store.MCPTokenScopeProject
+		}
+		return store.MCPTokenScopeAll
+	}
 }
 
 func mcpDigest(token string) [sha256.Size]byte { return sha256.Sum256([]byte(token)) }
 
-// 摘要格与指针格都带账本前缀：同一套 Dapr 上跑多套账本（LEDGER_PREFIX）时，
-// 令牌索引也必须隔开，否则 A 实例验到的摘要会指到 B 实例的令牌登记上。
+// 摘要格、指针格与偏好格都带账本前缀：同一套 Dapr 上跑多套账本（LEDGER_PREFIX）时，
+// 令牌索引与偏好也必须隔开，否则 A 实例验到的摘要会指到 B 实例的令牌登记上。
 func (s *Server) mcpDigestKey(digest [sha256.Size]byte) string {
 	return s.Log.Ledger(mcpTokenDigestKeyPrefix + hex.EncodeToString(digest[:]))
 }
 
 func (s *Server) mcpPointerKey(id string) string {
 	return s.Log.Ledger(mcpTokenPointerKeyPrefix + id)
+}
+
+func (s *Server) mcpPrefKey(id string) string {
+	return s.Log.Ledger(mcpTokenPrefKeyPrefix + id)
+}
+
+// setStateWithETagCAS 用 GetState + ETag CAS 更新已存在或新建的 Dapr 状态键（最多重试 4 次）。
+// 原因：internal/dapr/client.go 的 SetState 固定发 concurrency="first-write"，
+// 真实 Dapr Redis 对已存在键传空 etag 可能触发 ErrConflict（见 internal/gitcred/gitcred.go:110）。
+func (s *Server) setStateWithETagCAS(ctx context.Context, key string, mutate func(raw []byte) (any, error)) error {
+	client, stateStore := s.Log.Client(), s.Log.StateStore()
+	for range 4 {
+		raw, etag, err := client.GetState(ctx, stateStore, key)
+		if err != nil {
+			return err
+		}
+		val, err := mutate(raw)
+		if err != nil {
+			return err
+		}
+		if _, err := client.SetState(ctx, stateStore, key, val, etag); err != nil {
+			if errors.Is(err, dapr.ErrConflict) {
+				continue
+			}
+			return err
+		}
+		return nil
+	}
+	return dapr.ErrConflict
+}
+
+func (s *Server) loadMCPTokenPref(ctx context.Context, tokenID string) (mcpTokenPrefRecord, error) {
+	if strings.TrimSpace(tokenID) == "" {
+		return mcpTokenPrefRecord{}, nil
+	}
+	raw, _, err := s.Log.Client().GetState(ctx, s.Log.StateStore(), s.mcpPrefKey(tokenID))
+	if err != nil {
+		return mcpTokenPrefRecord{}, err
+	}
+	if len(raw) == 0 {
+		return mcpTokenPrefRecord{}, nil
+	}
+	var pref mcpTokenPrefRecord
+	if err := json.Unmarshal(raw, &pref); err != nil {
+		return mcpTokenPrefRecord{}, err
+	}
+	return pref, nil
+}
+
+func (s *Server) saveMCPTokenLastProject(ctx context.Context, tokenID, projectID, projectName string) error {
+	tokenID = strings.TrimSpace(tokenID)
+	projectID = strings.TrimSpace(projectID)
+	if tokenID == "" || projectID == "" {
+		return nil
+	}
+	return s.setStateWithETagCAS(ctx, s.mcpPrefKey(tokenID), func(raw []byte) (any, error) {
+		var pref mcpTokenPrefRecord
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &pref)
+		}
+		pref.LastProject = projectID
+		pref.LastProjectName = strings.TrimSpace(projectName)
+		pref.LastPushedAt = nowStamp()
+		return pref, nil
+	})
 }
 
 // newMCPToken 造一把令牌：可辨认的前缀 + 32 字节随机数的 base64url。
@@ -162,15 +262,32 @@ func (s *Server) authenticateMCP(r *http.Request) (mcp.Scope, error) {
 	if row.Revoked {
 		return mcp.Scope{}, fmt.Errorf("%w：令牌已吊销，请到锦程「配置 · MCP 接入」重新生成", errMCPUnauthorized)
 	}
-	if row.Proj != rec.Proj || pointer.Proj != rec.Proj {
-		return mcp.Scope{}, fmt.Errorf("%w：令牌索引与登记的项目不一致，请重新生成", errMCPUnauthorized)
+	recScope := effectiveMCPScope(rec.Scope, rec.Proj)
+	ptrScope := effectiveMCPScope(pointer.Scope, pointer.Proj)
+	rowScope := row.EffectiveScope()
+	if rowScope != recScope || ptrScope != recScope || row.Proj != rec.Proj || pointer.Proj != rec.Proj {
+		return mcp.Scope{}, fmt.Errorf("%w：令牌索引与登记的范围不一致，请重新生成", errMCPUnauthorized)
 	}
-	return mcp.Scope{
-		TokenID:     row.ID,
-		Project:     row.Proj,
-		ProjectName: s.mcpProjectName(r.Context(), row.Proj),
-		BRDPageURL:  s.mcpBRDPageURL(row.Proj),
-	}, nil
+	scope := mcp.Scope{
+		TokenID:         row.ID,
+		TokenLabel:      row.Label,
+		Mode:            rowScope,
+		AllowedProjects: row.AllowedProjects,
+		OwnerID:         row.OwnerID,
+	}
+	if rowScope == store.MCPTokenScopeProject {
+		scope.Project = row.Proj
+		scope.ProjectName = s.mcpProjectName(r.Context(), row.Proj)
+		scope.BRDPageURL = s.mcpBRDPageURL(row.Proj)
+	} else {
+		if pref, perr := s.loadMCPTokenPref(r.Context(), row.ID); perr == nil {
+			scope.LastProject = strings.TrimSpace(pref.LastProject)
+			scope.LastProjectName = strings.TrimSpace(pref.LastProjectName)
+		} else {
+			slog.Warn("mcp.pref.load", "tokenId", row.ID, "err", perr)
+		}
+	}
+	return scope, nil
 }
 
 // mcpProjectName 查出令牌绑定项目在页面上可见的名称，供防误推校验与人话回执使用。
@@ -224,15 +341,13 @@ func (s *Server) mcpHandler(w http.ResponseWriter, r *http.Request) {
 	s.mcpServer(scope).Handle(w, r, scope)
 }
 
-// mcpServer 给协议层装上工具实现。结构里只有指针与常量，
-// 每次请求新建是廉价的；工具调用的状态一律从账本现读，鉴权阶段已查得的项目名直接复用。
+// mcpServer 给协议层装上工具实现。结构里只有指针与令牌 ID，
+// 每次请求新建是廉价的；项目与 BRD 状态一律从账本现读，不在服务实例上缓存单项目信息。
 func (s *Server) mcpServer(scope mcp.Scope) *mcp.Server {
 	return &mcp.Server{
 		Service: &mcpBRDService{
-			s:           s,
-			tokenID:     scope.TokenID,
-			projectName: scope.ProjectName,
-			brdPageURL:  scope.BRDPageURL,
+			s:       s,
+			tokenID: scope.TokenID,
 		},
 		Version: s.MCPVersion,
 	}
@@ -278,12 +393,10 @@ func (s *Server) ConfigureMCP(rawPath string) error {
 
 // ---------- 工具实现 ----------
 
-// mcpBRDService 是五个工具的实现，复用既有 BRD 读写、标准模板与解析校验路径。
+// mcpBRDService 是六个工具的实现，复用既有项目投影与 BRD 读写、标准模板与解析校验路径。
 type mcpBRDService struct {
-	s           *Server
-	tokenID     string
-	projectName string
-	brdPageURL  string
+	s       *Server
+	tokenID string
 }
 
 // mcpActor 是工具写账时用的操作者名：来源 + 令牌 id。
@@ -298,17 +411,115 @@ func mcpActor(source, tokenID string) string {
 	return source + " · " + tokenID
 }
 
-// requireProject 与 saveBRD 的判据同口径：种子项目允许直接写，
-// 其它项目必须已登记（老账本在引入项目登记前就有的种子项目不算例外之外）。
+// ListProjects 列出所有已登记的活跃（未归档）项目（按最近新建靠前的稳定顺序），供 list_projects 与项目路由使用。
+func (m *mcpBRDService) ListProjects(ctx context.Context, _ string) ([]mcp.ProjectSummary, error) {
+	pv, err := m.s.loadProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	unitFacts, err := m.s.sharedLog().Load(ctx, unitsLog)
+	if err != nil {
+		return nil, err
+	}
+	wsNames := make(map[string]string, len(pv.Workspaces))
+	for _, ws := range pv.Workspaces {
+		wsNames[ws.ID] = strings.TrimSpace(ws.Name)
+	}
+	out := make([]mcp.ProjectSummary, 0, len(pv.Projects))
+	// 逆序输出：最近新建的项目排最前，贴合「先在锦程建项目 → 立刻切 WorkBuddy 推送」的高频路径。
+	for i := len(pv.Projects) - 1; i >= 0; i-- {
+		p := pv.Projects[i]
+		if p.Archived {
+			continue
+		}
+		summary := mcp.ProjectSummary{
+			ID:            p.ID,
+			Name:          strings.TrimSpace(p.Name),
+			WorkspaceID:   p.Ws,
+			WorkspaceName: wsNames[p.Ws],
+			BRDPageURL:    m.s.mcpBRDPageURL(p.ID),
+		}
+		if brd, berr := store.ProjectBRD(unitFacts, p.ID); berr == nil && len(brd.Vers) > 0 {
+			summary.LatestBRDVersion = brd.V
+			summary.BRDStatus = brd.St
+		}
+		out = append(out, summary)
+	}
+	return out, nil
+}
+
+// LookupProject 按 ID 或项目名在全量项目（含已归档）中查找，便于在活跃项目 0 命中时区分「已归档」与「不存在」。
+func (m *mcpBRDService) LookupProject(ctx context.Context, idOrName string) (mcp.ProjectLookup, error) {
+	idOrName = strings.TrimSpace(idOrName)
+	if idOrName == "" {
+		return mcp.ProjectLookup{}, nil
+	}
+	pv, err := m.s.loadProjects(ctx)
+	if err != nil {
+		return mcp.ProjectLookup{}, err
+	}
+	for _, p := range pv.Projects {
+		if p.ID == idOrName {
+			return mcp.ProjectLookup{
+				Found:    true,
+				Archived: p.Archived,
+				Project: mcp.ProjectSummary{
+					ID:         p.ID,
+					Name:       strings.TrimSpace(p.Name),
+					BRDPageURL: m.s.mcpBRDPageURL(p.ID),
+				},
+			}, nil
+		}
+	}
+	for _, p := range pv.Projects {
+		if strings.EqualFold(strings.TrimSpace(p.Name), idOrName) || mcp.ProjectNameMatches(idOrName, p.Name) {
+			return mcp.ProjectLookup{
+				Found:    true,
+				Archived: p.Archived,
+				Project: mcp.ProjectSummary{
+					ID:         p.ID,
+					Name:       strings.TrimSpace(p.Name),
+					BRDPageURL: m.s.mcpBRDPageURL(p.ID),
+				},
+			}, nil
+		}
+	}
+	return mcp.ProjectLookup{}, nil
+}
+
+// RecordLastProject 在 submit_brd_draft 成功后更新本令牌的最近推送项目偏好。
+func (m *mcpBRDService) RecordLastProject(ctx context.Context, projectID, projectName string) error {
+	if err := m.s.saveMCPTokenLastProject(ctx, m.tokenID, projectID, projectName); err != nil {
+		slog.Warn("mcp.pref.save", "tokenId", m.tokenID, "project", projectID, "err", err)
+		return err
+	}
+	return nil
+}
+
+// requireProject 校验目标项目存在且未归档；保留老账本 DefaultProject 在尚未登记 projects 账本时的兼容特例。
 func (m *mcpBRDService) requireProject(ctx context.Context, project string) error {
 	project = strings.TrimSpace(project)
 	if project == "" {
 		return fmt.Errorf("%w：缺少 project（项目 id）", errBadRequest)
 	}
+	pv, err := m.s.loadProjects(ctx)
+	if err != nil {
+		return err
+	}
+	if row, ok := pv.ProjectByID(project); ok {
+		if row.Archived {
+			name := strings.TrimSpace(row.Name)
+			if name == "" {
+				name = project
+			}
+			return fmt.Errorf("%w：项目「%s」（%s）已归档，无法经 MCP 操作，请先在锦程恢复该项目", errBadRequest, name, project)
+		}
+		return nil
+	}
 	if project == store.DefaultProject {
 		return nil
 	}
-	return m.s.requireBRDProject(ctx, project)
+	return fmt.Errorf("%w：项目 %s 不存在", errNotFound, project)
 }
 
 func (m *mcpBRDService) ListBRDVersions(ctx context.Context, project string) ([]mcp.VersionSummary, error) {
@@ -394,14 +605,8 @@ func (m *mcpBRDService) SubmitBRDDraft(ctx context.Context, project string, in m
 		return mcp.DraftResult{}, fmt.Errorf("%w：externalId 与 externalVersion 需要同时提供", errBadRequest)
 	}
 	actor := mcpActor(source, m.tokenID)
-	projectName := m.projectName
-	if projectName == "" {
-		projectName = m.s.mcpProjectName(ctx, project)
-	}
-	brdPageURL := m.brdPageURL
-	if brdPageURL == "" {
-		brdPageURL = m.s.mcpBRDPageURL(project)
-	}
+	projectName := m.s.mcpProjectName(ctx, project)
+	brdPageURL := m.s.mcpBRDPageURL(project)
 
 	for range 8 {
 		facts, err := m.s.sharedLog().Load(ctx, unitsLog)
@@ -570,33 +775,77 @@ func mcpTokenConfigRole(c reqCtx) error { return connectorConfigRole(c) }
 func mcpTokenReadRole(c reqCtx) error { return connectorReadRole(c) }
 
 // mcpTokenRow 是给页面的令牌行：只有掩码，没有摘要与明文。
-func mcpTokenRow(t store.MCPToken) map[string]any {
-	return map[string]any{
-		"id": t.ID, "proj": t.Proj, "mask": t.Mask, "by": t.By, "at": t.At,
-		"revoked": t.Revoked, "revokedBy": t.RevokedBy, "revokedAt": t.RevokedAt,
+func mcpTokenRow(t store.MCPToken, pv *store.ProjectsView, pref *mcpTokenPrefRecord) map[string]any {
+	scope := t.EffectiveScope()
+	row := map[string]any{
+		"id":        t.ID,
+		"scope":     scope,
+		"proj":      t.Proj,
+		"label":     t.Label,
+		"mask":      t.Mask,
+		"by":        t.By,
+		"at":        t.At,
+		"revoked":   t.Revoked,
+		"revokedBy": t.RevokedBy,
+		"revokedAt": t.RevokedAt,
 	}
+	if scope == store.MCPTokenScopeProject && t.Proj != "" {
+		if pv != nil {
+			if p, ok := pv.ProjectByID(t.Proj); ok {
+				row["projName"] = strings.TrimSpace(p.Name)
+				row["projArchived"] = p.Archived
+			}
+		}
+	}
+	if scope == store.MCPTokenScopeAll && pref != nil && strings.TrimSpace(pref.LastProject) != "" {
+		lastID := strings.TrimSpace(pref.LastProject)
+		lastName := strings.TrimSpace(pref.LastProjectName)
+		lastArchived := false
+		lastValid := false
+		if pv != nil {
+			if p, ok := pv.ProjectByID(lastID); ok {
+				if strings.TrimSpace(p.Name) != "" {
+					lastName = strings.TrimSpace(p.Name)
+				}
+				lastArchived = p.Archived
+				lastValid = !p.Archived
+			}
+		}
+		row["lastProject"] = lastID
+		row["lastProjectName"] = lastName
+		row["lastProjectArchived"] = lastArchived
+		row["lastProjectValid"] = lastValid
+		row["lastPushedAt"] = pref.LastPushedAt
+	}
+	return row
 }
 
-// mcpTokensRead 是 GET /api/integrations/mcp/tokens?proj=<项目>。
+// mcpTokensRead 是 GET /api/integrations/mcp（proj 可选：留空查全部平台与存量令牌，传 ?proj= 保留兼容过滤）。
 func (s *Server) mcpTokensRead(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := mcpTokenReadRole(c); err != nil {
 		return err
 	}
 	project := strings.TrimSpace(r.URL.Query().Get("proj"))
-	if project == "" {
-		return fmt.Errorf("%w：请指定项目（proj）", errBadRequest)
-	}
 	view, err := s.loadMCPTokens(r.Context(), project)
 	if err != nil {
 		return err
 	}
+	pv, _ := s.loadProjects(r.Context())
 	rows := make([]map[string]any, 0, len(view.List))
 	for _, t := range view.List {
-		rows = append(rows, mcpTokenRow(t))
+		var prefPtr *mcpTokenPrefRecord
+		if !t.Revoked && t.IsAllProjects() {
+			if pref, perr := s.loadMCPTokenPref(r.Context(), t.ID); perr == nil && pref.LastProject != "" {
+				p := pref
+				prefPtr = &p
+			}
+		}
+		rows = append(rows, mcpTokenRow(t, pv, prefPtr))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"project": project,
-		"tokens":  rows,
+		"project":      project,
+		"defaultScope": store.MCPTokenScopeAll,
+		"tokens":       rows,
 		// 端点按部署的对外地址拼；未配 I3_PUBLIC_URL 时给空串，
 		// 页面显示「未配置对外地址」并点名环境变量，不编一个地址出来。
 		"endpoint":     s.mcpEndpoint(),
@@ -649,57 +898,94 @@ func (s *Server) mcpConfigExample(authHeader string) string {
 
 func mcpIntegrationNote() string {
 	return "WorkBuddy 主动连到锦程：客户机上的 WorkBuddy 用自定义连接器（HTTP MCP）出站访问锦程的 " +
-		"MCP 端点（默认 /mcp），服务器不读客户机文件、不要求客户机开入向端口；需客户机与服务器网络可达。"
+		"MCP 端点（默认 /mcp）；默认签发平台级全项目令牌（1 人 1 把覆盖全部已有项目，兼容存量单项目令牌），" +
+		"服务器不读客户机文件、不要求客户机开入向端口；需客户机与服务器网络可达。"
 }
 
 // mcpTokenInput 是生成 / 轮换的请求体。
 type mcpTokenInput struct {
+	// Scope 可选："all"（默认，平台级全项目）| "project"（单项目受限）。
+	// 向下兼容：未传 Scope 但传了非空 Project 时自动归一为 "project"。
+	Scope   string `json:"scope"`
 	Project string `json:"project"`
-	// TokenID 只在轮换时给。轮换 = 同一把令牌换新值：旧的立即失效，页面上还是那一行。
+	// Label 可选：备注或持有人标签（如「张三 · MacBook」），最多 40 字。
+	Label string `json:"label"`
+	// TokenID 只在轮换时给。轮换 = 同一把令牌换新值：旧的立即失效，页面上还是那一行，偏好保留。
 	TokenID string `json:"tokenId"`
 }
 
 // mcpTokenIssue 是 POST /api/integrations/mcp/tokens：生成或轮换。
 //
-// 轮换的语义：同 id 上把新摘要写进反查格与指针格，再删旧摘要格；
-// 旧令牌立刻失效（鉴权核对指针，不依赖删除是否成功）。
+// 轮换的语义：同 id 上把新摘要写进反查格与指针格（ETag CAS），再删旧摘要格；
+// 旧令牌立刻失效（鉴权核对指针，不依赖删除是否成功），同时保留 i3-mcp-token-pref-<id> 路由偏好。
 // 落一条 mcp.token.issued（同 id 的新掩码）——账本保留历史事实，投影只显示当前掩码。
 func (s *Server) mcpTokenIssue(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := mcpTokenConfigRole(c); err != nil {
 		return err
 	}
 	var in mcpTokenInput
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&in); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
-	project := strings.TrimSpace(in.Project)
-	if project == "" {
-		return fmt.Errorf("%w：请指定项目（project）", errBadRequest)
+	label := strings.TrimSpace(in.Label)
+	if len([]rune(label)) > mcpTokenLabelMaxRunes {
+		return fmt.Errorf("%w：令牌备注不能超过 %d 字", errBadRequest, mcpTokenLabelMaxRunes)
 	}
-	if project != store.DefaultProject {
-		if err := s.requireBRDProject(r.Context(), project); err != nil {
-			return err
-		}
-	}
-	view, err := s.loadMCPTokens(r.Context(), project)
+	view, err := s.loadMCPTokens(r.Context(), "")
 	if err != nil {
 		return err
 	}
+
 	tokenID := strings.TrimSpace(in.TokenID)
 	rotating := tokenID != ""
+	var scope, project string
+	var existing store.MCPToken
 	if rotating {
-		existing, ok := view.MCPTokenByID(tokenID)
+		var ok bool
+		existing, ok = view.MCPTokenByID(tokenID)
 		if !ok {
 			return fmt.Errorf("%w：令牌 %s 不存在，不能轮换", errBadRequest, tokenID)
-		}
-		if existing.Proj != project {
-			return fmt.Errorf("%w：令牌 %s 属于项目 %s，不能给项目 %s 轮换",
-				errBadRequest, tokenID, existing.Proj, project)
 		}
 		if existing.Revoked {
 			return fmt.Errorf("%w：令牌 %s 已吊销，不能轮换；请新生成一把", errBadRequest, tokenID)
 		}
+		inProj := strings.TrimSpace(in.Project)
+		if inProj != "" && existing.Proj != inProj {
+			return fmt.Errorf("%w：令牌 %s 属于项目 %s，不能给项目 %s 轮换",
+				errBadRequest, tokenID, existing.Proj, inProj)
+		}
+		scope = existing.EffectiveScope()
+		project = existing.Proj
+		if label == "" {
+			label = existing.Label
+		}
 	} else {
+		scope = strings.TrimSpace(in.Scope)
+		project = strings.TrimSpace(in.Project)
+		if scope == "" {
+			if project != "" {
+				scope = store.MCPTokenScopeProject
+			} else {
+				scope = store.MCPTokenScopeAll
+			}
+		}
+		switch scope {
+		case store.MCPTokenScopeAll:
+			if project != "" {
+				return fmt.Errorf("%w：全项目令牌不能同时绑定单个项目（project 请留空）", errBadRequest)
+			}
+		case store.MCPTokenScopeProject:
+			if project == "" {
+				return fmt.Errorf("%w：单项目令牌请指定项目（project）", errBadRequest)
+			}
+			if project != store.DefaultProject {
+				if err := s.requireBRDProject(r.Context(), project); err != nil {
+					return err
+				}
+			}
+		default:
+			return fmt.Errorf("%w：令牌作用域（scope）只能是 all 或 project", errBadRequest)
+		}
 		tokenID = newMCPTokenID()
 	}
 
@@ -708,50 +994,63 @@ func (s *Server) mcpTokenIssue(w http.ResponseWriter, r *http.Request, c reqCtx)
 		return err
 	}
 	digest := mcpDigest(plain)
+	digestHex := hex.EncodeToString(digest[:])
 	client, stateStore := s.Log.Client(), s.Log.StateStore()
 
 	// 先写反查格与指针格，再落账本事实：反过来会有一段「账本说发了、令牌却验不过」的窗口。
-	oldPointerRaw, _, err := client.GetState(r.Context(), stateStore, s.mcpPointerKey(tokenID))
-	if err != nil {
-		return err
-	}
+	// 指针格走 ETag CAS，避免真实 Dapr Redis first-write 对已存在键报冲突。
 	if _, err := client.SetState(r.Context(), stateStore, s.mcpDigestKey(digest),
-		mcpDigestRecord{ID: tokenID, Proj: project}, ""); err != nil {
+		mcpDigestRecord{ID: tokenID, Scope: scope, Proj: project}, ""); err != nil {
 		return err
 	}
-	if _, err := client.SetState(r.Context(), stateStore, s.mcpPointerKey(tokenID),
-		mcpPointerRecord{Digest: hex.EncodeToString(digest[:]), Proj: project}, ""); err != nil {
-		return err
-	}
-	if len(oldPointerRaw) > 0 {
-		var old mcpPointerRecord
-		if json.Unmarshal(oldPointerRaw, &old) == nil && old.Digest != "" &&
-			!strings.EqualFold(old.Digest, hex.EncodeToString(digest[:])) {
-			// 删旧反查格是清理；即使失败，鉴权的指针核对也让旧令牌失效。
-			_ = client.DeleteState(r.Context(), stateStore, s.Log.Ledger(mcpTokenDigestKeyPrefix+strings.ToLower(old.Digest)))
+	var oldDigest string
+	if err := s.setStateWithETagCAS(r.Context(), s.mcpPointerKey(tokenID), func(raw []byte) (any, error) {
+		if len(raw) > 0 {
+			var old mcpPointerRecord
+			if json.Unmarshal(raw, &old) == nil {
+				oldDigest = old.Digest
+			}
 		}
+		return mcpPointerRecord{Digest: digestHex, Scope: scope, Proj: project}, nil
+	}); err != nil {
+		return err
+	}
+	if oldDigest != "" && !strings.EqualFold(oldDigest, digestHex) {
+		// 删旧反查格是清理；即使失败，鉴权的指针核对也让旧令牌失效。
+		_ = client.DeleteState(r.Context(), stateStore, s.Log.Ledger(mcpTokenDigestKeyPrefix+strings.ToLower(oldDigest)))
 	}
 
-	rec := store.MCPToken{ID: tokenID, Proj: project, Mask: gitcred.Mask(plain),
-		By: c.Role.String(), At: nowStamp()}
+	rec := store.MCPToken{
+		ID:              tokenID,
+		Scope:           scope,
+		Proj:            project,
+		Label:           label,
+		AllowedProjects: existing.AllowedProjects,
+		OwnerID:         existing.OwnerID,
+		Capabilities:    existing.Capabilities,
+		Mask:            gitcred.Mask(plain),
+		By:              c.Role.String(),
+		At:              nowStamp(),
+	}
 	if _, err := s.Log.Append(r.Context(), integrationsLog,
 		store.FactMCPTokenIssued, c.Role.String(), rec); err != nil {
 		return err
 	}
 	s.publish(integrationsLog, store.FactMCPTokenIssued,
-		map[string]any{"id": tokenID, "proj": project, "rotated": rotating})
+		map[string]any{"id": tokenID, "scope": scope, "proj": project, "label": label, "rotated": rotating})
 	// 明文只在这一个响应里出现一次。轮换时页面拿到的是新的那把，旧掩码留在账本里。
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"id": tokenID, "proj": project, "mask": rec.Mask, "token": plain, "rotated": rotating,
+		"id": tokenID, "scope": scope, "proj": project, "label": label,
+		"mask": rec.Mask, "token": plain, "rotated": rotating,
 		"endpoint":      s.mcpEndpoint(),
 		"configExample": s.mcpConfigExample("Bearer " + plain),
 	})
 	return nil
 }
 
-// mcpTokenRevoke 是 DELETE /api/integrations/mcp/tokens/{id}?proj=<项目>。
+// mcpTokenRevoke 是 DELETE /api/integrations/mcp/tokens/{id}（proj 可选，传 ?proj= 时做旧兼容核对）。
 //
-// 吊销先落账本事实再删索引格：事实是权威，删格只是清理。
+// 吊销先落账本事实再删索引格与偏好格：事实是权威，删格只是清理。
 // 已在账本里吊销过的重复调用直接返回当前状态（幂等），不重复落账。
 func (s *Server) mcpTokenRevoke(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := mcpTokenConfigRole(c); err != nil {
@@ -767,15 +1066,22 @@ func (s *Server) mcpTokenRevoke(w http.ResponseWriter, r *http.Request, c reqCtx
 	if !ok || (project != "" && row.Proj != project) {
 		return fmt.Errorf("%w：令牌 %s 不存在", errNotFound, id)
 	}
+	pv, _ := s.loadProjects(r.Context())
 	if row.Revoked {
-		writeJSON(w, http.StatusOK, mcpTokenRow(row))
+		writeJSON(w, http.StatusOK, mcpTokenRow(row, pv, nil))
 		return nil
 	}
 	payload := struct {
 		ID        string `json:"id"`
+		Proj      string `json:"proj,omitempty"`
+		Label     string `json:"label,omitempty"`
+		Mask      string `json:"mask,omitempty"`
 		RevokedBy string `json:"revokedBy"`
 		RevokedAt string `json:"revokedAt"`
-	}{ID: id, RevokedBy: c.Role.String(), RevokedAt: nowStamp()}
+	}{
+		ID: id, Proj: row.Proj, Label: row.Label, Mask: row.Mask,
+		RevokedBy: c.Role.String(), RevokedAt: nowStamp(),
+	}
 	if _, err := s.Log.Append(r.Context(), integrationsLog,
 		store.FactMCPTokenRevoked, c.Role.String(), payload); err != nil {
 		return err
@@ -790,10 +1096,11 @@ func (s *Server) mcpTokenRevoke(w http.ResponseWriter, r *http.Request, c reqCtx
 		}
 	}
 	_ = client.DeleteState(r.Context(), stateStore, s.mcpPointerKey(id))
-	s.publish(integrationsLog, store.FactMCPTokenRevoked, map[string]any{"id": id, "proj": row.Proj})
+	_ = client.DeleteState(r.Context(), stateStore, s.mcpPrefKey(id))
+	s.publish(integrationsLog, store.FactMCPTokenRevoked, map[string]any{"id": id, "scope": row.EffectiveScope(), "proj": row.Proj})
 	row.Revoked = true
 	row.RevokedBy = payload.RevokedBy
 	row.RevokedAt = payload.RevokedAt
-	writeJSON(w, http.StatusOK, mcpTokenRow(row))
+	writeJSON(w, http.StatusOK, mcpTokenRow(row, pv, nil))
 	return nil
 }

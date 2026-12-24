@@ -15,8 +15,10 @@ import {
   configSnippet,
   endpointState,
   isSampleEndpoint,
+  tokenLastProjectState,
   tokenPlainOnce,
   tokenRowState,
+  tokenScopeState,
 } from '../src/mcpAccess.js';
 
 test('端点：配了 I3_PUBLIC_URL 给完整地址', () => {
@@ -129,4 +131,46 @@ test('权限：生成/轮换/吊销只对签名 SA + 配置权限开放，读列
   assert.equal(canReadTokens({ signed: true, role: 'SA' }), true);
   assert.equal(canReadTokens({ signed: true, role: 'BA' }), false);
   assert.equal(canReadTokens({ signed: false, role: 'PA' }), false);
+});
+
+test('权限范围与最近推送项目展示：区分全项目、存量单项目与归档失效态', () => {
+  const allScope = tokenScopeState({ scope: 'all', proj: '' });
+  assert.equal(allScope.isAll, true);
+  assert.equal(allScope.label, '全项目');
+
+  const legacyScope = tokenScopeState({ proj: 'p1', projName: '悦府物业' });
+  assert.equal(legacyScope.isAll, false);
+  assert.equal(legacyScope.label, '单项目');
+  assert.equal(legacyScope.detail, '悦府物业');
+
+  const archivedLegacy = tokenScopeState({ scope: 'project', proj: 'p2', projName: '旧项目', projArchived: true });
+  assert.match(archivedLegacy.detail, /已归档/);
+
+  const neverPushed = tokenLastProjectState({ scope: 'all' });
+  assert.equal(neverPushed.text, '未推送');
+  assert.equal(neverPushed.stale, false);
+
+  const activeLast = tokenLastProjectState({
+    scope: 'all',
+    lastProject: 'p1',
+    lastProjectName: 'GinSpace 园区版',
+    lastProjectValid: true,
+    lastPushedAt: '12-24 14:20',
+  });
+  assert.equal(activeLast.text, 'GinSpace 园区版');
+  assert.match(activeLast.sub, /12-24 14:20/);
+  assert.equal(activeLast.stale, false);
+
+  const staleLast = tokenLastProjectState({
+    scope: 'all',
+    lastProject: 'p9',
+    lastProjectName: '已归档项目',
+    lastProjectValid: false,
+    lastProjectArchived: true,
+  });
+  assert.match(staleLast.text, /已失效/);
+  assert.equal(staleLast.stale, true);
+
+  const fixedSingle = tokenLastProjectState({ scope: 'project', proj: 'p1', projName: '悦府物业' });
+  assert.equal(fixedSingle.text, '固定：悦府物业');
 });
