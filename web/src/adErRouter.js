@@ -451,14 +451,20 @@ export function routeErEdges(boxes, relations) {
       // 跨表线从下方来时，自环放上半区；从上方来时，自环放下半区，确保端口零交叉。
       zone = avgY >= A.cy ? 'upper' : 'lower';
     }
-    const loopDepth = (isOuter ? 28 : 22) + sIdx * 16;
+    const corrIdx = side === 'left' ? colA : colA + 1;
+    const hasPassingTracks = corridorLoad[corrIdx] > 0;
+    const loopDepth = (isOuter && !hasPassingTracks ? 28 : 22) + sIdx * 16;
+    const selfPillText = (isOuter && !hasPassingTracks) ? `自关联 ${it.ends.label}` : `自 ${it.ends.label}`;
+    const selfPillW = calcPillWidth(selfPillText);
     it.selfZone = zone;
     it.selfDepth = loopDepth;
+    it.selfPillText = selfPillText;
     selfReserveBySide.set(`${A.key}:${side}`, { zone, loopDepth });
 
-    // 告诉对应走廊把竖直通道从自环（含紧凑胶囊）外侧起算，杜绝通道竖线穿过自环或压盖胶囊！
-    const corrIdx = side === 'left' ? colA : colA + 1;
-    const extraMargin = isOuter ? (loopDepth + 20) : (loopDepth + 30);
+    // 告诉对应走廊把竖直通道从自环及其胶囊外侧起算，杜绝任何通道竖线穿过自环或压盖自环胶囊！
+    // 胶囊至少距表卡 4px，其外沿位于 loopDepth + selfPillW/2 + 12（或至少 4 + selfPillW）处。
+    const pillOuterReach = Math.max(loopDepth + Math.ceil(selfPillW / 2) + 8, 6 + selfPillW);
+    const extraMargin = pillOuterReach + 14;
     if (side === 'right') {
       corridorSelfMargin[corrIdx].left = Math.max(corridorSelfMargin[corrIdx].left, extraMargin);
     } else {
@@ -697,7 +703,7 @@ export function routeErEdges(boxes, relations) {
         { x: loopX, y: ty },
         { x: tx, y: ty },
       ]);
-      pillText = it.selfOuter ? `自关联 ${ends.label}` : `自 ${ends.label}`;
+      pillText = it.selfPillText || `自 ${ends.label}`;
     } else if (it.mode === 'direct-vert') {
       const pA = it.portA;
       const pB = it.portB;

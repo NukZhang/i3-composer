@@ -2158,7 +2158,7 @@ function onErResize() { nextTick(computeErEdges); }
   border-radius: 10px;
   background: radial-gradient(var(--ad-canvas-dot, #e1e6ee) .75px, transparent 1px) 0 0 / 16px 16px,
     var(--ad-wash, var(--bg-inset));
-  padding: 56px 88px 64px 88px;
+  padding: 52px 92px 60px 92px;
   overflow-x: auto;
 }
 .er-overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 3; color: var(--ad-blue, #236da8); }
@@ -2189,8 +2189,8 @@ function onErResize() { nextTick(computeErEdges); }
 }
 .er-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(244px, 1fr));
-  gap: 58px 128px;
+  grid-template-columns: repeat(auto-fill, minmax(234px, 1fr));
+  gap: 54px 112px;
   align-items: start;
   position: relative;
   z-index: 1;
