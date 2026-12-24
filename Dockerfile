@@ -50,6 +50,11 @@ RUN go build -trimpath -o /out/i3-composer ./cmd/i3-composer
 FROM go-build AS go-test
 # 发布验收需要覆盖 deploy 下的 Go 包，应用编译不依赖这些部署辅助程序。
 COPY deploy ./deploy
+# Go 单测按仓库相对路径核对文档互引、AD Schema、评审核对表、医美 BRD 样例与历史会话账本（#IL5HV7）；
+# 仅拷入 go-test 阶段，不进入 go-build 及最终 app 运行镜像。
+COPY docs/glossary.md docs/EXECUTION.md docs/whitepaper.md docs/ad-design-model-v2.schema.json docs/ad-evaluation.md ./docs/
+COPY docs/proposals/2026-12-multi-agent/ad-workbench/brd.md ./docs/proposals/2026-12-multi-agent/ad-workbench/
+COPY docs/selftest-conv-e2e-rerun/ledger/session-WNUY56DMZOVWLTX6AYMDN4PLSS.json ./docs/selftest-conv-e2e-rerun/ledger/
 
 FROM node-build AS e2e
 RUN apk add --no-cache chromium \

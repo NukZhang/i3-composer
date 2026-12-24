@@ -77,6 +77,64 @@ func TestCodeRejectsSilentFallbackToGoWhenJavaToolchainMissing(t *testing.T) {
 	}
 }
 
+// TestJavaVueToolchainMissingRejectsAbsentOrNonExecutableJava 验证 #IL5HV7：
+// 即使离线 Maven 仓库、Vue 工具链和 mvn 均就绪，只要 PATH 中缺失 java 或 java 不可执行，
+// JavaVueToolchainMissing 仍必须报告 "JDK 21 (java)" 并阻止静默降级为 Go 脚手架。
+func TestJavaVueToolchainMissingRejectsAbsentOrNonExecutableJava(t *testing.T) {
+	m2 := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(m2, "org", "springframework", "boot"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	vue := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(vue, "node_modules", "vite"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vue, "node_modules", "vite", "package.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "mvn"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("I3_JAVA_M2", m2)
+	t.Setenv("I3_VUE_TOOLCHAIN", vue)
+	t.Setenv("PATH", bin)
+
+	// 1) PATH 中完全没有 java：必须报告缺失 JDK 21 (java)，并拦截生成。
+	if missing := JavaVueToolchainMissing(); !slices.Equal(missing, []string{"JDK 21 (java)"}) {
+		t.Fatalf("缺失 java 时应精确报告 [JDK 21 (java)]，实际：%v", missing)
+	}
+	if JavaVueToolchainReady() {
+		t.Fatal("缺失 java 时 JavaVueToolchainReady 必须返回 false")
+	}
+	p := &Pipeline{}
+	files, err := p.Code(context.Background(), wf.GenerationInput{
+		Unit:   wf.UnitInfo{ID: "pbc-gz", Name: "智慧监管平台", Kind: "pbc"},
+		Title:  "智慧监管平台",
+		ADText: "# 架构设计\n前端 Vue 3 + TypeScript，后端 Java 21 + Spring Boot 3",
+	})
+	if err == nil || !strings.Contains(err.Error(), "JDK 21 (java)") || !strings.Contains(err.Error(), "拒绝静默降级为 Go 脚手架") {
+		t.Fatalf("缺失 java 时必须报错并拒绝降级，实际 files=%v err=%v", files, err)
+	}
+
+	// 2) PATH 中有同名但无执行权限的 java 文件：仍必须报告缺失 JDK 21 (java)。
+	javaPath := filepath.Join(bin, "java")
+	if err := os.WriteFile(javaPath, []byte("#!/bin/sh\nexit 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if missing := JavaVueToolchainMissing(); !slices.Equal(missing, []string{"JDK 21 (java)"}) {
+		t.Fatalf("不可执行的 java 仍应报告 [JDK 21 (java)]，实际：%v", missing)
+	}
+
+	// 3) 赋予可执行权限后，模拟 JDK 21 探针通过。
+	if err := os.Chmod(javaPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if missing := JavaVueToolchainMissing(); len(missing) != 0 || !JavaVueToolchainReady() {
+		t.Fatalf("可执行模拟 java 就绪后应识别通过，实际 missing=%v", missing)
+	}
+}
+
 // TestBuildJavaJarCommandInjectsPersistentDataDirAndJDBC 验证 #IL29WL：
 // 启动 Java Spring Boot JAR 时，复用 specDataDir(pbc, env) 创建 <dir>/h2 与 <dir>/tmp，
 // 注入持久化环境变量、-Djava.io.tmpdir 与按 (pbc, env) 隔离的 H2 文件库 JDBC URL，并尊重外部数据源覆盖。
