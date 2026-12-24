@@ -311,15 +311,15 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 
 ## 六、WorkBuddy 侧配置步骤
 
-1. 在锦程「配置 · MCP 接入」直接输入可选备注（如 `张三 · MacBook`，无需先选项目）→ 点击「生成 MCP 访问令牌」→ 复制明文（只显示这一次）。
-2. 在客户机上编辑 `~/.workbuddy/mcp.json`（WorkBuddy 桌面端「连接器 → 自定义连接器 → 添加 MCP」实际读取路径，无前导点；项目级或插件级才使用 `.mcp.json`），在 `mcpServers` 里加：
+1. 在锦程「配置 · MCP 接入 · WorkBuddy」输入可选备注（如 `张三 · MacBook`）→ 点击「生成令牌」→ 复制明文（仅显示一次）。
+2. 选择对应环境并点击「复制配置」，将 JSON 粘贴到客户机 `~/.workbuddy/mcp.json`（WorkBuddy 桌面端用户级配置路径；项目级或插件级才使用 `.mcp.json`）的 `mcpServers` 中：
 
 ```json
 {
   "mcpServers": {
     "jincheng": {
       "type": "http",
-      "url": "https://i3.example.com/mcp",
+      "url": "http://127.0.0.1:8080/mcp",
       "headers": {
         "Authorization": "Bearer i3mcp_xxxxxxxxxxxxxxxxxxxxxxxx"
       }
@@ -328,11 +328,10 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 }
 ```
 
-3. `url` 用配置页给出的服务端点（按 `I3_PUBLIC_URL` 拼）。三种状态互斥：
-   - 配了真实对外地址：只显示地址值。
-   - 配的是 `example.com` / `example.org` / `localhost` / `127.0.0.1` / `::1` 这类示例或本机地址：
-     值照实显示（那是部署方配的，页面不自己换），旁边另标「示例 / 本机地址」并说明不能直接给客户机用。
-   - **未配置 `I3_PUBLIC_URL`：显示「未配置对外地址」并点名这个环境变量**，不编一个地址出来。
+3. 配置页提供三套环境预设，并按当前浏览器访问地址智能默认选中：
+   - **本地**：`http://127.0.0.1:8080<mcpPath>`（默认 `/mcp`）
+   - **测试环境**：`http://58.87.67.254:8080<mcpPath>`
+   - **生产环境**：若服务端显式配置了非本地/非测试的 `I3_PUBLIC_URL`，自动填充为 `<I3_PUBLIC_URL><mcpPath>`；未配置时显示「待定」且不输出无效占位配置片段。
 4. 重启 WorkBuddy（或重连 MCP）；首次接入该自定义 MCP 连接器时，进入 WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」界面点击「信任」确认启用，它会在握手时调 `initialize` → `notifications/initialized` → `tools/list` 并载入 6 个工具。
 5. 之后客户机上的 AI 即可通过同一把令牌向锦程任意已有项目推送 BRD：首次未指定项目会先列出已有项目供选择，推送成功后自动记住并沿用，每次回执都会醒目展示目标项目名称。
 

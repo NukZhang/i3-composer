@@ -1,51 +1,151 @@
-// MCP 接入（Gitee #IL367H）的展示层纯函数。
+// MCP 接入（Gitee #IL367H / #IL5Q0M / #IL5RGN）的展示层纯函数。
 //
-// 口径只钉三件，不启浏览器：
-//   - 没配 I3_PUBLIC_URL 时显示「未配置对外地址」并点名环境变量，不编一个地址；
-//   - 令牌明文只在生成/轮换那一次显示，之后列表里只显示掩码；
-//   - 文案必须写清「WorkBuddy 主动连到锦程」——方向反了，人会去服务器上找 WorkBuddy 目录。
+// 核心口径：
+//   - 默认提供本地、测试环境、生产环境三套端点预设（生产环境未配置时显示「待定」）；
+//   - 按当前浏览器访问地址智能选中默认环境；
+//   - 令牌明文只在生成/轮换那一次显示，之后列表里只有掩码。
 
-// endpointState 把服务端给的端点归一成 { known, text, hint }。
-// known=false 就是「未配置对外地址」：不能拿 window.location 或 host 拼一个出来。
-export function endpointState({ endpoint, publicUrl, publicUrlEnv, mcpPath } = {}) {
-  const path = mcpPath || '/mcp';
-  if (endpoint) {
-    // 端点是部署方配的 I3_PUBLIC_URL 拼出来的，页面照实显示。若它落在 example.com /
-    // example.org / 本机回环这类「一看就不是生产地址」的域上，另标一句：否则
-    // 人会把示例地址当成可用端点照抄进 ~/.workbuddy/mcp.json，客户机上只会连不上。
-    const sample = isSampleEndpoint(endpoint);
-    return {
-      known: true,
-      sample,
-      text: endpoint,
-      // 路径提示在任何情况下都给：它是部署方核对 I3_MCP_PATH 的唯一依据。
-      hint: sample
-        ? `MCP 端点路径：${path}。这是示例/本机地址（当前 I3_PUBLIC_URL=${publicUrl || endpoint}），` +
-          `不能直接给客户机用；请把它换成客户机真正能访问到的对外地址。`
-        : `MCP 端点路径：${path}`,
-    };
-  }
-  return {
-    known: false,
-    text: '未配置对外地址',
-    hint: `请在服务器上设置环境变量 ${publicUrlEnv || 'I3_PUBLIC_URL'}（如 https://i3.example.com），` +
-      `之后这里会给出完整端点 ${path}。`,
-  };
+export const DEFAULT_MCP_LOCAL_BASE_URL = 'http://127.0.0.1:8080';
+export const DEFAULT_MCP_TEST_BASE_URL = 'http://58.87.67.254:8080';
+
+export const DEFAULT_MCP_ENVIRONMENTS = [
+  { key: 'local', label: '本地', baseUrl: DEFAULT_MCP_LOCAL_BASE_URL },
+  { key: 'test', label: '测试环境', baseUrl: DEFAULT_MCP_TEST_BASE_URL },
+  { key: 'prod', label: '生产环境', baseUrl: '' },
+];
+
+function trimTrailingSlash(url) {
+  return String(url || '').trim().replace(/\/+$/, '');
 }
 
-// isSampleEndpoint 判断一个端点是不是「一看就不是生产地址」：示例域与本机回环。
-// 只用于加一句提醒，不改显示的值——值就是部署方配的，页面没有资格自己换一个。
-export function isSampleEndpoint(endpoint) {
-  let host = '';
+function parseHostname(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
   try {
-    host = new URL(String(endpoint)).hostname.toLowerCase();
+    return new URL(s).hostname.toLowerCase();
   } catch {
-    return false;
+    return '';
   }
-  if (!host) return false;
-  return host === 'example.com' || host.endsWith('.example.com') ||
-    host === 'example.org' || host.endsWith('.example.org') ||
-    host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+}
+
+function parseOrigin(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    return new URL(s).origin.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function isLocalHost(host) {
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+}
+
+function isTestHost(host) {
+  return host === '58.87.67.254';
+}
+
+function isLocalOrTestURL(raw) {
+  const base = trimTrailingSlash(raw);
+  if (!base) return false;
+  if (
+    base.toLowerCase() === DEFAULT_MCP_LOCAL_BASE_URL ||
+    base.toLowerCase() === DEFAULT_MCP_TEST_BASE_URL
+  ) {
+    return true;
+  }
+  const host = parseHostname(base);
+  return isLocalHost(host) || isTestHost(host);
+}
+
+// buildMcpEnvironments 归一服务端或兜底的分环境端点列表（本地 / 测试环境 / 生产环境）。
+export function buildMcpEnvironments({ environments, endpoint, publicUrl, mcpPath } = {}) {
+  const path = mcpPath || '/mcp';
+  if (Array.isArray(environments) && environments.length) {
+    return environments.map((env) => {
+      const baseUrl = trimTrailingSlash(env.baseUrl);
+      const ep = String(env.endpoint || (baseUrl ? baseUrl + path : '')).trim();
+      const configured = Boolean(env.configured && ep);
+      return {
+        key: String(env.key || ''),
+        label: String(env.label || env.key || ''),
+        baseUrl: configured ? baseUrl : '',
+        endpoint: configured ? ep : '',
+        configured,
+      };
+    });
+  }
+
+  let prodBase = trimTrailingSlash(publicUrl);
+  if (!prodBase && endpoint) {
+    const rawEp = trimTrailingSlash(endpoint);
+    prodBase = rawEp.endsWith(path) ? trimTrailingSlash(rawEp.slice(0, -path.length)) : rawEp;
+  }
+  const prodConfigured = Boolean(prodBase) && !isLocalOrTestURL(prodBase);
+
+  return [
+    {
+      key: 'local',
+      label: '本地',
+      baseUrl: DEFAULT_MCP_LOCAL_BASE_URL,
+      endpoint: DEFAULT_MCP_LOCAL_BASE_URL + path,
+      configured: true,
+    },
+    {
+      key: 'test',
+      label: '测试环境',
+      baseUrl: DEFAULT_MCP_TEST_BASE_URL,
+      endpoint: DEFAULT_MCP_TEST_BASE_URL + path,
+      configured: true,
+    },
+    {
+      key: 'prod',
+      label: '生产环境',
+      baseUrl: prodConfigured ? prodBase : '',
+      endpoint: prodConfigured ? prodBase + path : '',
+      configured: prodConfigured,
+    },
+  ];
+}
+
+// resolveDefaultMcpEnv 按当前浏览器地址智能决定默认选中的环境：
+// 127.0.0.1 / localhost → local；58.87.67.254 → test；命中服务端生产地址 → prod；其余默认 local。
+export function resolveDefaultMcpEnv(environments, loc) {
+  const envs = Array.isArray(environments) && environments.length
+    ? environments
+    : buildMcpEnvironments();
+  let hostname = '';
+  let origin = '';
+  if (typeof loc === 'string') {
+    hostname = parseHostname(loc);
+    origin = parseOrigin(loc);
+  } else if (loc && typeof loc === 'object') {
+    hostname = String(loc.hostname || '').trim().toLowerCase();
+    origin = trimTrailingSlash(loc.origin).toLowerCase();
+    if (!hostname && origin) hostname = parseHostname(origin);
+  }
+
+  if (isLocalHost(hostname)) return 'local';
+  if (isTestHost(hostname)) return 'test';
+
+  const prod = envs.find((e) => e.key === 'prod');
+  if (prod && prod.configured && prod.baseUrl) {
+    const prodOrigin = parseOrigin(prod.baseUrl);
+    const prodHost = parseHostname(prod.baseUrl);
+    if ((origin && prodOrigin && origin === prodOrigin) || (hostname && prodHost && hostname === prodHost)) {
+      return 'prod';
+    }
+  }
+  return 'local';
+}
+
+// selectedMcpEnv 取当前选中的环境对象，缺省回落到第一个可用环境（本地）。
+export function selectedMcpEnv(environments, envKey) {
+  const envs = Array.isArray(environments) && environments.length
+    ? environments
+    : buildMcpEnvironments();
+  return envs.find((e) => e.key === envKey) || envs[0];
 }
 
 // tokenRowState 是一把令牌在列表里的状态：有效 / 已吊销，拖尾是签发人与时间。
@@ -78,7 +178,7 @@ export function tokenScopeState(token) {
   };
 }
 
-// tokenLastProjectState 展示全项目令牌的最近推送项目（A 方案默认目标）或单项目固定绑定目标。
+// tokenLastProjectState 展示全项目令牌的最近推送项目或单项目固定绑定目标。
 export function tokenLastProjectState(token) {
   if (!token) return { text: '—', sub: '', stale: false };
   const isAll = token.scope === 'all' || (!token.scope && !token.proj);
@@ -108,39 +208,23 @@ export function tokenLastProjectState(token) {
   };
 }
 
-// tokenPlainOnce 是一次生成/轮换之后的提示：明文只出现这一次。
-//
-// O 与 0、I 与 l 在等宽字体下几乎一样，人工把令牌抄进 ~/.workbuddy/mcp.json 时容易错一位。
-// 提示里直接点名「复制」而不是「照着抄」——错了只会得到 401，很难看出是抄错还是吊销。
+// tokenPlainOnce 是一次生成/轮换之后的极简提示：明文只出现这一次。
 export function tokenPlainOnce(result) {
   if (!result || !result.token) return null;
   return {
     token: result.token,
     mask: result.mask || '****',
     text: result.rotated
-      ? `已轮换：新令牌只显示这一次，旧令牌立即失效。掩码 ${result.mask || '****'}`
-      : `已生成：令牌只显示这一次，收起后只保留掩码 ${result.mask || '****'}`,
-    hint: '请用「复制令牌」粘贴到客户机，不要照着屏幕抄：O/0、I/l 肉眼难以区分，抄错一位只会得到 401。',
+      ? '已轮换（旧令牌立即失效）· 仅显示一次，请立即复制'
+      : '仅显示一次，请立即复制',
   };
 }
 
-// mcpDirectionNote 是页面上一句不能省的话：方向是哪一头发起。
-export const MCP_DIRECTION_NOTE =
-  'WorkBuddy 主动连到锦程：客户机上的 WorkBuddy 作为 MCP 客户端出站访问锦程的 MCP 端点；' +
-  '默认签发平台级全项目令牌（1 人 1 把覆盖所有已有项目，兼容历史单项目令牌），' +
-  '服务器不读客户机文件、不要求客户机开入向端口；需客户机与服务器网络可达。';
-
-// MCP_CLIENT_SETUP_NOTE 说明 WorkBuddy 桌面端实际配置文件路径与首次「信任」授权步骤。
-export const MCP_CLIENT_SETUP_NOTE =
-  'WorkBuddy 桌面端用户级配置路径为 ~/.workbuddy/mcp.json（无前导点；项目级或插件级才使用 .mcp.json）。' +
-  '首次添加该自定义 MCP 连接器后，需在 WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」界面点击「信任」确认才会启用工具。';
-
 // configSnippet 给出可直接粘进 WorkBuddy ~/.workbuddy/mcp.json 的片段。
-// token 为空时用占位符——页面不应在「已经看不到明文」的时候假装能给出完整配置。
-export function configSnippet({ endpoint, token, mcpPath } = {}) {
-  // 没配对外地址时不给任何带 scheme 的地址（连 https:// 都不写）：
-  // 写了就会有人直接粘进 ~/.workbuddy/mcp.json，然后在客户机上得到一个连不上的端点。
-  const url = endpoint || `<配置 I3_PUBLIC_URL 后的域名>${mcpPath || '/mcp'}`;
+// 未配置地址（如生产环境待定）时返回空串，避免用户误复制无效占位符。
+export function configSnippet({ endpoint, token } = {}) {
+  const url = String(endpoint || '').trim();
+  if (!url) return '';
   const auth = token ? `Bearer ${token}` : 'Bearer <MCP 访问令牌>';
   return JSON.stringify(
     {
