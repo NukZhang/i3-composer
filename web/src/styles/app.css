@@ -539,7 +539,16 @@ table.tb tr:hover td{background:var(--bg-hover6)}
 .field{margin-bottom:10px}
 .field label{display:block;font-size:11px;color:var(--tx-7);margin-bottom:4px}
 input,textarea,select{width:100%;background:var(--bg-editor);border:1px solid var(--line-g);border-radius:7px;padding:8px 10px;color:var(--tx-2);font-size:12.5px;font-family:inherit;outline:none}
+/* 复选框/单选框不继承文本输入框的 width:100% 与内边距，避免在 flex 行中被撑满并把文字挤到右侧（#IL5SL6） */
+input[type="checkbox"],input[type="radio"]{width:auto;height:auto;min-width:14px;min-height:14px;padding:0;margin:0;flex:0 0 auto;background:transparent;border:0;border-radius:initial;vertical-align:middle;cursor:pointer;accent-color:var(--accent)}
+input[type="checkbox"]:disabled,input[type="radio"]:disabled{cursor:not-allowed}
 input:focus,textarea:focus{border-color:var(--accent)}
+input[type="checkbox"]:focus-visible,input[type="radio"]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* 弹窗与表单勾选行：左对齐、整行可点、多行折行时勾选框与首行对齐 */
+.check-row{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.5;color:var(--tx-2);cursor:pointer;user-select:none}
+.check-row input[type="checkbox"],.check-row input[type="radio"]{margin-top:2px}
+.check-row span{flex:1 1 auto;min-width:0}
+.check-row:has(input:disabled){cursor:not-allowed;opacity:.65}
 textarea{resize:vertical;min-height:62px}
 .mfoot{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:7px;z-index:80;align-items:center}
