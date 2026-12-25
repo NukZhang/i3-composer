@@ -260,9 +260,12 @@ type PrototypeImport struct {
 }
 
 // PrototypeDeliveryDraft 让制品版本和原件共用同一事实序号。
+// MDBase64 用于超 512 KiB 的文档草稿（避免 JSON 转义突破 Dapr 4 MiB 载荷上限），
+// 老账本无该字段时反序列化为空，重放字节完全兼容。
 type PrototypeDeliveryDraft struct {
 	domain.Version
 	Original *PrototypeImport `json:"prototypeOriginal,omitempty"`
+	MDBase64 []byte           `json:"mdBase64,omitempty"`
 }
 
 // ItemUpdated 是更新未开始工作项元信息的事实载荷。
@@ -811,6 +814,9 @@ func apply(v *View, f Fact) error {
 			return err
 		}
 		ver := payload.Version
+		if ver.MD == "" && len(payload.MDBase64) > 0 {
+			ver.MD = string(payload.MDBase64)
+		}
 		if ver.T == "" {
 			return fmt.Errorf("artifact 事缺少制品类型")
 		}

@@ -240,20 +240,21 @@ type TemplateSection struct {
 	Example  string `json:"example"`
 }
 
-// TemplateDoc 是 get_brd_template 的返回载荷：模板版本、默认文件名、正文与章节规范。
+// TemplateDoc 是 get_brd_template / get_artifact_template 的返回载荷：模板版本、默认文件名、正文与章节规范。
 type TemplateDoc struct {
+	Artifact string            `json:"artifact,omitempty"`
 	Version  string            `json:"version"`
 	Filename string            `json:"filename"`
 	Markdown string            `json:"markdown"`
 	Sections []TemplateSection `json:"sections"`
 }
 
-// Service 是工具语义的落点。锦程里由 BFF 实现，复用既有项目与 BRD 读写、模板与校验路径。
+// Service 是工具语义的落点。锦程里由 BFF 实现，复用既有项目、单元与 BRD/PRD/AT 读写、模板与校验路径。
 //
 // 约定：实现返回的 error 文本会原样进 tools/call 的 content（isError=true），
 // 所以错误信息必须说清「是什么失败」，不能是「失败」两个字。
 type Service interface {
-	// 平台项目发现与路由偏好（供 BRD 与未来 PRD/AD/AT 复用）。
+	// 平台项目发现与路由偏好（供 BRD 与 PRD/AT 复用）。
 	ListProjects(ctx context.Context, query string) ([]ProjectSummary, error)
 	LookupProject(ctx context.Context, idOrName string) (ProjectLookup, error)
 	RecordLastProject(ctx context.Context, projectID, projectName string) error
@@ -264,23 +265,36 @@ type Service interface {
 	SubmitBRDDraft(ctx context.Context, project string, in DraftInput) (DraftResult, error)
 	GetBRDTemplate(ctx context.Context, projectName string) (TemplateDoc, error)
 	CheckBRDTemplate(ctx context.Context, text, file string) (any, error)
+
+	// 交付单元与 PRD/AT 制品模块（未来扩 AD 直接复用）。
+	ListUnits(ctx context.Context, project string) ([]UnitSummary, error)
+	LookupUnit(ctx context.Context, project, idCodeOrName string) (UnitLookup, error)
+	RecordLastUnit(ctx context.Context, projectID, projectName, unitID, unitName, artifact string, updateProject bool) error
+	ListArtifactVersions(ctx context.Context, project, unit, artifact string) ([]ArtifactVersionSummary, string, error)
+	GetArtifactVersion(ctx context.Context, project, unit, artifact, version string) (VersionText, error)
+	SubmitArtifactDraft(ctx context.Context, project, unit, artifact string, in ArtifactDraftInput) (ArtifactDraftResult, error)
+	GetArtifactTemplate(ctx context.Context, artifact, unitName string) (TemplateDoc, error)
+	CheckArtifactTemplate(ctx context.Context, artifact, text, file string) (any, error)
 }
 
-// Scope 是本次请求的令牌权限范围与默认项目路由上下文。
+// Scope 是本次请求的令牌权限范围与默认项目/单元路由上下文。
 //   - Mode == ScopeAll（或 Mode=="" && Project==""）：平台级全项目令牌，支持通过 project/projectName
 //     显式路由或沿用 LastProject（首次无记录时引导用户从已有项目列表选择）。
 //   - Mode == ScopeProject（或 Project != ""）：存量/受限单项目令牌，严格锁定单一项目，越权返回 403。
+//   - LastUnitsByProject 在两类令牌下均支持按项目记忆上次推送的交付单元。
 type Scope struct {
-	TokenID         string
-	TokenLabel      string
-	Mode            string
-	Project         string
-	ProjectName     string
-	BRDPageURL      string
-	AllowedProjects []string
-	OwnerID         string
-	LastProject     string
-	LastProjectName string
+	TokenID                string
+	TokenLabel             string
+	Mode                   string
+	Project                string
+	ProjectName            string
+	BRDPageURL             string
+	AllowedProjects        []string
+	OwnerID                string
+	LastProject            string
+	LastProjectName        string
+	LastUnitsByProject     map[string]string
+	LastUnitNamesByProject map[string]string
 }
 
 // IsProjectScoped 报告当前令牌是否被锁定在单一项目。
@@ -527,14 +541,12 @@ func (s *Server) initialize(params json.RawMessage) (any, *failure) {
 		"protocolVersion": s.negotiate(p.ProtocolVersion),
 		"capabilities":    map[string]any{"tools": map[string]any{}},
 		"serverInfo":      map[string]any{"name": DefaultServerName, "version": s.serverVersion()},
-		"instructions": "锦程 · 平台级项目 BRD 读写与模板校验（向下兼容存量单项目令牌）。\n" +
-			"1. 只往锦程已有项目推送，不支持自动新建项目；可用 list_projects 查询已有活跃项目列表。\n" +
-			"2. list_brd_versions / get_brd_version / submit_brd_draft 的 project / projectName 支持传锦程页面可见项目名称或项目 ID，也可留空：\n" +
-			"   - 平台级全项目令牌留空且已记住上次推送项目时，自动沿用上次推送的项目；\n" +
-			"   - 首次推送且未指定项目时，工具会返回已有项目列表，请先向用户展示列表确认目标项目后再调用；\n" +
-			"   - 存量单项目令牌留空自动使用绑定项目，跨项目返回 403。\n" +
-			"3. 每次 submit_brd_draft 完成后，向用户汇报结果时必须醒目展示：目标项目名称（projectName）、版本号（version）、是否沿用上次项目（usedLastProject）及锦程确认页链接（brdPageUrl）。\n" +
-			"4. get_brd_template 获取标准模板，check_brd_template 做只读体检（不落账）；submit_brd_draft 只落草稿，确认由人在锦程页面完成，工具不会替你确认。",
+		"instructions": "锦程 · 平台级项目 BRD 与交付单元 PRD/AT 读写与模板体检（向下兼容存量单项目令牌）。\n" +
+			"1. 只往锦程已有项目与已有交付单元推送，不支持自动新建项目或新建单元；可用 list_projects 查项目、list_units 查项目下交付单元。\n" +
+			"2. 支持两级默认路由（Project → Unit）：首次未指定将返回已有项目或单元列表供用户确认，推送成功后自动记住并后续沿用；只读工具不会改变上次目标；存量单项目令牌跨项目返回 403。\n" +
+			"3. 每次 submit_brd_draft 完成后必须醒目展示：目标项目名称（projectName）、版本号（version）、是否沿用上次项目（usedLastProject）及确认页链接（brdPageUrl）。\n" +
+			"4. 每次 submit_artifact_draft（PRD/AT）完成后必须醒目展示：目标项目名称（projectName）、目标交付单元名称（unitName）、制品类型（PRD/AT）、版本号（version）、是否沿用上次目标（usedLastProject/usedLastUnit）及方案页直达链接（artifactPageUrl）。\n" +
+			"5. 所有提交工具只落草稿（不自动确认/接受/提交）；推荐先用 get_*_template 与 check_*_template 做只读体检后再推送。",
 	}, nil
 }
 
@@ -1480,9 +1492,13 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 		return textResult(body, false), nil
 
 	default:
+		if res, fail, handled := s.callUnitArtifactTool(ctx, p.Name, p.Arguments, scope); handled {
+			return res, fail
+		}
 		// MCP 规定未知工具名按「参数不合法」处理（-32602），不是「方法不存在」。
-		return nil, rpcFail(CodeInvalidParams, "未知工具 %q；可用工具：%s、%s、%s、%s、%s、%s",
-			p.Name, ToolListProjects, ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft, ToolGetBRDTemplate, ToolCheckBRDTemplate)
+		return nil, rpcFail(CodeInvalidParams, "未知工具 %q；可用工具：%s、%s、%s、%s、%s、%s、%s、%s、%s、%s、%s、%s",
+			p.Name, ToolListProjects, ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft, ToolGetBRDTemplate, ToolCheckBRDTemplate,
+			ToolListUnits, ToolListArtifactVersions, ToolGetArtifactVersion, ToolSubmitArtifactDraft, ToolGetArtifactTemplate, ToolCheckArtifactTemplate)
 	}
 }
 
@@ -1575,7 +1591,7 @@ func ToolDefinitions() []map[string]any {
 			"additionalProperties": false,
 		}
 	}
-	return []map[string]any{
+	defs := []map[string]any{
 		{
 			"name": ToolListProjects,
 			"description": "列出锦程中已有的活跃项目（不含已归档项目），返回项目名称、项目 id、所属工作空间、最近 BRD 版本及是否为本令牌上次推送项目。" +
@@ -1651,4 +1667,5 @@ func ToolDefinitions() []map[string]any {
 			}, "text"),
 		},
 	}
+	return append(defs, unitArtifactToolDefinitions(project, projectName, object)...)
 }

@@ -107,8 +107,11 @@ async function main() {
 
   r = await mcp(token, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
   const names = r.body.result.tools.map(t => t.name);
-  assert.deepEqual(names, ['list_projects', 'list_brd_versions', 'get_brd_version', 'submit_brd_draft', 'get_brd_template', 'check_brd_template']);
-  console.log('PASS initialize → notifications/initialized（204）→ tools/list 六个工具');
+  assert.deepEqual(names, [
+    'list_projects', 'list_brd_versions', 'get_brd_version', 'submit_brd_draft', 'get_brd_template', 'check_brd_template',
+    'list_units', 'list_artifact_versions', 'get_artifact_version', 'submit_artifact_draft', 'get_artifact_template', 'check_artifact_template',
+  ]);
+  console.log('PASS initialize → notifications/initialized（204）→ tools/list 十二个工具');
 
   // list_projects：平台级全项目令牌可见全部活跃项目；存量单项目令牌仅见绑定项目。
   const lpRes = await mcp(token, {
@@ -290,6 +293,179 @@ async function main() {
   assert.equal((otherBrd.versions || []).length, 0, '越权写入不得落账');
   console.log('PASS 存量单项目令牌跨项目 → 403，且被写项目没有新增任何版本');
 
+  // === 交付单元级 PRD / AT 全流程验收（#IL5UHK） ===
+  // 0 单元项目（other）尝试推 PRD → NO_UNITS_AVAILABLE
+  const noUnitsRes = await mcp(token, {
+    jsonrpc: '2.0', id: 50, method: 'tools/call',
+    params: { name: 'submit_artifact_draft', arguments: { project: otherName, artifact: 'prd', text: '# PRD\n测试内容' } },
+  });
+  assert.equal(noUnitsRes.body.result.isError, true);
+  assert.equal(JSON.parse(noUnitsRes.body.result.content[0].text).code, 'NO_UNITS_AVAILABLE');
+
+  // 为 project 创建 2 个活跃 PBC 单元（含可触发歧义的前缀单元）以及 1 个将被作废的单元。
+  const unitA = (await as('SA', '/api/units', 201, { proj: project, name: '设备与物联域', code: 'PBC-DEV', kind: 'pbc' })).body;
+  const unitB = (await as('SA', '/api/units', 201, { proj: project, name: 'Portal-2026 园区版', code: 'PBC-P1', kind: 'pbc' })).body;
+  await as('SA', '/api/units', 201, { proj: project, name: 'Portal-2026 商业版', code: 'PBC-P2', kind: 'pbc' });
+  const unitDel = (await as('SA', '/api/units', 201, { proj: project, name: '待作废工单域', code: 'PBC-DEL', kind: 'pbc' })).body;
+  // 为单单元项目（新建）验证 soleUnit=true 首次引导。
+  const soleProj = (await as('SA', '/api/projects', 201, { name: 'MCP 单单元项目-' + run })).body.id;
+  await as('SA', '/api/units', 201, { proj: soleProj, name: '唯一收费域', code: 'PBC-SOLE', kind: 'pbc' });
+
+  const soleUnitGuide = await mcp(token, {
+    jsonrpc: '2.0', id: 51, method: 'tools/call',
+    params: { name: 'submit_artifact_draft', arguments: { project: soleProj, artifact: 'prd', text: '# 唯一单元 PRD' } },
+  });
+  assert.equal(soleUnitGuide.body.result.isError, true);
+  const soleDoc = JSON.parse(soleUnitGuide.body.result.content[0].text);
+  assert.equal(soleDoc.code, 'UNIT_SELECTION_REQUIRED');
+  assert.equal(soleDoc.soleUnit, true);
+
+  // list_units（全项目令牌正常列 4 个；单项目令牌跨项目 403）
+  const luRes = await mcp(token, {
+    jsonrpc: '2.0', id: 52, method: 'tools/call',
+    params: { name: 'list_units', arguments: { project: projectName } },
+  });
+  assert.equal(luRes.body.result.isError, undefined, JSON.stringify(luRes.body));
+  const luDoc = JSON.parse(luRes.body.result.content[0].text);
+  assert.equal(luDoc.projectId, project);
+  assert.equal(luDoc.total, 4);
+  const legacyCrossUnit = await mcp(legacyToken, {
+    jsonrpc: '2.0', id: 53, method: 'tools/call',
+    params: { name: 'list_units', arguments: { project: soleProj } },
+  });
+  assert.equal(legacyCrossUnit.status, 403);
+
+  // 歧义单元名 → AMBIGUOUS_UNIT；不存在单元 → UNIT_NOT_FOUND
+  const ambigUnit = await mcp(token, {
+    jsonrpc: '2.0', id: 54, method: 'tools/call',
+    params: { name: 'submit_artifact_draft', arguments: { project: projectName, unit: 'Portal-2026', artifact: 'prd', text: '# x' } },
+  });
+  assert.equal(ambigUnit.body.result.isError, true);
+  assert.equal(JSON.parse(ambigUnit.body.result.content[0].text).code, 'AMBIGUOUS_UNIT');
+
+  const missingUnit = await mcp(token, {
+    jsonrpc: '2.0', id: 55, method: 'tools/call',
+    params: { name: 'submit_artifact_draft', arguments: { project: projectName, unit: '不存在的单元', artifact: 'prd', text: '# x' } },
+  });
+  assert.equal(missingUnit.body.result.isError, true);
+  assert.equal(JSON.parse(missingUnit.body.result.content[0].text).code, 'UNIT_NOT_FOUND');
+
+  // get_artifact_template & check_artifact_template（含 AT 陷阱诊断）
+  const prdTpl = JSON.parse((await mcp(token, {
+    jsonrpc: '2.0', id: 56, method: 'tools/call',
+    params: { name: 'get_artifact_template', arguments: { artifact: 'prd', unitName: '设备与物联域' } },
+  })).body.result.content[0].text);
+  assert.equal(prdTpl.version, 'prd-template-v1');
+  const atTpl = JSON.parse((await mcp(token, {
+    jsonrpc: '2.0', id: 57, method: 'tools/call',
+    params: { name: 'get_artifact_template', arguments: { artifact: 'at', unitName: '设备与物联域' } },
+  })).body.result.content[0].text);
+  assert.equal(atTpl.version, 'at-template-v1');
+
+  const badATCheck = JSON.parse((await mcp(token, {
+    jsonrpc: '2.0', id: 58, method: 'tools/call',
+    params: { name: 'check_artifact_template', arguments: { artifact: 'at', text: '### AT-01 缺预期\n- Given：已登录\n- When：提交\n' } },
+  })).body.result.content[0].text);
+  assert.equal(badATCheck.ready, false);
+  assert.ok((badATCheck.issues || []).some(i => i.code === 'AT_INCOMPLETE_GWT'));
+
+  // 显式提交 PRD 草稿到 unitA（设备与物联域）
+  const prdPush = await mcp(token, {
+    jsonrpc: '2.0', id: 59, method: 'tools/call',
+    params: {
+      name: 'submit_artifact_draft',
+      arguments: {
+        project: projectName, unit: '设备与物联域', artifact: 'prd',
+        text: prdTpl.markdown, file: 'device-prd.md', note: 'E2E 导入设备域 PRD',
+        externalId: 'wb-prd-' + run, externalVersion: '1.0.0',
+      },
+    },
+  });
+  assert.equal(prdPush.body.result.isError, undefined, JSON.stringify(prdPush.body));
+  const prdReceipt = JSON.parse(prdPush.body.result.content[0].text);
+  assert.equal(prdReceipt.version, '1.0.1');
+  assert.equal(prdReceipt.status, 'draft');
+  assert.equal(prdReceipt.projectName, projectName);
+  assert.equal(prdReceipt.unitName, '设备与物联域');
+  assert.equal(prdReceipt.artifactLabel, 'PRD');
+  assert.match(prdReceipt.artifactPageUrl, /view=plan.*artifact=prd/);
+  assert.ok(prdReceipt.message.includes(projectName) && prdReceipt.message.includes('设备与物联域'));
+
+  // 幂等重复提交（留空 project & unit，自动沿用上次项目与单元）
+  const prdDup = JSON.parse((await mcp(token, {
+    jsonrpc: '2.0', id: 60, method: 'tools/call',
+    params: {
+      name: 'submit_artifact_draft',
+      arguments: {
+        artifact: 'prd', text: prdTpl.markdown,
+        externalId: 'wb-prd-' + run, externalVersion: '1.0.0',
+      },
+    },
+  })).body.result.content[0].text);
+  assert.equal(prdDup.unchanged, true);
+  assert.equal(prdDup.usedLastProject, true);
+  assert.equal(prdDup.usedLastUnit, true);
+
+  // 只读他单元（unitB）不得篡改 lastUnit，紧接着无参推 AT 仍落 unitA
+  await mcp(token, {
+    jsonrpc: '2.0', id: 61, method: 'tools/call',
+    params: { name: 'list_artifact_versions', arguments: { project: projectName, unit: unitB.id, artifact: 'at' } },
+  });
+  const atPush = JSON.parse((await mcp(token, {
+    jsonrpc: '2.0', id: 62, method: 'tools/call',
+    params: {
+      name: 'submit_artifact_draft',
+      arguments: {
+        artifact: 'at', text: atTpl.markdown,
+        externalId: 'wb-at-' + run, externalVersion: '1.0.0',
+      },
+    },
+  })).body.result.content[0].text);
+  assert.equal(atPush.unitId, unitA.id);
+  assert.equal(atPush.version, '1.0.1');
+  assert.equal(atPush.usedLastProject, true);
+  assert.equal(atPush.usedLastUnit, true);
+  assert.equal(atPush.templateCheck.ready, true);
+  assert.equal(atPush.templateCheck.counts.checks, 4);
+  assert.match(atPush.artifactPageUrl, /view=plan.*artifact=at/);
+
+  // 读回 AT 正文核对一致，且通过 /api/artifacts/versions 核对草稿已落账
+  const gotAT = await mcp(token, {
+    jsonrpc: '2.0', id: 63, method: 'tools/call',
+    params: { name: 'get_artifact_version', arguments: { artifact: 'at', version: '1.0.1' } },
+  });
+  assert.equal(gotAT.body.result.content[0].text, atTpl.markdown);
+  const unitATVers = (await as('PA', '/api/artifacts/versions?pbc=' + unitA.id + '&artifact=at', 200)).body.versions;
+  assert.equal(unitATVers.length, 1);
+  assert.equal(unitATVers[0].st, 'draft');
+  assert.equal(unitATVers[0].source, 'WorkBuddy');
+
+  // 作废 unitDel 后：先显式推一版到 unitDel 再作废 → 留空续查触发 LAST_UNIT_UNAVAILABLE
+  await mcp(token, {
+    jsonrpc: '2.0', id: 64, method: 'tools/call',
+    params: { name: 'submit_artifact_draft', arguments: { project: projectName, unit: unitDel.id, artifact: 'prd', text: prdTpl.markdown } },
+  });
+  await as('SA', '/api/units/' + unitDel.id + '?createdSeq=' + unitDel.registrySeq, 200, undefined, 'DELETE');
+  const lastUnitGone = await mcp(token, {
+    jsonrpc: '2.0', id: 65, method: 'tools/call',
+    params: { name: 'list_artifact_versions', arguments: { artifact: 'prd' } },
+  });
+  assert.equal(lastUnitGone.body.result.isError, true);
+  assert.equal(JSON.parse(lastUnitGone.body.result.content[0].text).code, 'LAST_UNIT_UNAVAILABLE');
+
+  // 恢复 unitA 作为最近记忆以便界面校验（显式推一版 AT 1.0.2）
+  await mcp(token, {
+    jsonrpc: '2.0', id: 66, method: 'tools/call',
+    params: {
+      name: 'submit_artifact_draft',
+      arguments: {
+        project: projectName, unit: unitA.id, artifact: 'at',
+        text: atTpl.markdown, externalId: 'wb-at-' + run, externalVersion: '1.0.1',
+      },
+    },
+  });
+  console.log('PASS 交付单元 PRD/AT 两级路由、幂等、只读不改偏好、单单元引导、歧义/0单元/作废单元边界全部通过');
+
   // 轮换平台级令牌后保留 lastProject；吊销后立即 401 且不落事实。
   const rotated = (await as('SA', '/api/integrations/mcp/tokens', 201, { tokenId: issued.id })).body;
   const rotatedToken = rotated.token;
@@ -407,6 +583,24 @@ async function main() {
       await shot('04-light-config');
       const isLight = await page.evaluate(() => document.body.classList.contains('light'));
       assert.equal(isLight, true, '浅色截图必须真的在浅色主题下');
+
+      // 直达链接验证：打开回执 artifactPageUrl（PRD 与 AT）均应正确落在方案页并展示导入草稿。
+      const prdRelPath = '/?view=plan&project=' + encodeURIComponent(project) + '&unit=' + encodeURIComponent(unitA.id) + '&artifact=prd';
+      await page.goto(prdRelPath, { waitUntil: 'domcontentloaded' });
+      await page.locator('.vline').first().waitFor();
+      const prdPageText = await page.locator('body').textContent();
+      assert.match(prdPageText, /设备与物联域/, '方案页应展示目标交付单元名');
+      assert.match(prdPageText, /1\.0\.1/, '方案页应展示导入 PRD 草稿版本号');
+      assert.match(prdPageText, /草稿/, '方案页应标示草稿状态');
+      await shot('04b-plan-prd-draft');
+
+      const atRelPath = '/?view=plan&project=' + encodeURIComponent(project) + '&unit=' + encodeURIComponent(unitA.id) + '&artifact=at';
+      await page.goto(atRelPath, { waitUntil: 'domcontentloaded' });
+      await page.locator('.vline').first().waitFor();
+      const atPageText = await page.locator('body').textContent();
+      assert.match(atPageText, /1\.0\.2/, '方案页应展示最新 AT 草稿 1.0.2');
+      await shot('04c-plan-at-draft');
+      console.log('PASS 方案页直达链接精准定位 PRD / AT 导入草稿与版本线');
 
       // 未配 I3_PUBLIC_URL 的实例（BASE_NO_PUBLIC_URL）：生产环境应显示「待定」，本地/测试环境直接可用。
       if (process.env.BASE_NO_PUBLIC_URL) {

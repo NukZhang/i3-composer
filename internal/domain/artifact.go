@@ -90,6 +90,15 @@ type Ref struct {
 	V string   `json:"v"`
 }
 
+// ArtifactExternal 记录交付单元制品来自外部工具/连接器的出处（用于 MCP 提交幂等与溯源）。
+// 仅在外部通道写入时附带；老账本无该字段时反序列化为 nil，重放字节完全兼容。
+type ArtifactExternal struct {
+	Source  string `json:"source,omitempty"`
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	ReadAt  string `json:"readAt,omitempty"`
+}
+
 // Version 是一个制品版本。V 形如 1.0.3。
 // At 由调用方传入（本包不读时钟），保证纯函数。
 type Version struct {
@@ -109,8 +118,10 @@ type Version struct {
 	// 它们随版本一起进日志，所以「保存草稿」是一件真实的事，不是前端内存。
 	MD    string            `json:"md,omitempty"`
 	Files map[string]string `json:"files,omitempty"`
-	// File 是这一版正文的来源文件名（手动上传才有）。没有它的版本是编辑出来的。
+	// File 是这一版正文的来源文件名（手动上传或外部导入可选附带）。没有它的版本是编辑出来的。
 	File string `json:"file,omitempty"`
+	// External 是这一版来自外部通道（如 WorkBuddy MCP）的文档出处与幂等键。
+	External *ArtifactExternal `json:"external,omitempty"`
 	// Base/Changed 只用于人工修改：基线是保存时读到的版本（提交或上一版草稿），
 	// 差异是相对基线变化过的文件路径（按路径排序）。它们回答「这次改了什么」，
 	// 而不是拿「从哪一版派生」（DF）冒充改动范围（#IL0GEU）。

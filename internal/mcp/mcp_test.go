@@ -34,6 +34,27 @@ type fakeService struct {
 	gotCheckTxt       string
 	gotCheckFil       string
 	disableDefaultPrj bool
+
+	unitsByProj          map[string][]UnitSummary
+	removedUnitsByProj   map[string][]UnitSummary
+	listUnitsErr         error
+	recordedUnitProj     string
+	recordedUnitID       string
+	recordedUnitName     string
+	recordedUnitArtifact string
+	recordedUpdateProj   bool
+	recordUnitCalls      int
+	artVersions          []ArtifactVersionSummary
+	artAcceptedVer       string
+	artText              VersionText
+	artListErr           error
+	artGetErr            error
+	artSubmit            func(in ArtifactDraftInput) (ArtifactDraftResult, error)
+	gotArt               ArtifactDraftInput
+	artTemplateDoc       TemplateDoc
+	artTemplateErr       error
+	artCheckReport       any
+	artCheckErr          error
 }
 
 func (f *fakeService) ListProjects(context.Context, string) ([]ProjectSummary, error) {
@@ -112,6 +133,91 @@ func (f *fakeService) CheckBRDTemplate(_ context.Context, text, file string) (an
 		return f.checkReport, nil
 	}
 	return map[string]any{"ready": true, "complete": true, "pbcLocked": true}, nil
+}
+
+func (f *fakeService) ListUnits(_ context.Context, project string) ([]UnitSummary, error) {
+	if f.listUnitsErr != nil {
+		return nil, f.listUnitsErr
+	}
+	if f.unitsByProj != nil {
+		return f.unitsByProj[project], nil
+	}
+	return nil, nil
+}
+
+func (f *fakeService) LookupUnit(_ context.Context, project, idCodeOrName string) (UnitLookup, error) {
+	idCodeOrName = strings.TrimSpace(idCodeOrName)
+	for _, u := range f.removedUnitsByProj[project] {
+		if u.ID == idCodeOrName || strings.EqualFold(u.Code, idCodeOrName) ||
+			compactProjectLabel(normalizeProjectLabel(u.Name)) == compactProjectLabel(normalizeProjectLabel(idCodeOrName)) ||
+			UnitNameMatches(idCodeOrName, u.Name) {
+			return UnitLookup{Found: true, Removed: true, Unit: u}, nil
+		}
+	}
+	for _, u := range f.unitsByProj[project] {
+		if u.ID == idCodeOrName {
+			return UnitLookup{Found: true, Removed: false, Unit: u}, nil
+		}
+	}
+	return UnitLookup{}, nil
+}
+
+func (f *fakeService) RecordLastUnit(_ context.Context, projectID, projectName, unitID, unitName, artifact string, updateProject bool) error {
+	f.recordedUnitProj = projectID
+	f.recordedLastName = projectName
+	f.recordedUnitID = unitID
+	f.recordedUnitName = unitName
+	f.recordedUnitArtifact = artifact
+	f.recordedUpdateProj = updateProject
+	f.recordUnitCalls++
+	return nil
+}
+
+func (f *fakeService) ListArtifactVersions(_ context.Context, _, _, _ string) ([]ArtifactVersionSummary, string, error) {
+	return f.artVersions, f.artAcceptedVer, f.artListErr
+}
+
+func (f *fakeService) GetArtifactVersion(_ context.Context, _, _, _, _ string) (VersionText, error) {
+	return f.artText, f.artGetErr
+}
+
+func (f *fakeService) SubmitArtifactDraft(_ context.Context, project, unit, artifact string, in ArtifactDraftInput) (ArtifactDraftResult, error) {
+	in.Project, in.Unit, in.Artifact = project, unit, artifact
+	f.gotArt = in
+	if f.artSubmit != nil {
+		return f.artSubmit(in)
+	}
+	return ArtifactDraftResult{
+		Project: project, Unit: unit, Artifact: artifact,
+		V: "1.0.1", Status: "draft", Source: "WorkBuddy",
+	}, nil
+}
+
+func (f *fakeService) GetArtifactTemplate(_ context.Context, artifact, unitName string) (TemplateDoc, error) {
+	if f.artTemplateErr != nil {
+		return TemplateDoc{}, f.artTemplateErr
+	}
+	if f.artTemplateDoc.Version != "" {
+		return f.artTemplateDoc, nil
+	}
+	return TemplateDoc{
+		Artifact: artifact,
+		Version:  artifact + "-template-v1",
+		Filename: "i3-" + artifact + "-template.md",
+		Markdown: "# " + unitName + " · " + strings.ToUpper(artifact),
+	}, nil
+}
+
+func (f *fakeService) CheckArtifactTemplate(_ context.Context, artifact, text, file string) (any, error) {
+	f.gotCheckTxt = text
+	f.gotCheckFil = file
+	if f.artCheckErr != nil {
+		return nil, f.artCheckErr
+	}
+	if f.artCheckReport != nil {
+		return f.artCheckReport, nil
+	}
+	return map[string]any{"artifact": artifact, "ready": true, "complete": true}, nil
 }
 
 func newServer(svc Service) *Server { return &Server{Service: svc, Version: "9.9.9"} }
@@ -228,16 +334,19 @@ func TestToolsListShape(t *testing.T) {
 			t.Fatalf("%s 的 inputSchema 缺 required", name)
 		}
 	}
-	for _, want := range []string{ToolListProjects, ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft, ToolGetBRDTemplate, ToolCheckBRDTemplate} {
+	for _, want := range []string{
+		ToolListProjects, ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft, ToolGetBRDTemplate, ToolCheckBRDTemplate,
+		ToolListUnits, ToolListArtifactVersions, ToolGetArtifactVersion, ToolSubmitArtifactDraft, ToolGetArtifactTemplate, ToolCheckArtifactTemplate,
+	} {
 		if !names[want] {
 			t.Fatalf("tools/list 缺 %s：%v", want, names)
 		}
 	}
-	if len(tools) != 6 {
-		t.Fatalf("应有 6 个工具，实际 %d", len(tools))
+	if len(tools) != 12 {
+		t.Fatalf("应有 12 个工具，实际 %d", len(tools))
 	}
-	if names["create_project"] {
-		t.Fatal("MCP 严禁暴露 create_project")
+	if names["create_project"] || names["create_unit"] {
+		t.Fatal("MCP 严禁暴露 create_project 或 create_unit")
 	}
 }
 

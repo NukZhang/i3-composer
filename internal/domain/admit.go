@@ -83,6 +83,10 @@ type AdmitInput struct {
 	// 只有一句「没有可断言的验收标准」会让人怀疑系统没读到刚生成的那一版；
 	// 点名「AI 生成草稿尚未确认」才说清下一步该做什么（#IL2RJF）。
 	AIDraftPending []Artifact
+
+	// ExternalDraftPending 是单元里「外部工具（如 WorkBuddy）导入但尚未接受」的制品（PRD / AT）。
+	// 未经人确认的外部草稿不自动通过准入，但在拒绝原因里明确点名，避免误以为系统未收到导入内容。
+	ExternalDraftPending []Artifact
 }
 
 // AdmitCheck 是一项检查的结论。
@@ -213,6 +217,9 @@ func admitTarget(in AdmitInput) AdmitCheck {
 		// 这类版本按设计不进准入（它不是人写下的口径），拒绝理由要能直接指向下一步。
 		return badTarget(c, aiDraftPendingText(in.AIDraftPending)+"尚未确认，不能当作验收口径；请先确认或改为人工维护的版本")
 	}
+	if len(in.ExternalDraftPending) > 0 {
+		return badTarget(c, externalDraftPendingText(in.ExternalDraftPending)+"尚未接受，不能当作验收口径；请先在方案页确认/接受或改为人工维护的版本")
+	}
 	return badTarget(c, "这条工作项没写验收口径，单元里也没有人写下的验收标准（生成的模板不算）")
 }
 
@@ -223,6 +230,14 @@ func aiDraftPendingText(arts []Artifact) string {
 		names = append(names, ArtifactCN(a))
 	}
 	return "AI 生成草稿 " + strings.Join(names, " / ") + " "
+}
+
+func externalDraftPendingText(arts []Artifact) string {
+	names := make([]string, 0, len(arts))
+	for _, a := range arts {
+		names = append(names, ArtifactCN(a))
+	}
+	return "WorkBuddy 导入草稿 " + strings.Join(names, " / ") + " "
 }
 
 func badTarget(c AdmitCheck, missing string) AdmitCheck {

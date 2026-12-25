@@ -166,6 +166,48 @@ func artifactUploadError(err error) error {
 	return fmt.Errorf("%w：上传表单必须包含且仅包含一个完整文件", errBadRequest)
 }
 
+// validateArtifactMarkdownText 校验纯文本 Markdown 正文（供上传与 MCP 导入共用）：
+// 限制 1 MiB、非空、合法 UTF-8、剥离 UTF-8 BOM、统一 \r\n → \n、禁止除 \n/\t 外的控制字符。
+func validateArtifactMarkdownText(t domain.Artifact, raw string) (string, error) {
+	label := artifactAction(t)
+	if len(raw) == 0 {
+		return "", fmt.Errorf("%w：%s 不能为空", errBadRequest, label)
+	}
+	if len(raw) > artifactUploadLimit {
+		return "", fmt.Errorf("%w：%s 正文不能超过 1 MiB", errTooLarge, label)
+	}
+	if !utf8.ValidString(raw) {
+		return "", fmt.Errorf("%w：%s 不是 UTF-8 文本，需要可读的 markdown", errBadRequest, label)
+	}
+	text := strings.TrimPrefix(raw, utf8BOM)
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if strings.TrimSpace(text) == "" {
+		return "", fmt.Errorf("%w：%s 只有空白，没有可保存的内容", errBadRequest, label)
+	}
+	for _, r := range text {
+		if r == '\n' || r == '\t' {
+			continue
+		}
+		if unicode.IsControl(r) {
+			return "", fmt.Errorf("%w：%s 含有二进制控制字符（U+%04X），不是可读的 markdown", errBadRequest, label, r)
+		}
+	}
+	return text, nil
+}
+
+// sanitizeArtifactFileName 校验并清理可选来源文件名（防止路径穿越与控制字符）。
+func sanitizeArtifactFileName(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	name := path.Base(strings.ReplaceAll(raw, "\\", "/"))
+	if name == "." || name == ".." || name == "/" || len(name) > 255 || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
+		return "", fmt.Errorf("%w：来源文件名 %q 无效", errBadRequest, raw)
+	}
+	return name, nil
+}
+
 // artifactTextFromUpload 校验正文并给出落账备注。
 //
 // 只认扩展名与 mime 都对得上 text/markdown 的文件：.md 里塞一段 HTML 仍然能在编辑器里读，
@@ -184,18 +226,9 @@ func artifactTextFromUpload(t domain.Artifact, name string, data []byte) (string
 	if !utf8.Valid(data) {
 		return "", "", fmt.Errorf("%w：%s 不是 UTF-8 文本，需要可读的 markdown", errBadRequest, label)
 	}
-	text := strings.TrimPrefix(string(data), utf8BOM)
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	if strings.TrimSpace(text) == "" {
-		return "", "", fmt.Errorf("%w：%s 只有空白，没有可保存的内容", errBadRequest, label)
-	}
-	for _, r := range text {
-		if r == '\n' || r == '\t' {
-			continue
-		}
-		if unicode.IsControl(r) {
-			return "", "", fmt.Errorf("%w：%s 含有二进制控制字符（U+%04X），不是可读的 markdown", errBadRequest, label, r)
-		}
+	text, err := validateArtifactMarkdownText(t, string(data))
+	if err != nil {
+		return "", "", err
 	}
 	// 扩展名与内容都要对得上 markdown：改了扩展名的图片、zip 在这一步被挡下，
 	// 而不是变成一版「解析不了的 PRD」进版本线。
@@ -255,6 +288,9 @@ func (s *Server) artifactVersions(w http.ResponseWriter, r *http.Request, c reqC
 		}
 		if v.File != "" {
 			row["file"] = v.File
+		}
+		if v.External != nil {
+			row["external"] = v.External
 		}
 		if want != "" {
 			row["md"] = v.MD

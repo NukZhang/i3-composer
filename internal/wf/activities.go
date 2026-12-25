@@ -680,10 +680,10 @@ func generationInput(unit UnitInfo, in Input, v *store.View) GenerationInput {
 	return input
 }
 
-// 人工方案（在线编辑、文件上传或手动导入的 PRD/AD/AT/Backlog）由负责角色维护，
+// 人工方案（在线编辑、文件上传或手动导入的 PRD/AD/AT/Backlog）及经 WorkBuddy MCP 导入的方案正文，
 // 无论处于草稿态还是已提交态，流水线只重接其上游引用，不以模板占位覆盖正文与来源文件名。
 func manualPlan(v domain.Version) bool {
-	return domain.IsManualSource(v.Source) &&
+	return (domain.IsManualSource(v.Source) || v.Source == domain.SourceWorkBuddy) &&
 		(v.T == domain.PRD || v.T == domain.AD || v.T == domain.AT || v.T == domain.Backlog)
 }
 
