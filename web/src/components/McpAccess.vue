@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { S, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
+import McpQuickstartModal from './McpQuickstartModal.vue';
 import {
   buildMcpEnvironments,
   canManageTokens,
@@ -28,6 +29,7 @@ const newLabel = ref('');
 const plain = ref(null); // 生成/轮换后那一次的明文，只活在这个组件里
 const selectedEnvKey = ref('');
 const envSelectedManually = ref(false);
+const quickstartOpen = ref(false);
 
 const environments = computed(() => buildMcpEnvironments(info.value || {}));
 const currentEnv = computed(() => selectedMcpEnv(environments.value, selectedEnvKey.value));
@@ -121,13 +123,22 @@ watch(canRead, load, { immediate: true });
     <div class="ch">
       <span v-html="icon('plug')" /><h3>MCP 接入 · WorkBuddy</h3>
       <span class="spacer" />
-      <a
-        class="btn small"
-        href="/api/integrations/mcp/skills.zip"
-        download="i3-workbuddy-skills.zip"
-        title="含全部 5 个 Skill：BRD / PRD / AT / 原型 / 整目录批量同步"
-        data-mcp-download-skills
-      ><span v-html="icon('doc', 11)" /> 下载 Skill 套件</a>
+      <div class="row wrap mcp-head-actions">
+        <button
+          type="button"
+          class="btn small"
+          title="在线查看或下载 WorkBuddy × 锦程快速开始指南"
+          data-mcp-open-quickstart
+          @click="quickstartOpen = true"
+        ><span v-html="icon('eye', 11)" /> 快速开始指南</button>
+        <a
+          class="btn small"
+          href="/api/integrations/mcp/skills.zip"
+          download="i3-workbuddy-skills.zip"
+          title="含全部 5 个 Skill：BRD / PRD / AT / 原型 / 整目录批量同步"
+          data-mcp-download-skills
+        ><span v-html="icon('doc', 11)" /> 下载 Skill 套件</a>
+      </div>
     </div>
 
     <p v-if="loading && !info" class="small muted">正在加载…</p>
@@ -250,10 +261,19 @@ watch(canRead, load, { immediate: true });
         <div v-else class="mcp-snippet-pending small muted" data-mcp-snippet-pending>生产环境地址待定</div>
       </div>
     </template>
+
+    <McpQuickstartModal :open="quickstartOpen" @close="quickstartOpen = false" />
   </div>
 </template>
 
 <style scoped>
+.mcp-head-actions {
+  gap: 6px;
+  align-items: center;
+}
+.mcp-head-actions a.btn {
+  text-decoration: none;
+}
 .mcp-env-bar {
   gap: 8px;
   align-items: center;

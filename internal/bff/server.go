@@ -280,6 +280,8 @@ func (s *Server) Handler() http.Handler {
 	// 它的鉴权是 Bearer 令牌，不是工作台会话 Cookie。
 	m.HandleFunc("GET /api/integrations/mcp", s.wrap(s.mcpTokensRead))
 	m.HandleFunc("GET /api/integrations/mcp/skills.zip", s.wrap(s.mcpSkillsZip))
+	m.HandleFunc("GET /api/integrations/mcp/quickstart", s.wrap(s.mcpQuickstart))
+	m.HandleFunc("GET /api/integrations/mcp/quickstart.md", s.wrap(s.mcpQuickstart))
 	m.HandleFunc("POST /api/integrations/mcp/tokens", s.wrap(s.mcpTokenIssue))
 	m.HandleFunc("DELETE /api/integrations/mcp/tokens/{id}", s.wrap(s.mcpTokenRevoke))
 	// 端点路径可配（I3_MCP_PATH），装配时规范化；这里注册实际路径。

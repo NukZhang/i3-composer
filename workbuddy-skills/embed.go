@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/zhangkun/i3-composer/docs"
 )
 
 //go:embed i3-brd-composer i3-prd-composer i3-at-composer i3-proto-composer i3-project-sync README.md install.sh
@@ -21,12 +23,15 @@ var FS embed.FS
 // ZipFilename 是下载 Skill 套件时的默认文件名。
 const ZipFilename = "i3-workbuddy-skills.zip"
 
+// QuickstartZipEntry 是套件压缩包根目录随附的快速开始指南文件名，与 docs/WORKBUDDY_QUICKSTART.md 同源。
+const QuickstartZipEntry = "WORKBUDDY_QUICKSTART.md"
+
 // fixedModTime 保证相同源文件产出的 zip 字节序列稳定可复现。
 var fixedModTime = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// BuildZip 将内嵌的全部 5 个 Skill 目录、README.md 与 install.sh 打包为标准 zip 字节流。
+// BuildZip 将内嵌的全部 5 个 Skill 目录、README.md、install.sh 与同源快速开始指南打包为标准 zip 字节流。
 func BuildZip() ([]byte, error) {
-	var paths []string
+	entries := map[string][]byte{}
 	if err := fs.WalkDir(FS, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -38,21 +43,29 @@ func BuildZip() ([]byte, error) {
 		if base == ".DS_Store" || strings.HasSuffix(base, ".go") {
 			return nil
 		}
-		paths = append(paths, p)
+		data, err := FS.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		entries[p] = data
 		return nil
 	}); err != nil {
 		return nil, err
+	}
+	if docs.WorkBuddyQuickstartMarkdown != "" {
+		entries[QuickstartZipEntry] = []byte(docs.WorkBuddyQuickstartMarkdown)
+	}
+
+	paths := make([]string, 0, len(entries))
+	for p := range entries {
+		paths = append(paths, p)
 	}
 	sort.Strings(paths)
 
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	for _, p := range paths {
-		data, err := FS.ReadFile(p)
-		if err != nil {
-			_ = zw.Close()
-			return nil, err
-		}
+		data := entries[p]
 		hdr := &zip.FileHeader{
 			Name:     p,
 			Method:   zip.Deflate,

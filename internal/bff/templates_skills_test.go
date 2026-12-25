@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -186,6 +187,7 @@ func TestMCPSkillsZipEndpoint(t *testing.T) {
 	}
 	required := []string{
 		"README.md",
+		"WORKBUDDY_QUICKSTART.md",
 		"install.sh",
 		"i3-brd-composer/SKILL.md",
 		"i3-brd-composer/assets/i3-brd-template.md",
@@ -212,6 +214,124 @@ func TestMCPSkillsZipEndpoint(t *testing.T) {
 	}
 	if files["install.sh"].Mode()&0o111 == 0 {
 		t.Fatalf("install.sh 应具备可执行权限位，实得 mode=%o", files["install.sh"].Mode())
+	}
+	rc, err := files["WORKBUDDY_QUICKSTART.md"].Open()
+	if err != nil {
+		t.Fatalf("读取 zip 内 WORKBUDDY_QUICKSTART.md 失败: %v", err)
+	}
+	zipDoc, err := io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil {
+		t.Fatalf("读取 zip 内指南正文失败: %v", err)
+	}
+	diskDoc, err := os.ReadFile(filepath.Join("..", "..", "docs", "WORKBUDDY_QUICKSTART.md"))
+	if err != nil {
+		t.Fatalf("读取仓库 docs/WORKBUDDY_QUICKSTART.md 失败: %v", err)
+	}
+	if !bytes.Equal(zipDoc, diskDoc) {
+		t.Fatalf("skills.zip 内 WORKBUDDY_QUICKSTART.md 与仓库源文件发生漂移")
+	}
+}
+
+func TestMCPQuickstartEndpoint(t *testing.T) {
+	h := newHarness(t)
+	mux := h.bff.Handler()
+
+	diskBytes, err := os.ReadFile(filepath.Join("..", "..", "docs", "WORKBUDDY_QUICKSTART.md"))
+	if err != nil {
+		t.Fatalf("读取仓库 docs/WORKBUDDY_QUICKSTART.md 失败: %v", err)
+	}
+	wantBody := string(diskBytes)
+
+	// 1. 默认在线查看模式（兼容 .md 路径）：不强制附件下载，内容与源文件字节完全一致。
+	for _, path := range []string{"/api/integrations/mcp/quickstart", "/api/integrations/mcp/quickstart.md"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s 应返回 200，实得 %d: %s", path, rec.Code, rec.Body.String())
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "text/markdown; charset=utf-8" {
+			t.Fatalf("GET %s Content-Type 应为 text/markdown; charset=utf-8，实得 %q", path, ct)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+			t.Fatalf("GET %s Cache-Control 应为 no-cache，实得 %q", path, cc)
+		}
+		if cd := rec.Header().Get("Content-Disposition"); strings.Contains(strings.ToLower(cd), "attachment") {
+			t.Fatalf("GET %s 默认查看模式不应强制 attachment 下载，实得 %q", path, cd)
+		}
+		if rec.Body.String() != wantBody {
+			t.Fatalf("GET %s 返回正文与 docs/WORKBUDDY_QUICKSTART.md 不一致（len=%d vs %d）", path, rec.Body.Len(), len(wantBody))
+		}
+	}
+
+	// 2. 下载模式（?download=1）：返回标准 attachment 文件名响应头。
+	for _, path := range []string{"/api/integrations/mcp/quickstart?download=1", "/api/integrations/mcp/quickstart.md?download=1"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s 应返回 200，实得 %d", path, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "text/markdown; charset=utf-8" {
+			t.Fatalf("GET %s Content-Type 应为 text/markdown; charset=utf-8，实得 %q", path, ct)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+			t.Fatalf("GET %s Cache-Control 应为 no-cache，实得 %q", path, cc)
+		}
+		wantCD := `attachment; filename="jincheng-workbuddy-quickstart.md"`
+		if cd := rec.Header().Get("Content-Disposition"); cd != wantCD {
+			t.Fatalf("GET %s Content-Disposition 应为 %q，实得 %q", path, wantCD, cd)
+		}
+		if rec.Body.String() != wantBody {
+			t.Fatalf("GET %s 下载正文与 docs/WORKBUDDY_QUICKSTART.md 不一致", path)
+		}
+	}
+
+	// 3. 核查关键章节、口径一致性及防原始语法/占位泄露。
+	mustContain := []string{
+		"# WorkBuddy × 锦程（i3 Composer）快速开始指南",
+		"## 一、先看懂整体协作流程",
+		"## 二、3 分钟一次性配置",
+		"http://127.0.0.1:8080/mcp",
+		"http://58.87.67.254:8080/mcp",
+		"14 个工具",
+		"## 三、5 个官方 Skill 分工速查",
+		"i3-brd-composer",
+		"v2.1.2",
+		"i3-prd-composer",
+		"v1.1.0",
+		"i3-at-composer",
+		"i3-proto-composer",
+		"v1.0.1",
+		"i3-project-sync",
+		"v1.0.0",
+		"## 四、实战对话例子（直接照着说）",
+		"### 例子 1：",
+		"### 例子 6：",
+		"## 五、推送完成后在锦程页面做什么？",
+		"## 六、常见问题排查（FAQ）",
+	}
+	for _, sub := range mustContain {
+		if !strings.Contains(wantBody, sub) {
+			t.Fatalf("docs/WORKBUDDY_QUICKSTART.md 缺少必需内容 %q", sub)
+		}
+	}
+	mustNotContain := []string{
+		"[!TIP]",
+		"[!IMPORTANT]",
+		"[!NOTE]",
+		"[!WARNING]",
+		"```mermaid",
+		"flowchart LR",
+		"TODO",
+		"FIXME",
+		"{{",
+	}
+	for _, bad := range mustNotContain {
+		if strings.Contains(wantBody, bad) {
+			t.Fatalf("docs/WORKBUDDY_QUICKSTART.md 不应包含裸告警/未渲染 Mermaid 或占位符 %q", bad)
+		}
 	}
 }
 
