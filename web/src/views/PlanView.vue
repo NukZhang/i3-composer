@@ -20,6 +20,12 @@ import {
   structureTitle,
 } from '../adStructure.js';
 import { aiDraftBlockedReason, aiDraftBody, aiDraftRow, rowForVersion, runText, staleText, versionTag } from '../aiDrafts.js';
+import {
+  acceptDraftDisabledReason,
+  canShowAcceptDraft,
+  summarizeATCheck,
+  templateDownloadHref,
+} from '../planArtifact.js';
 
 const versions = computed(() => (S.state && S.state.versions) || {});
 const commits = computed(() => (S.state && S.state.commits) || []);
@@ -203,6 +209,124 @@ const DOC_ACT = { prd: 'prd', ad: 'acceptProto', at: 'acceptAT', backlog: 'accep
 const canWriteDoc = computed(() => !DOC_ACT[S.editArt] || S.acts.includes(DOC_ACT[S.editArt]));
 const hasUploadAct = computed(() => S.editArt !== 'backlog' && !!DOC_ACT[S.editArt] && canWriteDoc.value);
 const canUploadMarkdown = computed(() => S.roleSigned && hasUploadAct.value);
+
+// 统一标准模板下载（Gitee #IL5X7M）：PRD / AT 直接复用后端单一来源模板。
+const planTemplateHref = computed(() => templateDownloadHref(S.editArt, unit.value?.name || ''));
+
+// 方案页显式接受草稿（Gitee #IL5X7M）：仅对有权限角色、PRD/AT 且最新可见版本处于 draft 时显示。
+const accepting = ref(false);
+const acceptError = ref('');
+const showAcceptDraft = computed(() =>
+  canShowAcceptDraft({
+    signed: S.roleSigned,
+    canWrite: canWriteDoc.value,
+    artifact: S.editArt,
+    reading: reading.value,
+    latest: latestArt.value,
+  }),
+);
+const acceptDisabledReason = computed(() =>
+  acceptDraftDisabledReason({ dirty: dirty.value, accepting: accepting.value }),
+);
+
+watch(
+  () => [S.editArt, S.pbcId, latestArt.value?.v, latestArt.value?.st],
+  () => {
+    acceptError.value = '';
+  },
+);
+
+async function acceptDraft() {
+  if (!showAcceptDraft.value || accepting.value) return;
+  if (dirty.value) {
+    acceptError.value = acceptDisabledReason.value;
+    toast(acceptDisabledReason.value, 'err');
+    return;
+  }
+  const art = S.editArt;
+  const ver = latestArt.value.v;
+  accepting.value = true;
+  acceptError.value = '';
+  try {
+    const j = await api.acceptArtifact(S.pbcId, { artifact: art, version: ver }, S.projId);
+    toast('已接受 ' + ART[art].n + ' ' + (j?.version || ver), 'ok');
+    await refresh();
+  } catch (e) {
+    acceptError.value = e.message || '接受草稿失败';
+    toast(acceptError.value, 'err');
+  } finally {
+    accepting.value = false;
+  }
+}
+
+// AT 编辑器顶部实时解析状态徽标（Gitee #IL5X7M）：防抖调用 POST /api/artifacts/at/check（纯只读）。
+const atCheck = ref(null);
+const atChecking = ref(false);
+const atCheckError = ref('');
+const atCheckExpanded = ref(false);
+const atCheckBadge = computed(() => summarizeATCheck(atCheck.value));
+
+let atCheckTimer = null;
+let atCheckController = null;
+let atCheckSeq = 0;
+
+function stopATCheck() {
+  if (atCheckTimer) clearTimeout(atCheckTimer);
+  atCheckTimer = null;
+  if (atCheckController) atCheckController.abort();
+  atCheckController = null;
+}
+
+async function runATCheck(md, file) {
+  stopATCheck();
+  const seq = ++atCheckSeq;
+  const controller = new AbortController();
+  atCheckController = controller;
+  atChecking.value = true;
+  atCheckError.value = '';
+  try {
+    const rep = await api.checkATTemplate(md, file, controller.signal);
+    if (seq !== atCheckSeq) return;
+    atCheck.value = rep;
+    if (rep && rep.ready) {
+      atCheckExpanded.value = false;
+    }
+  } catch (e) {
+    if (seq !== atCheckSeq || e?.name === 'AbortError') return;
+    atCheckError.value = e.message || 'AT 解析检查失败';
+  } finally {
+    if (seq === atCheckSeq) {
+      atChecking.value = false;
+      if (atCheckController === controller) atCheckController = null;
+    }
+  }
+}
+
+watch(
+  () => [S.editArt, S.pbcId, !!S.state, reading.value, reading.value ? readText.value : text.value, latestArt.value?.v],
+  ([art, pbc, stateReady, rd, content, ver], prev) => {
+    if (art !== 'at' || !stateReady) {
+      stopATCheck();
+      atCheck.value = null;
+      atChecking.value = false;
+      atCheckError.value = '';
+      atCheckExpanded.value = false;
+      return;
+    }
+    const file = (rd && readMeta.value?.file) || latestArt.value?.file || 'at.md';
+    const switchedContext = !prev || prev[0] !== art || prev[1] !== pbc || prev[2] !== stateReady || prev[3] !== rd || prev[5] !== ver;
+    stopATCheck();
+    if (switchedContext) {
+      runATCheck(content || '', file);
+    } else {
+      atCheckTimer = setTimeout(() => {
+        atCheckTimer = null;
+        runATCheck(content || '', file);
+      }, 300);
+    }
+  },
+  { immediate: true },
+);
 
 async function addAnnotationRound() {
   try {
@@ -447,7 +571,10 @@ watch(
   },
 );
 
-onUnmounted(stopAIPoll);
+onUnmounted(() => {
+  stopAIPoll();
+  stopATCheck();
+});
 </script>
 
 <template>
@@ -659,9 +786,23 @@ onUnmounted(stopAIPoll);
     <div class="card">
       <div class="ch">
         <span v-html="icon('doc')" /><h3>{{ ART[S.editArt].n }} · 文档</h3><span class="spacer" />
-        <span class="tag" :class="dirty ? 't-warn' : latestArt.st === 'draft' ? 't-warn' : 't-ok'">
-          {{ latestArt.v || '—' }} {{ latestArt.st === 'draft' ? '草稿' : '已接受' }}
+        <span
+          class="tag"
+          :class="!latestArt.v ? 't-gray' : (dirty || latestArt.st === 'draft') ? 't-warn' : 't-ok'"
+          data-testid="plan-artifact-status"
+        >
+          <template v-if="!latestArt.v">暂无版本</template>
+          <template v-else>{{ latestArt.v }} {{ latestArt.st === 'draft' ? '草稿' : '已接受' }}</template>
         </span>
+        <a
+          v-if="planTemplateHref"
+          class="btn small"
+          style="margin-left: 8px"
+          :href="planTemplateHref"
+          :download="'i3-' + S.editArt + '-template.md'"
+          :title="'下载标准 ' + ART[S.editArt].n + ' Markdown 模板'"
+          data-testid="plan-download-template"
+        ><span v-html="icon('doc', 11)" /> 下载模板</a>
         <!-- 上传只对 PRD / AD / AT 开放：原型走导入，Backlog 由 AT 生成。 -->
         <template v-if="canUploadMarkdown">
           <input ref="uploadInput" type="file" accept=".md,.markdown,text/markdown" hidden @change="onUpload" />
@@ -686,6 +827,20 @@ onUnmounted(stopAIPoll);
           >{{ aiProgress(S.editArt) ? '生成中…' : 'AI 生成草稿' }}</button>
         </template>
         <button class="btn small primary" style="margin-left: 8px" :disabled="!!reading || !canWriteDoc" @click="saveDraft">保存草稿</button>
+        <button
+          v-if="showAcceptDraft"
+          type="button"
+          class="btn small ok"
+          style="margin-left: 6px"
+          :disabled="!!acceptDisabledReason"
+          :title="acceptDisabledReason || ('将当前 ' + ART[S.editArt].n + ' 草稿 ' + latestArt.v + ' 接受为当前生效版本')"
+          data-testid="plan-accept-draft"
+          @click="acceptDraft"
+        ><span v-html="icon('check', 11)" /> {{ accepting ? '接受中…' : '接受此草稿' }}</button>
+      </div>
+      <div v-if="acceptError" class="plan-accept-error" role="alert" data-testid="plan-accept-error">
+        <span><b>无法接受当前草稿：</b>{{ acceptError }}</span>
+        <button type="button" class="btn tiny ghost" @click="acceptError = ''">关闭</button>
       </div>
       <div class="dc">
         <div class="dc-main">
@@ -719,6 +874,40 @@ onUnmounted(stopAIPoll);
               placeholder="保存说明（可选）"
               style="width: 190px; margin-left: 8px; padding: 3px 8px; font-size: 11px"
             />
+          </div>
+          <div v-if="S.editArt === 'at'" class="at-check-bar" data-testid="at-check-bar">
+            <span v-if="atCheckError" class="tag t-warn" data-testid="at-check-error">解析检查失败：{{ atCheckError }}</span>
+            <span v-else-if="atChecking && !atCheck" class="small muted" data-testid="at-check-loading">正在解析验收用例…</span>
+            <template v-else-if="atCheck">
+              <button
+                v-if="atCheckBadge.state === 'blocked' || atCheckBadge.warnings.length"
+                type="button"
+                class="at-check-toggle"
+                :aria-expanded="atCheckExpanded"
+                data-testid="at-check-badge"
+                :data-status="atCheckBadge.state"
+                @click="atCheckExpanded = !atCheckExpanded"
+              >
+                <span class="tag" :class="atCheckBadge.tone">{{ atCheckBadge.text }}</span>
+                <span class="small muted" style="margin-left: 6px">{{ atCheckExpanded ? '收起定位 ▲' : '查看定位 ▼' }}</span>
+              </button>
+              <span
+                v-else
+                class="tag"
+                :class="atCheckBadge.tone"
+                data-testid="at-check-badge"
+                :data-status="atCheckBadge.state"
+              >{{ atCheckBadge.text }}</span>
+              <span v-if="atChecking" class="small muted" style="margin-left: 6px">更新中…</span>
+            </template>
+            <div v-if="atCheckExpanded && atCheckBadge.issues.length" class="at-check-details" data-testid="at-check-details">
+              <div v-for="(iss, idx) in atCheckBadge.issues" :key="(iss.code || 'at') + '-' + idx" class="at-check-item">
+                <span class="tag" :class="iss.severity === 'block' ? 't-err' : 't-warn'" style="font-size: 9px">{{ iss.severity === 'block' ? '阻断' : '提示' }}</span>
+                <span v-if="iss.path" class="mono small muted">{{ iss.path }}</span>
+                <span class="small">{{ iss.text }}</span>
+                <span v-if="iss.hint" class="small muted">（建议：{{ iss.hint }}）</span>
+              </div>
+            </div>
           </div>
           <DocmostEditor
             :model-value="reading ? readText : text"
@@ -921,6 +1110,58 @@ onUnmounted(stopAIPoll);
   margin-bottom: 7px;
   font-size: 11.5px;
   color: var(--err);
+}
+
+.plan-accept-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--line-err);
+  background: var(--bg-err-soft2);
+  color: var(--err-2);
+  border-radius: 8px;
+  padding: 7px 10px;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.at-check-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line-e);
+  background: var(--bg-panel);
+}
+.at-check-toggle {
+  display: inline-flex;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.at-check-details {
+  flex-basis: 100%;
+  margin-top: 4px;
+  padding: 7px 9px;
+  border: 1px dashed var(--line-warn2);
+  border-radius: 7px;
+  background: var(--bg-warn-soft2);
+  display: grid;
+  gap: 4px;
+}
+.at-check-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+  line-height: 1.5;
 }
 
 .dc-meta-inline {

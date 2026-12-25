@@ -532,15 +532,15 @@ function undoTemplate() {
     <button v-if="insertedTemplate && canEdit" class="btn small" :disabled="undoStart < 0" :title="undoStart < 0 ? '请在正文中手动调整改动过的模板' : undefined" @click="undoTemplate">
       撤销模板插入
     </button>
+    <a
+      class="btn small"
+      :href="brdAPI.templateDownloadURL(proj?.name || '')"
+      download="i3-brd-template.md"
+      title="下载标准 BRD Markdown 模板"
+      data-testid="brd-download-template"
+    ><span v-html="icon('doc', 12)" /> 下载模板</a>
     <template v-if="can">
       <input id="brd-file" ref="fileInput" type="file" accept=".md,.markdown" hidden @change="upload" />
-      <a
-        class="btn small"
-        :href="brdAPI.templateDownloadURL(proj?.name || '')"
-        download="i3-brd-template.md"
-        title="下载标准 BRD Markdown 模板，按章节填写可避免解析缺项与 PBC 漂移"
-        data-testid="brd-download-template"
-      ><span v-html="icon('doc', 12)" /> 下载 BRD 模板</a>
       <button class="btn small" :disabled="!canEdit" title=".md / .markdown · UTF-8 · 1 MiB" @click="chooseFile">上传 Markdown</button>
     </template>
     <!-- 从连接器拉 BRD（Gitee #IL2RJ7）：显式动作，不后台轮询；只对 PA / SA 显示入口。 -->

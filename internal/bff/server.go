@@ -231,9 +231,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/units/{id}/svcverify", s.wrap(s.svcVerify))
 	m.HandleFunc("GET /api/brd", s.wrap(s.brd))
 	m.HandleFunc("POST /api/brd", s.wrap(s.saveBRD))
-	// 标准 BRD 模板下载与实时模板解析检查（Gitee #IL5685）。
+	// 标准 BRD 模板下载与实时模板解析检查（Gitee #IL5685），以及统一标准模板下载（Gitee #IL5X7M）。
 	m.HandleFunc("GET /api/brd/template", s.wrap(s.brdTemplate))
 	m.HandleFunc("POST /api/brd/check", s.wrap(s.checkBRDTemplate))
+	m.HandleFunc("GET /api/templates/{kind}", s.wrap(s.downloadTemplate))
 	// v2.7：工作空间 → 项目。项目是承接容器，新建 / 加入已有都进账本。
 	m.HandleFunc("GET /api/projects", s.wrap(s.projects))
 	m.HandleFunc("POST /api/projects", s.wrap(s.createProject))
@@ -278,6 +279,7 @@ func (s *Server) Handler() http.Handler {
 	// 令牌管理是平台配置（SA），读列表给 PA / SA；/mcp 本体不走 wrap：
 	// 它的鉴权是 Bearer 令牌，不是工作台会话 Cookie。
 	m.HandleFunc("GET /api/integrations/mcp", s.wrap(s.mcpTokensRead))
+	m.HandleFunc("GET /api/integrations/mcp/skills.zip", s.wrap(s.mcpSkillsZip))
 	m.HandleFunc("POST /api/integrations/mcp/tokens", s.wrap(s.mcpTokenIssue))
 	m.HandleFunc("DELETE /api/integrations/mcp/tokens/{id}", s.wrap(s.mcpTokenRevoke))
 	// 端点路径可配（I3_MCP_PATH），装配时规范化；这里注册实际路径。
@@ -430,6 +432,8 @@ func (s *Server) Handler() http.Handler {
 	// 单元制品的显式「接受为当前版」（Gitee #IL41ZO / #IL3GBL B5）：
 	// 在它之前 artifact.accepted 只由「提交即接受」写入，AI 草稿与人工草稿都没有入口。
 	m.HandleFunc("POST /api/artifacts/accept", s.wrap(s.acceptArtifact))
+	// AT 实时确定性解析体检（Gitee #IL5X7M）：复用 domain.AnalyzeATTemplate，纯只读不落账。
+	m.HandleFunc("POST /api/artifacts/at/check", s.wrap(s.checkATTemplate))
 	m.HandleFunc("GET /api/artifacts/versions", s.wrap(s.artifactVersions))
 	// AD 结构化（Gitee #IL2RJA）：结构视图只读；抽取与确认各落一版新的 AD 草稿。
 	m.HandleFunc("GET /api/artifacts/ad-structure", s.wrap(s.adStructure))

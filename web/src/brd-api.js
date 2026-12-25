@@ -32,10 +32,10 @@ export const brdAPI = {
   originalURL(project, version) {
     return versionPath(project, version) + '/original';
   },
-  // 标准 BRD 模板下载与实时解析检查（Gitee #IL5685）。
+  // 标准 BRD 模板下载与实时解析检查（Gitee #IL5685 / #IL5X7M）。
   templateDownloadURL(projectName) {
     const q = projectName ? '?projectName=' + encodeURIComponent(projectName) : '';
-    return '/api/brd/template' + q;
+    return '/api/templates/brd' + q;
   },
   templateSpec(projectName) {
     const q = projectName ? '&projectName=' + encodeURIComponent(projectName) : '';

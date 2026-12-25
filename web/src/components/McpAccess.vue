@@ -120,6 +120,13 @@ watch(canRead, load, { immediate: true });
   <div v-if="canRead" class="card" data-mcp-card>
     <div class="ch">
       <span v-html="icon('plug')" /><h3>MCP 接入 · WorkBuddy</h3>
+      <span class="spacer" />
+      <a
+        class="btn small"
+        href="/api/integrations/mcp/skills.zip"
+        download="i3-workbuddy-skills.zip"
+        data-mcp-download-skills
+      ><span v-html="icon('doc', 11)" /> 下载 Skill 套件</a>
     </div>
 
     <p v-if="loading && !info" class="small muted">正在加载…</p>

@@ -545,7 +545,7 @@ func (s *Server) initialize(params json.RawMessage) (any, *failure) {
 			"1. 只往锦程已有项目与已有交付单元推送，不支持自动新建项目或新建单元；可用 list_projects 查项目、list_units 查项目下交付单元。\n" +
 			"2. 支持两级默认路由（Project → Unit）：首次未指定将返回已有项目或单元列表供用户确认，推送成功后自动记住并后续沿用；只读工具不会改变上次目标；存量单项目令牌跨项目返回 403。\n" +
 			"3. 每次 submit_brd_draft 完成后必须醒目展示：目标项目名称（projectName）、版本号（version）、是否沿用上次项目（usedLastProject）及确认页链接（brdPageUrl）。\n" +
-			"4. 每次 submit_artifact_draft（PRD/AT）完成后必须醒目展示：目标项目名称（projectName）、目标交付单元名称（unitName）、制品类型（PRD/AT）、版本号（version）、是否沿用上次目标（usedLastProject/usedLastUnit）及方案页直达链接（artifactPageUrl）。\n" +
+			"4. 每次 submit_artifact_draft（PRD/AT）完成后必须醒目展示：目标项目名称（projectName）、目标交付单元名称（unitName）、制品类型（PRD/AT）、版本号（version）、是否沿用上次目标（usedLastProject/usedLastUnit）、当前文档方案页直达链接（artifactPageUrl）以及「下一步前往生成/查看 PBC 详细 AD」直达链接（detailAdPageUrl）。\n" +
 			"5. 所有提交工具只落草稿（不自动确认/接受/提交）；推荐先用 get_*_template 与 check_*_template 做只读体检后再推送。",
 	}, nil
 }

@@ -44,6 +44,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
+COPY workbuddy-skills ./workbuddy-skills
 COPY .agents/skills/ ./.agents/skills/
 RUN go build -trimpath -o /out/i3-composer ./cmd/i3-composer
 
@@ -53,6 +54,7 @@ COPY deploy ./deploy
 # Go 单测按仓库相对路径核对文档互引、AD Schema、评审核对表、医美 BRD 样例与历史会话账本（#IL5HV7）；
 # 仅拷入 go-test 阶段，不进入 go-build 及最终 app 运行镜像。
 COPY docs/glossary.md docs/EXECUTION.md docs/whitepaper.md docs/ad-design-model-v2.schema.json docs/ad-evaluation.md ./docs/
+COPY docs/templates ./docs/templates
 COPY docs/proposals/2026-12-multi-agent/ad-workbench/brd.md ./docs/proposals/2026-12-multi-agent/ad-workbench/
 COPY docs/selftest-conv-e2e-rerun/ledger/session-WNUY56DMZOVWLTX6AYMDN4PLSS.json ./docs/selftest-conv-e2e-rerun/ledger/
 
