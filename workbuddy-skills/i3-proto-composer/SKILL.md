@@ -6,7 +6,7 @@ description: 当用户需要把本地 HTML 交互原型（或 PNG/JPEG/PDF 原�
 description_zh: 离线校验本地 HTML/图片/PDF 原型并上传交付到锦程指定项目的指定 PBC 交付单元，确保原型页即时交互预览与详细 AD 原型语义提取自动识别，返回完整可点击链接回执。
 description_en: Validate and push local HTML/PNG/JPEG/PDF prototypes into existing i3-composer PBC delivery units with offline structural checks, relative-asset warnings, two-level routing, and full clickable links to PrototypeView and PBC Detailed AD.
 when-to-use: 当用户说“把这个 HTML 原型推到锦程”“上传原型到某项目的 XX 单元”“检查并导入原型页面”“看看某单元已有哪些原型”或任何涉及校验、上传、交付本地原型文件到锦程交付单元的请求时自动使用。
-version: "1.0.0"
+version: "1.0.1"
 user-invocable: true
 disable-model-invocation: false
 allowed-tools: [Read, Grep, Glob, Write, Edit, Bash]
@@ -59,7 +59,11 @@ python3 ~/.workbuddy/skills/i3-proto-composer/scripts/check_proto.py --file "<�
 - 文件存在、非空、安全文件名（禁止路径穿越）、扩展名受支持（`.html` / `.htm` / `.png` / `.jpg` / `.jpeg` / `.pdf`）；
 - 单文件体积不超过 **5 MiB** 上限（超限时明确告知用户需压缩图片或拆分页面）；
 - HTML 文件为合法 UTF-8、无 NUL 字节、具备基本 HTML 结构并自动提取页面标题；
-- 若检测到本地相对静态资源引用（如 `<link href="assets/proto.css">`、`<script src="assets/proto.js">`、`<img src="./...">`）：**不阻断上传**，但记录温和提示；如原 HTML 同目录存在小型本地 CSS/JS 且用户希望单文件预览样式完整，可在内存中只读内联（严禁改写本地源文件），或直接上传原 HTML 并在回执中附注说明。
+- 若检测到本地相对静态资源引用（如 `<link href="assets/proto.css">`、`<script src="assets/proto.js">`）且 `existsLocally: true`：**不阻断上传**，并推荐立即调用离线脚本的只读内联模式将同目录相对 CSS/JS 打包到独立临时文件后再提交（**严禁覆盖或修改本地源原型文件**），以确保锦程原型页沙箱 iframe 完整呈现样式与交互且零 CSP 报错：
+  ```bash
+  python3 ~/.workbuddy/skills/i3-proto-composer/scripts/check_proto.py --file "<本地原型路径>" --inline-out "/tmp/i3-proto-bundled-$(basename '<本地原型路径>')"
+  ```
+  提交时仍使用原文件名作为 `fileName`（如 `p6-1.html`），并读取临时单文件正文传入 `html`，推送完成后顺手清理临时文件。
 
 ### 第 3 步：准备内容并调用 `submit_prototype`
 
