@@ -178,17 +178,40 @@ export function tokenScopeState(token) {
   };
 }
 
-// tokenLastProjectState 展示全项目令牌的最近推送项目或单项目固定绑定目标。
+function formatArtifactLabel(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'prd') return 'PRD';
+  if (s === 'at') return 'AT';
+  if (s === 'brd') return 'BRD';
+  return '';
+}
+
+function formatLastUnitSub(token) {
+  if (!token || !token.lastUnit) return null;
+  const unitLabel = token.lastUnitName || token.lastUnit;
+  const artLabel = formatArtifactLabel(token.lastArtifact);
+  const prefix = artLabel && artLabel !== 'BRD' ? `${artLabel} · ` : '';
+  if (token.lastUnitValid === false) {
+    return { text: `${prefix}${unitLabel}（已移除）`, stale: true };
+  }
+  const timePart = token.lastPushedAt ? ` · ${token.lastPushedAt}` : '';
+  return { text: `${prefix}${unitLabel}${timePart}`, stale: false };
+}
+
+// tokenLastProjectState 展示全项目令牌的最近推送项目/单元或单项目固定绑定目标。
 export function tokenLastProjectState(token) {
   if (!token) return { text: '—', sub: '', stale: false };
   const isAll = token.scope === 'all' || (!token.scope && !token.proj);
+  const unitSub = formatLastUnitSub(token);
   if (!isAll) {
     const projLabel = token.projName || token.proj || '—';
-    return {
-      text: `固定：${projLabel}`,
-      sub: token.projArchived ? '绑定项目已归档' : '存量单项目绑定',
-      stale: !!token.projArchived,
-    };
+    if (token.projArchived) {
+      return { text: `固定：${projLabel}`, sub: '绑定项目已归档', stale: true };
+    }
+    if (unitSub) {
+      return { text: `固定：${projLabel}`, sub: unitSub.text, stale: unitSub.stale };
+    }
+    return { text: `固定：${projLabel}`, sub: '存量单项目绑定', stale: false };
   }
   if (!token.lastProject) {
     return { text: '未推送', sub: '首次推送将引导选择项目', stale: false };
@@ -199,6 +222,13 @@ export function tokenLastProjectState(token) {
       text: `${name}（已失效）`,
       sub: '原项目已归档或不存在，下次需重选',
       stale: true,
+    };
+  }
+  if (unitSub && formatArtifactLabel(token.lastArtifact) !== 'BRD') {
+    return {
+      text: name,
+      sub: unitSub.text,
+      stale: unitSub.stale,
     };
   }
   return {

@@ -1,6 +1,7 @@
 package bff
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -136,6 +137,47 @@ func TestAdmitInputRecognizesUploadedATAndPRD(t *testing.T) {
 		}
 		if res := domain.Admit(in); !res.Pass {
 			t.Fatalf("AT 未命中时回落人工 PRD 应通过准入，实际 reasons=%+v", res.Reasons)
+		}
+	})
+
+	t.Run("workbuddy draft AT stays blocked with clear hint until accepted", func(t *testing.T) {
+		if domain.IsManualSource(domain.SourceWorkBuddy) {
+			t.Fatalf("IsManualSource(SourceWorkBuddy) 必须保持 false")
+		}
+		draftView := &store.View{
+			Items: map[string]*store.Item{item.ID: item},
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.AT: {
+					{
+						T: domain.AT, V: "1.0.1", Source: domain.SourceWorkBuddy, St: domain.StDraft,
+						MD: "### AT-01 审核提交\n- Given：已登录\n- When：提交审核\n- Then：状态变更为待审核",
+					},
+				},
+			},
+		}
+		in := s.admitInput(draftView, item)
+		res := domain.Admit(in)
+		if res.Pass {
+			t.Fatalf("未接受的 WorkBuddy 草稿不应直接通过准入")
+		}
+		if len(res.Reasons) == 0 || !strings.Contains(res.Reasons[0].Missing, "WorkBuddy 导入草稿") {
+			t.Fatalf("未接受 WorkBuddy 草稿拒绝理由应明确点名，实际 reasons=%+v", res.Reasons)
+		}
+
+		acceptedView := &store.View{
+			Items: map[string]*store.Item{item.ID: item},
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.AT: {
+					{
+						T: domain.AT, V: "1.0.1", Source: domain.SourceWorkBuddy, St: domain.StAccepted,
+						MD: "### AT-01 审核提交\n- Given：已登录\n- When：提交审核\n- Then：状态变更为待审核",
+					},
+				},
+			},
+		}
+		inAccepted := s.admitInput(acceptedView, item)
+		if resAccepted := domain.Admit(inAccepted); !resAccepted.Pass {
+			t.Fatalf("已接受的 WorkBuddy AT 应通过准入，实际 reasons=%+v", resAccepted.Reasons)
 		}
 	})
 }

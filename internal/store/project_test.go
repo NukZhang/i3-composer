@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/zhangkun/i3-composer/internal/domain"
 )
 
 func TestProjectItemDependsOnCreateUpdateAndNormalize(t *testing.T) {
@@ -125,5 +127,48 @@ func TestProjectItemDependsOnLegacyLedgerCompatibility(t *testing.T) {
 	}
 	if strings.Contains(string(data), "dependsOn") {
 		t.Fatalf("空 dependsOn 应被 omitempty 省略，实际 JSON：%s", data)
+	}
+}
+
+func TestProjectArtifactDraftMDBase64AndExternalCompat(t *testing.T) {
+	largeMD := "# 大文档 PRD\n\n" + strings.Repeat("需求正文内容。", 200)
+	draft := PrototypeDeliveryDraft{
+		Version: domain.Version{
+			T:      domain.PRD,
+			V:      "1.0.1",
+			At:     "12-25 09:00",
+			By:     "WorkBuddy · mt01",
+			Source: domain.SourceWorkBuddy,
+			St:     domain.StDraft,
+			Note:   "WorkBuddy 导入草稿",
+			File:   "large-prd.md",
+			External: &domain.ArtifactExternal{
+				Source:  "mcp",
+				ID:      "wb-doc-1",
+				Version: "1.0.0",
+				ReadAt:  "12-25 09:00",
+			},
+		},
+		MDBase64: []byte(largeMD),
+	}
+	legacyRaw := json.RawMessage(`{"t":"at","v":"1.0.1","at":"12-24 10:00","by":"BA","source":"手动编辑","st":"accepted","note":"老版本","md":"### AT-01\n- Given：a\n- When：b\n- Then：c"}`)
+
+	v, err := Project("fee", []Fact{
+		factOf(t, 1, FactArtifactDrafted, draft),
+		{Seq: 2, Type: FactArtifactDrafted, Payload: legacyRaw},
+	})
+	if err != nil {
+		t.Fatalf("重放含 MDBase64 与老版本事实失败：%v", err)
+	}
+	prd, ok := domain.LatestVersion(v.Versions, domain.PRD)
+	if !ok || prd.MD != largeMD {
+		t.Fatalf("MDBase64 应还原完整正文，实际 ok=%v len=%d", ok, len(prd.MD))
+	}
+	if prd.External == nil || prd.External.ID != "wb-doc-1" || prd.External.Version != "1.0.0" {
+		t.Fatalf("External 元数据丢失：%+v", prd.External)
+	}
+	at, ok := domain.LatestVersion(v.Versions, domain.AT)
+	if !ok || at.External != nil || !strings.Contains(at.MD, "AT-01") {
+		t.Fatalf("老账本 AT 重放异常：%+v", at)
 	}
 }

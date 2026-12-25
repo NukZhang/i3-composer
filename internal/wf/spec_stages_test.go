@@ -343,3 +343,48 @@ func TestSpecClarifyBlocksGuidedModeWithOpenQuestions(t *testing.T) {
 		t.Fatalf("guided 模式存在未答复澄清问题时必须暂停受阻，不得自动拍板：%+v", clarRes)
 	}
 }
+
+func TestGenArtifactsPreservesWorkBuddyImportedPRDAndAT(t *testing.T) {
+	log, pipe, in, cleanup := setupSpecStageFixture(t, "fast")
+	defer cleanup()
+	ctx := t.Context()
+
+	wbPRD := "# 设备域 PRD\n\n## 1. 业务目标与范围\nWorkBuddy 导入的真实业务需求。\n"
+	wbAT := "# 设备域 AT\n\n### AT-01 正常创建\n- Given：操作人已登录\n- When：提交单据\n- Then：返回成功\n"
+	if _, err := log.Append(ctx, in.PBC, store.FactArtifactDrafted, "WorkBuddy · mt01", domain.Version{
+		T: domain.PRD, V: "1.0.1", Source: domain.SourceWorkBuddy, St: domain.StDraft, MD: wbPRD, Note: "WorkBuddy 导入 PRD",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, in.PBC, store.FactArtifactDrafted, "WorkBuddy · mt01", domain.Version{
+		T: domain.AT, V: "1.0.1", Source: domain.SourceWorkBuddy, St: domain.StDraft, MD: wbAT, Note: "WorkBuddy 导入 AT",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	factsBeforeStart, err := log.Load(ctx, in.PBC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.OrdinaryStart.AfterSeq = len(factsBeforeStart)
+
+	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: deliveryFixtureExecutor(t, pipe)}}
+	if res, err := acts.GenArtifacts(ctx, wf.StepInput{Input: in, Step: 0, OpID: "wb-keep/0"}); err != nil || !res.OK {
+		t.Fatalf("GenArtifacts 失败：res=%+v err=%v", res, err)
+	}
+	facts, err := log.Load(ctx, in.PBC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := store.Project(in.PBC, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prd, _ := domain.LatestVersion(v.Versions, domain.PRD)
+	if prd.Source != domain.SourceWorkBuddy || prd.MD != wbPRD {
+		t.Fatalf("WorkBuddy 导入的 PRD 不应被脚手架覆盖，实际 source=%q md=%q", prd.Source, prd.MD)
+	}
+	at, _ := domain.LatestVersion(v.Versions, domain.AT)
+	if at.Source != domain.SourceWorkBuddy || at.MD != wbAT {
+		t.Fatalf("WorkBuddy 导入的 AT 不应被脚手架覆盖，实际 source=%q md=%q", at.Source, at.MD)
+	}
+}

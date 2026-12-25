@@ -39,11 +39,12 @@ func (s *Server) admitInput(v *store.View, it *store.Item) domain.AdmitInput {
 	}
 	in.HasBacklog = domain.Latest(v.Versions, domain.Backlog) != ""
 
-	// 人写下的验收口径：AT 优先，其次 PRD；在线编辑、文件上传与手动导入均视为人工口径。
-	// 若两者均存在人工维护版本，同时把 PRD 传作回落口径，避免 AT 未识别出可断言格式时放弃核验 PRD。
+	// 人写下或已显式接受的外部导入验收口径：AT 优先，其次 PRD；
+	// 在线编辑、文件上传、手动导入，以及经人接受确认（St=accepted）的 WorkBuddy 导入版本均有效；
+	// 未接受的 WorkBuddy 草稿不直接放行，留进 ExternalDraftPending 在拒绝时点名提醒。
 	if it.Repair == nil {
-		atMD, hasAT := manualText(v.Versions, domain.AT)
-		prdMD, hasPRD := manualText(v.Versions, domain.PRD)
+		atMD, hasAT := admitAcceptText(v.Versions, domain.AT)
+		prdMD, hasPRD := admitAcceptText(v.Versions, domain.PRD)
 		if hasAT {
 			in.HumanAcceptText, in.HumanAcceptFrom = atMD, "AT"
 			if hasPRD {
@@ -63,6 +64,7 @@ func (s *Server) admitInput(v *store.View, it *store.Item) domain.AdmitInput {
 	// 准入本来就不会采用；这里只把「有这类草稿」带给 domain，拒绝时点名是哪一份
 	// （Gitee #IL2RJF）。按依赖序给，先 PRD 再 AD 再 AT。
 	in.AIDraftPending = aiDraftPending(v.Versions)
+	in.ExternalDraftPending = externalDraftPending(v.Versions)
 	return in
 }
 
@@ -79,6 +81,36 @@ func aiDraftPending(versions map[domain.Artifact][]domain.Version) []domain.Arti
 		out = append(out, t)
 	}
 	return out
+}
+
+// externalDraftPending 列出单元里「WorkBuddy 外部导入、仍停留在草稿」的 PRD / AT。
+func externalDraftPending(versions map[domain.Artifact][]domain.Version) []domain.Artifact {
+	var out []domain.Artifact
+	for _, t := range []domain.Artifact{domain.PRD, domain.AT} {
+		cur, ok := domain.LatestVersion(versions, t)
+		if !ok || cur.Source != domain.SourceWorkBuddy || cur.St != domain.StDraft {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// admitAcceptText 取可供准入核验的最新有效验收口径：
+// 1. 人工维护版本（domain.IsManualSource）；
+// 2. WorkBuddy 导入且已经人显式接受（St == domain.StAccepted）的版本。
+// 保持 domain.IsManualSource(SourceWorkBuddy) == false 不变，未确认的外部草稿绝不绕过准入。
+func admitAcceptText(versions map[domain.Artifact][]domain.Version, t domain.Artifact) (string, bool) {
+	vs := versions[t]
+	for i := len(vs) - 1; i >= 0; i-- {
+		v := vs[i]
+		if domain.IsManualSource(v.Source) || (v.Source == domain.SourceWorkBuddy && v.St == domain.StAccepted) {
+			if md := strings.TrimSpace(v.MD); md != "" {
+				return md, true
+			}
+		}
+	}
+	return "", false
 }
 
 // manualText 取指定制品「人工维护」的最新一版正文。

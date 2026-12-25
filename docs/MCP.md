@@ -1,15 +1,16 @@
-# 锦程侧 MCP 服务器（Gitee #IL367H / #IL5Q0M）
+# 锦程侧 MCP 服务器（Gitee #IL367H / #IL5Q0M / #IL5UHK）
 
-本文是 MCP 接入的唯一口径：协议与传输选择、六个工具的语义、平台级全项目令牌与默认项目路由（A 方案）、
-鉴权与幂等、WorkBuddy 侧的配置步骤、安全边界，以及**没做**与演进预留的部分。
+本文是 MCP 接入的唯一口径：协议与传输选择、十二个工具的语义（6 个项目/BRD 工具 + 6 个交付单元 PRD/AT 工具）、
+平台级全项目令牌与两级默认路由（Project → Unit，A 方案）、鉴权与幂等、WorkBuddy 侧的配置步骤、安全边界，以及**没做**与演进预留的部分。
 
 配套代码：
 
-- `internal/mcp/mcp.go` —— 协议层（JSON-RPC 2.0、握手、六张工具名片、项目路由决策表、错误码）。只依赖一个 `Service` 接口，能单独测。
-- `internal/bff/mcp.go` —— 鉴权、平台级/存量单项目令牌生命周期、Dapr 偏好键（`lastProject`）与六个工具实现（复用既有项目与 BRD 读写及模板校验路径）。
+- `internal/mcp/mcp.go` + `internal/mcp/unit_artifacts.go` —— 协议层（JSON-RPC 2.0、握手、十二张工具名片、项目与交付单元两级路由决策表、错误码）。只依赖一个 `Service` 接口，能单独测。
+- `internal/bff/mcp.go` + `internal/bff/mcp_unit_artifacts.go` —— 鉴权、平台级/存量单项目令牌生命周期、Dapr 偏好键（`lastProject` 与 `lastUnitsByProject`）与十二个工具实现（复用既有项目、单元与 BRD/PRD/AT 读写及模板体检路径）。
+- `internal/domain/prd_at_template.go` —— PRD / AT 标准模板与确定性体检器（AT 严格复用 `DeliveryChecksFromAT` 并拆解常见解析陷阱）。
 - `internal/store/mcp_tokens.go` —— 令牌事实与投影（账本只落元数据与掩码，不含明文与摘要；存量无 `scope` 事实零迁移归一化）。
 - `web/src/components/McpAccess.vue` + `web/src/mcpAccess.js` —— 配置页的「MCP 接入」平台级区块与展示层纯函数。
-- `internal/bff/mcp_test.go`、`internal/mcp/mcp_test.go`、`internal/store/mcp_tokens_test.go`、`web/test/mcpAccess.test.mjs`、`web/e2e/acceptance_mcp.cjs` —— 单测与验收脚本。
+- `internal/bff/mcp_test.go`、`internal/bff/mcp_unit_artifacts_test.go`、`internal/mcp/mcp_test.go`、`internal/mcp/unit_artifacts_test.go`、`internal/domain/prd_at_template_test.go`、`internal/store/mcp_tokens_test.go`、`web/test/mcpAccess.test.mjs`、`web/e2e/acceptance_mcp.cjs` —— 单测与验收脚本。
 
 ## 一、方向：客户机上的 WorkBuddy 连到服务器
 
@@ -54,7 +55,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 | `initialize` | 返回 `protocolVersion`、`capabilities: { tools: {} }`、`serverInfo: { name: "jincheng", version }`、一段 `instructions` |
 | `notifications/initialized` | 通知：HTTP `204`，无响应体 |
 | `ping` | 回空 `result`，握手期客户端常调 |
-| `tools/list` | 六个工具的 `name` / `description` / `inputSchema`（不提供 `create_project`） |
+| `tools/list` | 十二个工具的 `name` / `description` / `inputSchema`（不提供 `create_project` / `create_unit`） |
 | `tools/call` | 按 `name` 分发，返回 `{ content: [{type:"text", text}], isError? }` |
 
 其他通知（任意以 `notifications/` 开头的无 id 请求）一律 `204`，不回错误对象——
@@ -82,7 +83,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 `result: { content: [{type:"text", text:"…原因原文…"}], isError: true }`。
 这样客户端才能把这句话原样展示给用户——「版本 v9.9 不存在」和「请求不合协议」是两件事。
 
-## 三、六个工具与默认项目路由
+## 三、十二个工具与两级默认路由（Project → Unit）
 
 ### `list_projects`
 
@@ -260,9 +261,31 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 - 空正文、非合法 UTF-8、含 NUL（`\x00`）字节或超过 1 MiB 上限返回工具错误（`isError: true`），与保存/上传硬限制一致；
 - 推荐 WorkBuddy 在调用 `submit_brd_draft` 前先通过本工具自检至 `ready=true && complete=true && issues=[]`。
 
+### 交付单元与 PRD / AT 工具（6 个统一泛型工具，预留未来扩展 AD）
+
+所有单元级工具采用统一 `artifact` 枚举（当前支持 `"prd"` / `"at"`，未来扩 AD 零新增工具），并严格执行**两级路由（`Project → Unit`）**：
+
+1. **项目层先锁定**：先按既有 15 场景 `resolveProject` 确定目标活跃项目（绝不跨全平台盲搜同名单元；存量单项目令牌跨项目维持 403）。
+2. **单元层 4 档防误推匹配**：在目标项目活跃单元集合内按「精确 `unit.ID`（命中 `^pbc-[0-9a-f]{8,}$` 严禁模糊退化）→ 精确 `unit.Code` → 归一化精确 `unit.Name` → 结构化简称」定位；多命中返回 `AMBIGUOUS_UNIT`，命中已作废单元返回 `UNIT_REMOVED`，0 命中返回 `UNIT_NOT_FOUND`（明示不支持自动新建交付单元）。
+3. **缺省单元路由与记忆（`LastUnitsByProject`）**：
+   - 项目下无任何交付单元 → `NO_UNITS_AVAILABLE`；
+   - 该项目首次未指定 `unit`（无论 1 个还是多个单元）→ `UNIT_SELECTION_REQUIRED`（仅有 1 个单元时标注 `soleUnit: true`），确认一次并推送成功后按项目记住；
+   - 后续未指定 `unit` → 自动沿用 `LastUnitsByProject[projectId]`（`unitRoutedFrom: "last_unit"`、`usedLastUnit: true`）；
+   - 若记忆单元已被作废移除 → 返回 `LAST_UNIT_UNAVAILABLE` 并附当前活跃单元列表引导重选，**绝不盲推到其他单元**；
+   - **只读工具严禁篡改偏好**：仅 `submit_artifact_draft` 成功（含幂等命中）更新 `LastUnitsByProject[projectId]`（全项目令牌同步更新 `lastProject`）。
+
+| 工具名 | 必填入参 | 行为说明 |
+|---|---|---|
+| `list_units` | 无（可选 `project`/`projectName`/`query`/`kind`） | 列出目标项目下全部活跃交付单元（`isLastUnit` 置顶，`pbc` 优先于 `agent`），含最新 PRD/AT 版本与方案页直达链接；只读不改偏好 |
+| `list_artifact_versions` | `artifact`（`prd`\|`at`） | 列出目标项目+单元的制品版本线摘要、`acceptedVersion`、`latestExternalId/Version` 与 `artifactPageUrl`；不含正文，只读不改偏好 |
+| `get_artifact_version` | `artifact`, `version` | 读取某一版 PRD/AT 正文 Markdown（纯文本，超 1 MiB 明确报错不截断）；只读不改偏好 |
+| `submit_artifact_draft` | `artifact`, `text`（可选 `note`/`file`/`externalId`/`externalVersion`/`source`） | 写 `FactArtifactDrafted`（`st="draft"`，不自动接受/提交）；支持 `externalId + externalVersion` 幂等与 `>512 KiB` `MDBase64`；回执必显项目名、单元名、制品类型、版本号、是否沿用、体检摘要与 `artifactPageUrl` |
+| `get_artifact_template` | `artifact`（可选 `unitName`） | 只读返回标准 PRD（`prd-template-v1`）或 AT（`at-template-v1`）Markdown 模板与章节规范（不落账） |
+| `check_artifact_template` | `artifact`, `text`（可选 `file`） | 只读确定性体检（不落账）；AT 复用 `domain.DeliveryChecksFromAT` 并拆解定位重复编号（`AT_DUPLICATE_ID`）、缺失 GWT（`AT_INCOMPLETE_GWT`）、孤立 `AT-` 行阻断表格（`AT_HEADER_TABLE_CONFLICT`）与表格缺列（`AT_TABLE_INVALID`） |
+
 ## 四、幂等
 
-- 键 = `mcp（通道）+ externalId + externalVersion`。
+- **BRD 幂等键** = `mcp（通道）+ externalId + externalVersion`；**PRD / AT 幂等键** = `mcp（通道）+ artifact + externalId + externalVersion`（落在单元账本 `domain.Version.External` 字段）。
 - 同一对重复提交**不产生第二版**：回执 `unchanged: true`，`version` 是已经落过的那一版，
   `message` 写「已是最新：外部文档 X 版本 Y 已落为 vZ，本次未新增」。
 - `externalVersion` 变新：新增一版（版本号按项目版本线继续递增）。
@@ -279,7 +302,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 - **服务端只存 SHA-256 摘要**，写进 Dapr 状态存储（三格，均带 `LEDGER_PREFIX` 隔离）：
   - `i3-mcp-token-d-<hex>` 反查格（`{id, scope, proj}`）；
   - `i3-mcp-token-i-<id>` 指针格（`{digest, scope, proj}`，轮换走 ETag CAS 更新）；
-  - `i3-mcp-token-pref-<id>` 路由偏好格（`{lastProject, lastProjectName, lastPushedAt, lastUnitsByProject}`，仅全项目令牌在 `submit_brd_draft` 成功后走 ETag CAS 更新，不写进 `integrations` 账本，轮换保留，吊销清理）。
+  - `i3-mcp-token-pref-<id>` 路由偏好格（`{lastProject, lastProjectName, lastPushedAt, lastArtifact, lastUnitsByProject, lastUnitNamesByProject}`，仅在 `submit_brd_draft` / `submit_artifact_draft` 成功后走 ETag CAS 更新，不写进 `integrations` 账本，轮换保留，吊销清理；全项目与存量单项目令牌均支持按项目记忆最近单元）。
 - 账本（`integrations`）只落：`id`、`scope`、`proj`（单项目时）、`label`（可选备注，≤40 字）、掩码 `mask`（头尾各 4 位）、创建人、时间、吊销状态，并预留 `allowedProjects` / `ownerId` / `capabilities` 字段支撑未来多项目白名单与企业用户权限演进。存量账本与 Redis 索引缺 `scope` 时自动按 `proj != ""` 归一化，零迁移兼容。
 - 明文只出现在**生成（或轮换）那一次**的响应里，之后接口与页面只有掩码。
 
@@ -332,8 +355,8 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
    - **本地**：`http://127.0.0.1:8080<mcpPath>`（默认 `/mcp`）
    - **测试环境**：`http://58.87.67.254:8080<mcpPath>`
    - **生产环境**：若服务端显式配置了非本地/非测试的 `I3_PUBLIC_URL`，自动填充为 `<I3_PUBLIC_URL><mcpPath>`；未配置时显示「待定」且不输出无效占位配置片段。
-4. 重启 WorkBuddy（或重连 MCP）；首次接入该自定义 MCP 连接器时，进入 WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」界面点击「信任」确认启用，它会在握手时调 `initialize` → `notifications/initialized` → `tools/list` 并载入 6 个工具。
-5. 之后客户机上的 AI 即可通过同一把令牌向锦程任意已有项目推送 BRD：首次未指定项目会先列出已有项目供选择，推送成功后自动记住并沿用，每次回执都会醒目展示目标项目名称。
+4. 重启 WorkBuddy（或重连 MCP）；首次接入该自定义 MCP 连接器时，进入 WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」界面点击「信任」确认启用，它会在握手时调 `initialize` → `notifications/initialized` → `tools/list` 并载入 12 个工具。
+5. 之后客户机上的 AI 即可通过同一把令牌向锦程任意已有项目推送 BRD，以及向项目下已有交付单元推送 PRD / AT 草稿：首次未指定项目或单元会先列出已有候选供选择，推送成功后自动记住并沿用，每次回执都会醒目展示目标项目名称、交付单元名称、制品类型、版本号与直达链接。
 
 网络要求：客户机能出站访问服务器的 MCP 端点。若中间有反向代理，注意 `/mcp` 必须允许 POST 与
 `Authorization` 头，且不要缓冲长响应（本实现响应很短，一般无需调整）。
@@ -351,8 +374,8 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 
 ## 八、没做的部分与演进预留
 
-- **本期仅支持项目级 BRD，暂不含单元级 PRD / AD / AT**：已为后续在同一把令牌上增量扩展 `list_units` 及 PRD/AD/AT 草稿推送预留了 `ResolvedProject`、`Capabilities` 与 `LastUnitsByProject` 演进位。
-- **不做自动新建项目（无 `create_project`）**：坚持先在锦程工作台建好项目再推送。
+- **暂未开放 AD 的 MCP 写入**：本期已完成项目级 BRD + 单元级 PRD / AT（12 个工具）；未来支持 AD 仅需在既有单元制品工具上扩展 `artifact` 枚举并接入 `ExtractADStructure`，零新增工具。
+- **不做自动新建项目或交付单元（无 `create_project` / `create_unit`）**：坚持先在锦程工作台建好项目与交付单元再推送。
 - **不做 SSE 流式响应**：一次 POST 一个 JSON 响应。需要 progress notification 的客户端收不到流式事件。
 - **不做 OAuth 授权码流程**：只有长期 Bearer 令牌（人在配置页签发）。没有动态客户端注册、
   没有 `WWW-Authenticate` 引导的授权发现。

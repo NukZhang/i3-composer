@@ -174,6 +174,47 @@ test('权限范围与最近推送项目展示：区分全项目、存量单项�
 
   const fixedSingle = tokenLastProjectState({ scope: 'project', proj: 'p1', projName: '悦府物业' });
   assert.equal(fixedSingle.text, '固定：悦府物业');
+
+  const unitPushed = tokenLastProjectState({
+    scope: 'all',
+    lastProject: 'p1',
+    lastProjectName: 'GinSpace 园区版',
+    lastProjectValid: true,
+    lastUnit: 'dev-pbc',
+    lastUnitName: '设备与物联域',
+    lastUnitValid: true,
+    lastArtifact: 'prd',
+    lastPushedAt: '12-25 09:20',
+  });
+  assert.equal(unitPushed.text, 'GinSpace 园区版');
+  assert.equal(unitPushed.sub, 'PRD · 设备与物联域 · 12-25 09:20');
+  assert.equal(unitPushed.stale, false);
+
+  const unitRemoved = tokenLastProjectState({
+    scope: 'all',
+    lastProject: 'p1',
+    lastProjectName: 'GinSpace 园区版',
+    lastProjectValid: true,
+    lastUnit: 'old-pbc',
+    lastUnitName: '已作废域',
+    lastUnitValid: false,
+    lastArtifact: 'at',
+  });
+  assert.equal(unitRemoved.sub, 'AT · 已作废域（已移除）');
+  assert.equal(unitRemoved.stale, true);
+
+  const singleWithUnit = tokenLastProjectState({
+    scope: 'project',
+    proj: 'p1',
+    projName: '悦府物业',
+    lastUnit: 'fee',
+    lastUnitName: '收费中心',
+    lastUnitValid: true,
+    lastArtifact: 'at',
+    lastPushedAt: '12-25 09:30',
+  });
+  assert.equal(singleWithUnit.text, '固定：悦府物业');
+  assert.equal(singleWithUnit.sub, 'AT · 收费中心 · 12-25 09:30');
 });
 
 test('McpAccess.vue 精简文案与分环境交互不变量（#IL5RGN）', () => {

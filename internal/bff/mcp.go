@@ -93,13 +93,14 @@ type mcpPointerRecord struct {
 	Proj   string `json:"proj,omitempty"`
 }
 
-// mcpTokenPrefRecord 是全项目令牌的可变路由偏好（独立 Dapr State 键，不进账本）。
+// mcpTokenPrefRecord 是令牌的可变路由偏好（独立 Dapr State 键，不进账本）。
 type mcpTokenPrefRecord struct {
-	LastProject     string `json:"lastProject,omitempty"`
-	LastProjectName string `json:"lastProjectName,omitempty"`
-	LastPushedAt    string `json:"lastPushedAt,omitempty"`
-	// LastUnitsByProject 为未来单元级 PRD / AD / AT 扩展预留（projectID -> unitID），本期不读写。
-	LastUnitsByProject map[string]string `json:"lastUnitsByProject,omitempty"`
+	LastProject            string            `json:"lastProject,omitempty"`
+	LastProjectName        string            `json:"lastProjectName,omitempty"`
+	LastPushedAt           string            `json:"lastPushedAt,omitempty"`
+	LastArtifact           string            `json:"lastArtifact,omitempty"`
+	LastUnitsByProject     map[string]string `json:"lastUnitsByProject,omitempty"`
+	LastUnitNamesByProject map[string]string `json:"lastUnitNamesByProject,omitempty"`
 }
 
 func effectiveMCPScope(scope, proj string) string {
@@ -188,6 +189,39 @@ func (s *Server) saveMCPTokenLastProject(ctx context.Context, tokenID, projectID
 		}
 		pref.LastProject = projectID
 		pref.LastProjectName = strings.TrimSpace(projectName)
+		pref.LastArtifact = "brd"
+		pref.LastPushedAt = nowStamp()
+		return pref, nil
+	})
+}
+
+func (s *Server) saveMCPTokenLastUnit(ctx context.Context, tokenID, projectID, projectName, unitID, unitName, artifact string, updateProject bool) error {
+	tokenID = strings.TrimSpace(tokenID)
+	projectID = strings.TrimSpace(projectID)
+	unitID = strings.TrimSpace(unitID)
+	if tokenID == "" || projectID == "" || unitID == "" {
+		return nil
+	}
+	return s.setStateWithETagCAS(ctx, s.mcpPrefKey(tokenID), func(raw []byte) (any, error) {
+		var pref mcpTokenPrefRecord
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &pref)
+		}
+		if pref.LastUnitsByProject == nil {
+			pref.LastUnitsByProject = map[string]string{}
+		}
+		if pref.LastUnitNamesByProject == nil {
+			pref.LastUnitNamesByProject = map[string]string{}
+		}
+		pref.LastUnitsByProject[projectID] = unitID
+		if name := strings.TrimSpace(unitName); name != "" {
+			pref.LastUnitNamesByProject[projectID] = name
+		}
+		if updateProject {
+			pref.LastProject = projectID
+			pref.LastProjectName = strings.TrimSpace(projectName)
+		}
+		pref.LastArtifact = strings.TrimSpace(artifact)
 		pref.LastPushedAt = nowStamp()
 		return pref, nil
 	})
@@ -290,17 +324,32 @@ func (s *Server) authenticateMCP(r *http.Request) (mcp.Scope, error) {
 		AllowedProjects: row.AllowedProjects,
 		OwnerID:         row.OwnerID,
 	}
+	if pref, perr := s.loadMCPTokenPref(r.Context(), row.ID); perr == nil {
+		if len(pref.LastUnitsByProject) > 0 {
+			cp := make(map[string]string, len(pref.LastUnitsByProject))
+			for k, v := range pref.LastUnitsByProject {
+				cp[k] = v
+			}
+			scope.LastUnitsByProject = cp
+		}
+		if len(pref.LastUnitNamesByProject) > 0 {
+			cp := make(map[string]string, len(pref.LastUnitNamesByProject))
+			for k, v := range pref.LastUnitNamesByProject {
+				cp[k] = v
+			}
+			scope.LastUnitNamesByProject = cp
+		}
+		if rowScope != store.MCPTokenScopeProject {
+			scope.LastProject = strings.TrimSpace(pref.LastProject)
+			scope.LastProjectName = strings.TrimSpace(pref.LastProjectName)
+		}
+	} else {
+		slog.Warn("mcp.pref.load", "tokenId", row.ID, "err", perr)
+	}
 	if rowScope == store.MCPTokenScopeProject {
 		scope.Project = row.Proj
 		scope.ProjectName = s.mcpProjectName(r.Context(), row.Proj)
 		scope.BRDPageURL = s.mcpBRDPageURL(row.Proj)
-	} else {
-		if pref, perr := s.loadMCPTokenPref(r.Context(), row.ID); perr == nil {
-			scope.LastProject = strings.TrimSpace(pref.LastProject)
-			scope.LastProjectName = strings.TrimSpace(pref.LastProjectName)
-		} else {
-			slog.Warn("mcp.pref.load", "tokenId", row.ID, "err", perr)
-		}
 	}
 	return scope, nil
 }
@@ -328,6 +377,23 @@ func (s *Server) mcpBRDPageURL(project string) string {
 		return ""
 	}
 	rel := "/?view=brd&project=" + url.QueryEscape(project)
+	if base := strings.TrimRight(strings.TrimSpace(s.PublicURL), "/"); base != "" {
+		return base + rel
+	}
+	return rel
+}
+
+// mcpArtifactPageURL 拼出指定项目下指定交付单元 PRD / AT 方案页直达地址。
+func (s *Server) mcpArtifactPageURL(project, unit, artifact string) string {
+	project = strings.TrimSpace(project)
+	unit = strings.TrimSpace(unit)
+	artifact = strings.ToLower(strings.TrimSpace(artifact))
+	if project == "" || unit == "" || artifact == "" {
+		return ""
+	}
+	rel := "/?view=plan&project=" + url.QueryEscape(project) +
+		"&unit=" + url.QueryEscape(unit) +
+		"&artifact=" + url.QueryEscape(artifact)
 	if base := strings.TrimRight(strings.TrimSpace(s.PublicURL), "/"); base != "" {
 		return base + rel
 	}
@@ -790,7 +856,7 @@ func mcpTokenConfigRole(c reqCtx) error { return connectorConfigRole(c) }
 func mcpTokenReadRole(c reqCtx) error { return connectorReadRole(c) }
 
 // mcpTokenRow 是给页面的令牌行：只有掩码，没有摘要与明文。
-func mcpTokenRow(t store.MCPToken, pv *store.ProjectsView, pref *mcpTokenPrefRecord) map[string]any {
+func mcpTokenRow(t store.MCPToken, pv *store.ProjectsView, uv *store.UnitsView, pref *mcpTokenPrefRecord) map[string]any {
 	scope := t.EffectiveScope()
 	row := map[string]any{
 		"id":        t.ID,
@@ -804,7 +870,9 @@ func mcpTokenRow(t store.MCPToken, pv *store.ProjectsView, pref *mcpTokenPrefRec
 		"revokedBy": t.RevokedBy,
 		"revokedAt": t.RevokedAt,
 	}
+	activeProj := ""
 	if scope == store.MCPTokenScopeProject && t.Proj != "" {
+		activeProj = t.Proj
 		if pv != nil {
 			if p, ok := pv.ProjectByID(t.Proj); ok {
 				row["projName"] = strings.TrimSpace(p.Name)
@@ -814,6 +882,7 @@ func mcpTokenRow(t store.MCPToken, pv *store.ProjectsView, pref *mcpTokenPrefRec
 	}
 	if scope == store.MCPTokenScopeAll && pref != nil && strings.TrimSpace(pref.LastProject) != "" {
 		lastID := strings.TrimSpace(pref.LastProject)
+		activeProj = lastID
 		lastName := strings.TrimSpace(pref.LastProjectName)
 		lastArchived := false
 		lastValid := false
@@ -832,6 +901,34 @@ func mcpTokenRow(t store.MCPToken, pv *store.ProjectsView, pref *mcpTokenPrefRec
 		row["lastProjectValid"] = lastValid
 		row["lastPushedAt"] = pref.LastPushedAt
 	}
+	if pref != nil {
+		if pref.LastArtifact != "" {
+			row["lastArtifact"] = pref.LastArtifact
+		}
+		if pref.LastPushedAt != "" && row["lastPushedAt"] == nil {
+			row["lastPushedAt"] = pref.LastPushedAt
+		}
+		if activeProj != "" && len(pref.LastUnitsByProject) > 0 {
+			if unitID := strings.TrimSpace(pref.LastUnitsByProject[activeProj]); unitID != "" {
+				unitName := strings.TrimSpace(pref.LastUnitNamesByProject[activeProj])
+				unitValid := false
+				if uv != nil {
+					for _, u := range uv.Units {
+						if u.ID == unitID && u.Proj == activeProj {
+							if strings.TrimSpace(u.Name) != "" {
+								unitName = strings.TrimSpace(u.Name)
+							}
+							unitValid = true
+							break
+						}
+					}
+				}
+				row["lastUnit"] = unitID
+				row["lastUnitName"] = unitName
+				row["lastUnitValid"] = unitValid
+			}
+		}
+	}
 	return row
 }
 
@@ -846,16 +943,18 @@ func (s *Server) mcpTokensRead(w http.ResponseWriter, r *http.Request, c reqCtx)
 		return err
 	}
 	pv, _ := s.loadProjects(r.Context())
+	uv, _ := s.loadUnits(r.Context())
 	rows := make([]map[string]any, 0, len(view.List))
 	for _, t := range view.List {
 		var prefPtr *mcpTokenPrefRecord
-		if !t.Revoked && t.IsAllProjects() {
-			if pref, perr := s.loadMCPTokenPref(r.Context(), t.ID); perr == nil && pref.LastProject != "" {
+		if !t.Revoked {
+			if pref, perr := s.loadMCPTokenPref(r.Context(), t.ID); perr == nil &&
+				(pref.LastProject != "" || len(pref.LastUnitsByProject) > 0) {
 				p := pref
 				prefPtr = &p
 			}
 		}
-		rows = append(rows, mcpTokenRow(t, pv, prefPtr))
+		rows = append(rows, mcpTokenRow(t, pv, uv, prefPtr))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"project":       project,
@@ -1131,7 +1230,7 @@ func (s *Server) mcpTokenRevoke(w http.ResponseWriter, r *http.Request, c reqCtx
 	}
 	pv, _ := s.loadProjects(r.Context())
 	if row.Revoked {
-		writeJSON(w, http.StatusOK, mcpTokenRow(row, pv, nil))
+		writeJSON(w, http.StatusOK, mcpTokenRow(row, pv, nil, nil))
 		return nil
 	}
 	payload := struct {
@@ -1164,6 +1263,6 @@ func (s *Server) mcpTokenRevoke(w http.ResponseWriter, r *http.Request, c reqCtx
 	row.Revoked = true
 	row.RevokedBy = payload.RevokedBy
 	row.RevokedAt = payload.RevokedAt
-	writeJSON(w, http.StatusOK, mcpTokenRow(row, pv, nil))
+	writeJSON(w, http.StatusOK, mcpTokenRow(row, pv, nil, nil))
 	return nil
 }
