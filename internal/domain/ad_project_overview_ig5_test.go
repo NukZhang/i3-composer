@@ -337,3 +337,78 @@ func draftsViewForTest(t *testing.T, in ADProjectUnitInput, id string) ADAggrega
 	t.Fatalf("未找到聚合 %s", id)
 	return ADAggregate{}
 }
+
+// TestBuildADProjectOverviewTwoStageMixedConceptDedupAndOwnership 验证两段式 AD 中
+// macro_skeleton 与已完成 pbc_detail 混排时，共享 MacroRunID 的概念/关系只计一次，
+// 且未归属到单一 PBC 的宏观共享上下文不再误冠首个单元名称（Gitee #IL5VF2）。
+func TestBuildADProjectOverviewTwoStageMixedConceptDedupAndOwnership(t *testing.T) {
+	bcs := []ADBoundedContext{
+		{ID: "CTX-001", Name: "物联接入上下文"},
+		{ID: "CTX-002", Name: "能碳管理上下文"},
+		{ID: "CTX-003", Name: "安全管理上下文"},
+	}
+	concepts := []ADConcept{
+		{ID: "CON-001", Name: "采集网关", Color: ADConceptPartyPlaceThing, ContextID: "CTX-001"},
+		{ID: "CON-002", Name: "能耗账单", Color: ADConceptMomentInterval, ContextID: "CTX-002"},
+		{ID: "CON-003", Name: "作业许可", Color: ADConceptMomentInterval, ContextID: "CTX-003"},
+	}
+	rels := []ADConceptRelation{
+		{ID: "CREL-001", FromConceptID: "CON-001", ToConceptID: "CON-002", Kind: "上报 · 1:N"},
+		{ID: "CREL-002", FromConceptID: "CON-003", ToConceptID: "CON-001", Kind: "约束 · 1:N"},
+	}
+
+	c1 := NormalizeADContract(ADContract{
+		ExtractedFrom:    "design-run:adrun-macro1/PBC-001",
+		StageScope:       ADStageScopeMacroSkeleton,
+		SourceVersions:   &ADSourceVersions{BRD: "v0.1", MacroRunID: "adrun-macro1", MacroAD: "adrun-macro1"},
+		BoundedContexts:  bcs,
+		PBCs:             []ADPBC{{ID: "PBC-001", Name: "物联接入域", ContextID: "CTX-001"}},
+		Concepts:         concepts,
+		ConceptRelations: rels,
+	})
+	c2 := NormalizeADContract(ADContract{
+		ExtractedFrom:    "design-run:adrun-detail2/PBC-002",
+		StageScope:       ADStageScopePBCDetail,
+		SourceVersions:   &ADSourceVersions{BRD: "v0.1", MacroRunID: "adrun-macro1", MacroAD: "adrun-macro1", PRD: "1.0.1"},
+		BoundedContexts:  bcs,
+		PBCs:             []ADPBC{{ID: "PBC-002", Name: "能碳管理域", ContextID: "CTX-002"}},
+		Concepts:         concepts,
+		ConceptRelations: rels,
+	})
+
+	ver1 := Version{T: AD, V: "1.0.1", Structured: &c1}
+	v1, ok1 := BuildADDesignWorkbenchView("u-iot", ver1, []Version{ver1}, nil, nil, nil)
+	if !ok1 {
+		t.Fatal("构造 v1 失败")
+	}
+	ver2 := Version{T: AD, V: "1.0.2", Structured: &c2}
+	v2, ok2 := BuildADDesignWorkbenchView("u-ecm", ver2, []Version{ver2}, nil, nil, nil)
+	if !ok2 {
+		t.Fatal("构造 v2 失败")
+	}
+
+	out := BuildADProjectOverview([]ADProjectUnitInput{
+		{Unit: "u-iot", UnitName: "物联接入域", Version: "1.0.1", Source: ADProjectSourceDraft, View: v1},
+		{Unit: "u-ecm", UnitName: "能碳管理域", Version: "1.0.2", Source: ADProjectSourceDraft, View: v2},
+	})
+
+	if len(out.Concepts) != 3 {
+		t.Fatalf("同源宏观+详细 PBC 混合时概念不应重复：期望 3，实得 %d (%+v)", len(out.Concepts), out.Concepts)
+	}
+	if len(out.ConceptRelations) != 2 {
+		t.Fatalf("同源宏观+详细 PBC 混合时概念关系不应重复：期望 2，实得 %d", len(out.ConceptRelations))
+	}
+	byID := map[string]ADOverviewConcept{}
+	for _, c := range out.Concepts {
+		byID[c.ID] = c
+	}
+	if byID["CON-001"].Unit != "u-iot" || byID["CON-001"].UnitName != "物联接入域" {
+		t.Fatalf("CON-001 应归属物联接入域：%+v", byID["CON-001"])
+	}
+	if byID["CON-002"].Unit != "u-ecm" || byID["CON-002"].UnitName != "能碳管理域" {
+		t.Fatalf("CON-002 应归属能碳管理域：%+v", byID["CON-002"])
+	}
+	if byID["CON-003"].Unit != "" || byID["CON-003"].UnitName != "" {
+		t.Fatalf("共享上下文 CTX-003 不应误标为首个单元名：%+v", byID["CON-003"])
+	}
+}

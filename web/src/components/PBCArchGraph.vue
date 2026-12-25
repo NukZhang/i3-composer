@@ -785,7 +785,7 @@ function serviceLabel(s) {
 .pbc-svc-node .svc-mark { color: var(--ad-accent, #c45120); font-size: 11px; line-height: 1; }
 .pbc-svc-node b { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .pbc-svc-node small { font-size: 10px; color: var(--ad-dim, #647082); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.pbc-svc-empty { position: absolute; left: 14px; top: 56px; }
+.pbc-svc-empty { position: absolute; left: 14px; top: 52px; line-height: 18px; }
 .pbc-res-heading { position: absolute; left: 14px; font-size: 10.5px; font-weight: 600; color: var(--ad-dim, #647082); line-height: 18px; }
 .pbc-res-node {
   position: absolute; box-sizing: border-box; z-index: 2;
@@ -795,7 +795,7 @@ function serviceLabel(s) {
 }
 .pbc-res-node span { flex: 0 0 auto; }
 .pbc-res-node b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.pbc-res-empty { position: absolute; left: 14px; bottom: 10px; }
+.pbc-res-empty { position: absolute; left: 14px; bottom: 12px; line-height: 18px; }
 .pbc-out-node {
   position: absolute; box-sizing: border-box; z-index: 2;
   display: flex; flex-direction: column; justify-content: center; gap: 2px;
