@@ -13,6 +13,8 @@ import {
   pbcDetailStartBody,
   upstreamDriftBanner,
 } from '../src/adWorkbench.js';
+import { layoutPbcArch } from '../src/adPbcArch.js';
+import { pbcSequenceModel } from '../src/adSequence.js';
 
 test('designRunModeMeta 与 designRunStartBody 支持 macro / full / pbc_detail 模式', () => {
   assert.equal(designRunModeMeta({ mode: 'macro' }).shortLabel, '宏观战略 A–B');
@@ -141,4 +143,39 @@ test('ADWorkbenchView 与 PBCADPanel 包含两段式 AD 关键交互入口', () 
   assert.match(pbcSrc, /pbc-ad-inputs/);
   assert.match(pbcSrc, /基于 PRD \/ AT 生成 PBC 详细 AD/);
   assert.match(pbcSrc, /pbc-ad-stage-progress/);
+});
+
+test('空态 macro_skeleton PBC 架构盒高度充足且空态文案不重叠（#IL5VF2）', () => {
+  const layout = layoutPbcArch({
+    pbc: { id: 'PBC-003', name: '维护与安全域' },
+    services: [],
+    resources: [],
+    callers: [],
+    externals: [],
+    edges: [],
+  });
+  // .pbc-svc-empty top:52 + height:18 = 70；.pbc-res-empty bottom:12 + height:18 = 30，总高至少 110px 保留清晰间距
+  assert.ok(layout.boundary.h >= 110, `空态边界高度不足：${layout.boundary.h}`);
+});
+
+test('域内时序长 API 路径动态扩展右边缘安全边距不裁剪（#IL5VF2）', () => {
+  const longRef = 'POST /api/meter-readings/supplement/{supplementId}/review';
+  const seq = {
+    id: 'SEQ-01',
+    name: '计量补录复核',
+    messages: [
+      { from: 'EXT-1', to: 'CMP-1', kind: 'sync', ref: 'POST /api/meter-readings/edge' },
+      { from: 'ACT-1', to: 'CMP-1', kind: 'sync', ref: longRef },
+    ],
+  };
+  const design = {
+    actors: [{ id: 'EXT-1', name: '边缘网关' }, { id: 'ACT-1', name: '园区管理员' }],
+    components: [{ id: 'CMP-1', name: '计量服务' }],
+  };
+  const model = pbcSequenceModel(seq, design, {});
+  const lastMsg = model.messages[1];
+  const mid = (lastMsg.x1 + lastMsg.x2) / 2;
+  const approxHalf = Math.ceil((longRef.length + 2) * 6.8 / 2);
+  assert.ok(mid + approxHalf <= model.width, `长路径右半段超宽被裁剪：mid+half=${mid + approxHalf} > width=${model.width}`);
+  assert.ok(mid - approxHalf >= 0, `长路径左半段超宽被裁剪：mid-half=${mid - approxHalf}`);
 });

@@ -893,16 +893,17 @@ export function layoutPbcArch(model) {
   // ---------- 边界内部：服务 + 数据/中间件 ----------
   const svcRows = Math.ceil(services.length / svcCols);
   const svcTopRel = BOUND_HEADER + 14;
+  // 空服务态为「未登记服务组件」预留独立行高，避免与下方「未登记数据与中间件」或资源区标题重叠（#IL5VF2）。
   const svcBottomRel = services.length
     ? svcTopRel + svcRows * g.serviceH + Math.max(0, svcRows - 1) * g.serviceGap
-    : BOUND_HEADER + 14;
+    : BOUND_HEADER + 38;
   const resHeadingRel = svcBottomRel + (resources.length ? 12 : 0);
   const resTopRel = resHeadingRel + 20;
   const resRows = Math.ceil(resources.length / resCols);
   const resBottomRel = resources.length
     ? resTopRel + resRows * g.resH + Math.max(0, resRows - 1) * g.resGap
-    : svcBottomRel;
-  const contentH = Math.max(resBottomRel + BOUND_PAD, services.length || resources.length ? 0 : BOUND_HEADER + 48);
+    : svcBottomRel + 24;
+  const contentH = Math.max(resBottomRel + BOUND_PAD, services.length || resources.length ? 0 : BOUND_HEADER + 76);
 
   // 汇总边后每个外部节点最多 2 条线（API + 事件）：单线节点 52px，双线节点 64px 保证充足垂直错位。
   const nodeHeight = (edgeCount) => (edgeCount >= 2 ? 64 : 52);

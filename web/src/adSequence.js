@@ -162,6 +162,14 @@ function guessKind(id) {
   return 'participant';
 }
 
+function estimateSeqLabelWidth(text) {
+  let w = 0;
+  for (const ch of String(text || '')) {
+    w += /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(ch) ? 11.5 : 6.8;
+  }
+  return Math.ceil(w);
+}
+
 function buildModel(messages, names, kinds, design) {
   const order = [];
   const seen = new Set();
@@ -182,13 +190,41 @@ function buildModel(messages, names, kinds, design) {
   const boxW = 122;
   const boxH = 36;
   const top = 12;
-  const padLeft = 82;
   const lastParticipant = participants.length ? participants[participants.length - 1].id : '';
   const hasSelfOnLast = messages.some((m) => m.from && m.from === m.to && m.from === lastParticipant);
-  // 末列存在自调用时，为右侧回环箭头与标注留足空间，杜绝右边缘裁剪（#IL5685）。
-  const padRight = hasSelfOnLast ? 228 : 82;
   const colStep = participants.length <= 2 ? 230 : Math.max(168, Math.min(200, Math.round(760 / Math.max(1, participants.length))));
+  const idxById = new Map(participants.map((p, i) => [p.id, i]));
   const spanW = Math.max(0, participants.length - 1) * colStep;
+
+  // 按每条消息的接口/事件标注估算宽度动态计算左右安全边距，
+  // 同时防止末列自调用与最右/最左相邻泳道长路径标注被 SVG 视口裁剪（#IL5685 / #IL5VF2）。
+  let padLeft = 82;
+  let padRight = hasSelfOnLast ? 228 : 82;
+  for (const m of messages) {
+    const refText = (m.kind === 'async' ? '⇠⇢ ' : '→ ') + (m.ref || '未登记契约引用');
+    const objText = m.objectName ? `${m.objectKind === 'event' ? '事件' : '接口'} ${m.objectName}` : '';
+    const branchText = m.branch ? `${m.failureBranch ? '失败分支' : '分支'} · ${m.branch}` : '';
+    const maxW = Math.max(
+      estimateSeqLabelWidth(refText),
+      estimateSeqLabelWidth(objText),
+      estimateSeqLabelWidth(branchText),
+    );
+    const self = !!(m.from && m.from === m.to);
+    const i1 = idxById.has(m.from) ? idxById.get(m.from) : 0;
+    const i2 = idxById.has(m.to) ? idxById.get(m.to) : Math.max(0, participants.length - 1);
+    if (self) {
+      const relX = i1 * colStep;
+      const needRight = relX + 56 + maxW + 18 - spanW;
+      if (needRight > padRight) padRight = Math.ceil(needRight);
+    } else {
+      const midRel = ((i1 + i2) / 2) * colStep;
+      const half = Math.ceil(maxW / 2) + 16;
+      const needLeft = half - midRel;
+      const needRight = midRel + half - spanW;
+      if (needLeft > padLeft) padLeft = Math.ceil(needLeft);
+      if (needRight > padRight) padRight = Math.ceil(needRight);
+    }
+  }
   const width = Math.max(540, padLeft + spanW + padRight);
   const pos = new Map();
   participants.forEach((p, i) => {

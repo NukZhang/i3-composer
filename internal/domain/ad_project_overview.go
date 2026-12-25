@@ -762,7 +762,7 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 		if u == "" || design == nil {
 			continue
 		}
-		ro := adDesignRunOriginPrefix(design.ExtractedFrom)
+		ro := adDesignRunOriginKey(design)
 		if ro == "" {
 			continue
 		}
@@ -1053,10 +1053,7 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 		// 6) 概念与概念关系：带上限界上下文/领域名称与来源定位，供图形视图分区与抽屉使用。
 		//    来自同一次分阶段设计运行（design-run:<runId>/...）的多单元绑定草稿保留了全量概念，
 		//    按同一次运行 + 概念 ID 去重，避免 N 个绑定单元把概念模型放大 N 倍；手工单元不受影响。
-		runOrigin := ""
-		if design != nil {
-			runOrigin = adDesignRunOriginPrefix(design.ExtractedFrom)
-		}
+		runOrigin := adDesignRunOriginKey(design)
 		contextNames := map[string]string{}
 		domainNames := map[string]string{}
 		if design != nil {
@@ -1074,8 +1071,13 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 		for _, c := range view.Concepts {
 			ownerUnit, ownerUnitName := unit, in.UnitName
 			if runOrigin != "" {
-				if owner, ok := runContextOwner[runOrigin+"|"+strings.TrimSpace(c.ContextID)]; ok {
+				ctxID := strings.TrimSpace(c.ContextID)
+				if owner, ok := runContextOwner[runOrigin+"|"+ctxID]; ok {
 					ownerUnit, ownerUnitName = owner.unit, owner.unitName
+				} else if ctxID != "" && len(runContextOwner) > 0 {
+					// 宏观同源运行中未归属到单一 PBC 的共享/项目级上下文，留空归属为系统级上下文，
+					// 避免在遍历首个单元时被误标成首个 PBC 名称（#IL5VF2）。
+					ownerUnit, ownerUnitName = "", ""
 				}
 			}
 			key := scopeADKey(ownerUnit, c.ID)
@@ -1747,6 +1749,22 @@ func adDesignRunOriginPrefix(extractedFrom string) string {
 		return ""
 	}
 	return s[:idx]
+}
+
+// adDesignRunOriginKey 返回用于跨单元概念模型去重的宏观运行同源前缀。
+// 两段式 AD 中，部分 PBC 已完成阶段二 pbc_detail（ExtractedFrom 变为详细运行号），
+// 其余 PBC 仍为阶段一 macro_skeleton（ExtractedFrom 为宏观运行号）；两者通过
+// SourceVersions.MacroRunID 归一同源前缀，避免概念与上下文被按两份重复汇总（#IL5VF2）。
+func adDesignRunOriginKey(design *ADContract) string {
+	if design == nil {
+		return ""
+	}
+	if design.SourceVersions != nil {
+		if macroID := strings.TrimSpace(design.SourceVersions.MacroRunID); macroID != "" {
+			return "design-run:" + macroID
+		}
+	}
+	return adDesignRunOriginPrefix(design.ExtractedFrom)
 }
 
 // matchTargetCards 找出依赖目标单元对应的 PBC 卡片；先按单元 ID，再按卡片 ID / 名称。
