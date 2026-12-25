@@ -82,6 +82,7 @@ func (m *mcpBRDService) ListUnits(ctx context.Context, project string) ([]mcp.Un
 			PRDPageURL:     m.s.mcpArtifactPageURL(project, u.ID, "prd"),
 			ATPageURL:      m.s.mcpArtifactPageURL(project, u.ID, "at"),
 			ADPageURL:      m.s.mcpArtifactPageURL(project, u.ID, "ad"),
+			ProtoPageURL:   m.s.mcpProtoPageURL(project, u.ID),
 		}
 		if v, verr := m.s.loadCurrent(ctx, u.ID); verr == nil && v != nil {
 			if prd, ok := domain.LatestVersion(v.Versions, domain.PRD); ok {

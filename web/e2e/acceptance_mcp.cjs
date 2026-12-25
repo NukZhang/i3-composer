@@ -110,8 +110,9 @@ async function main() {
   assert.deepEqual(names, [
     'list_projects', 'list_brd_versions', 'get_brd_version', 'submit_brd_draft', 'get_brd_template', 'check_brd_template',
     'list_units', 'list_artifact_versions', 'get_artifact_version', 'submit_artifact_draft', 'get_artifact_template', 'check_artifact_template',
+    'list_prototypes', 'submit_prototype',
   ]);
-  console.log('PASS initialize → notifications/initialized（204）→ tools/list 十二个工具');
+  console.log('PASS initialize → notifications/initialized（204）→ tools/list 十四个工具');
 
   // list_projects：平台级全项目令牌可见全部活跃项目；存量单项目令牌仅见绑定项目。
   const lpRes = await mcp(token, {
@@ -468,7 +469,97 @@ async function main() {
   });
   console.log('PASS 交付单元 PRD/AT 两级路由、幂等、只读不改偏好、单单元引导、歧义/0单元/作废单元边界全部通过');
 
-  // 基础包端点校验：标准模板下载、WorkBuddy Skill 套件 zip 下载与 AT 实时解析体检（#IL5X7M）。
+  // === 交付单元原型发现与导入验收（#IL5XCU） ===
+  // 1. 路径穿越与非法扩展名安全拦截
+  const badProtoPath = await mcp(token, {
+    jsonrpc: '2.0', id: 67, method: 'tools/call',
+    params: {
+      name: 'submit_prototype',
+      arguments: { project: projectName, unit: unitA.id, fileName: '../evil.html', html: '<html><body>x</body></html>' },
+    },
+  });
+  assert.equal(badProtoPath.body.result.isError, true, '路径穿越必须拒绝');
+  const badProtoExt = await mcp(token, {
+    jsonrpc: '2.0', id: 68, method: 'tools/call',
+    params: {
+      name: 'submit_prototype',
+      arguments: { project: projectName, unit: unitA.id, fileName: 'evil.exe', contentBase64: 'TVqQ' },
+    },
+  });
+  assert.equal(badProtoExt.body.result.isError, true, '非法扩展名必须拒绝');
+
+  // 2. 正常提交 HTML 原型（默认 deliver=true），验证回执字段与幂等重提
+  const sampleProtoHTML = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>设备台账交互原型</title></head>' +
+    '<body><h1>设备台账</h1><table><thead><tr><th>设备编号</th><th>在线状态</th></tr></thead></table>' +
+    '<button>新增设备</button><button>批量巡检</button></body></html>';
+  const protoPush = await mcp(token, {
+    jsonrpc: '2.0', id: 69, method: 'tools/call',
+    params: {
+      name: 'submit_prototype',
+      arguments: {
+        project: projectName,
+        unit: unitA.id,
+        fileName: 'device-list.html',
+        title: '设备台账',
+        html: sampleProtoHTML,
+        summary: 'E2E 推送设备台账交互原型',
+        idempotencyKey: 'wb-proto-' + run,
+      },
+    },
+  });
+  assert.equal(protoPush.body.result.isError, undefined, JSON.stringify(protoPush.body));
+  const protoReceipt = JSON.parse(protoPush.body.result.content[0].text);
+  assert.equal(protoReceipt.delivered, true);
+  assert.equal(protoReceipt.version, '1.0.1');
+  assert.equal(protoReceipt.idempotent, false);
+  assert.equal(protoReceipt.fileName, 'device-list.html');
+  assert.equal(protoReceipt.projectName, projectName);
+  assert.equal(protoReceipt.unitName, '设备与物联域');
+  assert.match(protoReceipt.protoPageUrl, /view=proto/);
+  assert.match(protoReceipt.detailAdPageUrl, /view=plan.*artifact=ad/);
+  assert.ok(protoReceipt.nextStep && protoReceipt.nextStep.length > 0, '回执应含 nextStep');
+
+  // 幂等重提（留空 project & unit 走自动沿用路由）
+  const protoDup = JSON.parse((await mcp(token, {
+    jsonrpc: '2.0', id: 70, method: 'tools/call',
+    params: {
+      name: 'submit_prototype',
+      arguments: {
+        fileName: 'device-list.html',
+        html: sampleProtoHTML,
+        idempotencyKey: 'wb-proto-' + run,
+      },
+    },
+  })).body.result.content[0].text);
+  assert.equal(protoDup.idempotent, true);
+  assert.equal(protoDup.version, '1.0.1');
+  assert.equal(protoDup.projectAutoResolved, true);
+  assert.equal(protoDup.unitAutoResolved, true);
+
+  // list_prototypes 查到刚导入的原型
+  const protoList = JSON.parse((await mcp(token, {
+    jsonrpc: '2.0', id: 71, method: 'tools/call',
+    params: { name: 'list_prototypes', arguments: {} },
+  })).body.result.content[0].text);
+  assert.equal(protoList.total, 1);
+  assert.equal(protoList.latestDeliveryVersion, '1.0.1');
+  assert.equal(protoList.prototypes[0].fileName, 'device-list.html');
+
+  // 验证 /api/integrations/mcp 最近推送已记录 lastArtifact="proto"
+  const mcpMetaAfterProto = (await as('SA', '/api/integrations/mcp', 200)).body;
+  const activeTokenRow = (mcpMetaAfterProto.tokens || []).find(t => t.id === issued.id);
+  assert.ok(activeTokenRow, '应能查到刚使用的平台令牌');
+  assert.equal(activeTokenRow.lastArtifact, 'proto', '最近推送类型应为 proto');
+  assert.equal(activeTokenRow.lastUnit, unitA.id);
+
+  // 验证 /api/state 的 pbcDesign.inputs.proto 已立即识别到通过 MCP 导入的原型（不再显示未上传）
+  const stateAfterProto = (await as('PA', '/api/state?pbc=' + unitA.id, 200)).body;
+  const protoUpstream = stateAfterProto.pbcDesign && stateAfterProto.pbcDesign.inputs && stateAfterProto.pbcDesign.inputs.proto;
+  assert.ok(protoUpstream && protoUpstream.ready === true, '详细 AD 应立即识别 MCP 导入原型：' + JSON.stringify(protoUpstream));
+  assert.match(protoUpstream.detail || '', /device-list\.html/);
+  console.log('PASS submit_prototype / list_prototypes 交付、幂等、安全拒绝、最近推送(proto) 与详细 AD 原型识别全部通过');
+
+  // 基础包与进阶包端点校验：标准模板下载、WorkBuddy 5 Skill 套件 zip 下载与 AT 实时解析体检。
   for (const kind of ['brd', 'prd', 'at']) {
     const tplResp = await fetch(base + '/api/templates/' + kind);
     assert.equal(tplResp.status, 200, 'GET /api/templates/' + kind + ' 应返回 200');
@@ -480,10 +571,14 @@ async function main() {
   const zipBytes = new Uint8Array(await zipResp.arrayBuffer());
   assert.equal(zipBytes[0], 0x50, 'zip 魔数应以 PK 开头');
   assert.equal(zipBytes[1], 0x4b, 'zip 魔数应以 PK 开头');
+  const zipLatin = Buffer.from(zipBytes).toString('latin1');
+  for (const skillName of ['i3-brd-composer/SKILL.md', 'i3-prd-composer/SKILL.md', 'i3-at-composer/SKILL.md', 'i3-proto-composer/SKILL.md', 'i3-project-sync/SKILL.md']) {
+    assert.ok(zipLatin.includes(skillName), 'skills.zip 应包含 ' + skillName);
+  }
   const atCheckResp = (await as('PA', '/api/artifacts/at/check', 200, { text: atTpl.markdown })).body;
   assert.equal(atCheckResp.ready, true);
   assert.equal(atCheckResp.counts.checks, 4);
-  console.log('PASS /api/templates/{brd,prd,at}、/api/integrations/mcp/skills.zip 与 /api/artifacts/at/check 全部通过');
+  console.log('PASS /api/templates/{brd,prd,at}、/api/integrations/mcp/skills.zip（含 5 Skill）与 /api/artifacts/at/check 全部通过');
 
   // 轮换平台级令牌后保留 lastProject；吊销后立即 401 且不落事实。
   const rotated = (await as('SA', '/api/integrations/mcp/tokens', 201, { tokenId: issued.id })).body;
@@ -592,6 +687,24 @@ async function main() {
       const pageHTML = await page.content();
       assert.ok(!pageHTML.includes(freshToken), '收起后页面不得再出现明文');
       console.log('PASS 令牌明文只显示一次，收起后页面与片段只剩占位符/掩码');
+
+      // 用刚签发的 freshToken 推送一次原型，刷新配置页核对「最近推送」显示「原型 · 设备与物联域」
+      const uiProtoPush = await mcp(freshToken, {
+        jsonrpc: '2.0', id: 901, method: 'tools/call',
+        params: {
+          name: 'submit_prototype',
+          arguments: {
+            project: projectName, unit: unitA.id, fileName: 'device-list.html',
+            html: sampleProtoHTML, idempotencyKey: 'wb-proto-' + run,
+          },
+        },
+      });
+      assert.equal(uiProtoPush.body.result.isError, undefined, JSON.stringify(uiProtoPush.body));
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await card.waitFor();
+      const recentPushText = await card.locator('[data-mcp-tokens]').textContent();
+      assert.match(recentPushText, /原型\s*·\s*设备与物联域/, '配置页最近推送应显示原型与目标单元：' + recentPushText);
+      console.log('PASS 配置页「最近推送」准确展示原型推送记录（原型 · 设备与物联域）');
       // 收起后等 toast 走完再截：toast 是 fixed 浮层，会压在页脚正文上。
       await page.waitForTimeout(2800);
       await shot('03-config-after-issue');
@@ -626,7 +739,15 @@ async function main() {
       await page.locator('[data-testid="at-check-badge"]').waitFor();
       assert.match((await page.locator('[data-testid="at-check-badge"]').textContent()).trim(), /已识别 4 条可用验收用例/);
       await shot('04c-plan-at-draft');
-      console.log('PASS 方案页直达链接精准定位 PRD / AT 导入草稿与版本线');
+
+      // 原型页直达链接验证：确认 MCP 推送的 HTML 原型正常加载预览且无报错。
+      const protoRelPath = '/?view=proto&project=' + encodeURIComponent(project) + '&unit=' + encodeURIComponent(unitA.id);
+      await page.goto(protoRelPath, { waitUntil: 'domcontentloaded' });
+      await page.locator('iframe').first().waitFor({ timeout: 15000 });
+      const protoPageText = await page.locator('body').textContent();
+      assert.match(protoPageText, /device-list\.html/, '原型页应展示通过 MCP 导入的文件名');
+      await shot('04d-proto-preview');
+      console.log('PASS 方案页（PRD / AT）与原型页直达链接精准定位并渲染导入草稿与原型');
 
       // 未配 I3_PUBLIC_URL 的实例（BASE_NO_PUBLIC_URL）：生产环境应显示「待定」，本地/测试环境直接可用。
       if (process.env.BASE_NO_PUBLIC_URL) {

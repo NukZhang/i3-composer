@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-//go:embed i3-brd-composer i3-prd-composer i3-at-composer README.md install.sh
+//go:embed i3-brd-composer i3-prd-composer i3-at-composer i3-proto-composer i3-project-sync README.md install.sh
 var FS embed.FS
 
 // ZipFilename 是下载 Skill 套件时的默认文件名。
@@ -24,7 +24,7 @@ const ZipFilename = "i3-workbuddy-skills.zip"
 // fixedModTime 保证相同源文件产出的 zip 字节序列稳定可复现。
 var fixedModTime = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// BuildZip 将内嵌的 3 个 Skill 目录、README.md 与 install.sh 打包为标准 zip 字节流。
+// BuildZip 将内嵌的全部 5 个 Skill 目录、README.md 与 install.sh 打包为标准 zip 字节流。
 func BuildZip() ([]byte, error) {
 	var paths []string
 	if err := fs.WalkDir(FS, ".", func(p string, d fs.DirEntry, err error) error {

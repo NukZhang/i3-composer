@@ -215,6 +215,21 @@ test('权限范围与最近推送项目展示：区分全项目、存量单项�
   });
   assert.equal(singleWithUnit.text, '固定：悦府物业');
   assert.equal(singleWithUnit.sub, 'AT · 收费中心 · 12-25 09:30');
+
+  const protoPushed = tokenLastProjectState({
+    scope: 'all',
+    lastProject: 'p1',
+    lastProjectName: 'GinSpace 园区版',
+    lastProjectValid: true,
+    lastUnit: 'pbc-03',
+    lastUnitName: '能碳管理域',
+    lastUnitValid: true,
+    lastArtifact: 'proto',
+    lastPushedAt: '12-25 14:00',
+  });
+  assert.equal(protoPushed.text, 'GinSpace 园区版');
+  assert.equal(protoPushed.sub, '原型 · 能碳管理域 · 12-25 14:00');
+  assert.equal(protoPushed.stale, false);
 });
 
 test('McpAccess.vue 精简文案与分环境交互不变量（#IL5RGN）', () => {

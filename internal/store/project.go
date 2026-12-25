@@ -257,6 +257,11 @@ type PrototypeImport struct {
 	At              string `json:"at,omitempty"`
 	DeliveryVersion string `json:"deliveryVersion,omitempty"`
 	ProjectID       string `json:"projectId,omitempty"`
+	// 可选元数据（MCP 原型导入附带；老账本无这些字段时反序列化为空，重放字节完全兼容）。
+	Title          string `json:"title,omitempty"`
+	Source         string `json:"source,omitempty"`
+	Summary        string `json:"summary,omitempty"`
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
 }
 
 // PrototypeDeliveryDraft 让制品版本和原件共用同一事实序号。

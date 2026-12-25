@@ -400,6 +400,21 @@ func (s *Server) mcpArtifactPageURL(project, unit, artifact string) string {
 	return rel
 }
 
+// mcpProtoPageURL 拼出指定项目下指定交付单元原型页直达地址。
+func (s *Server) mcpProtoPageURL(project, unit string) string {
+	project = strings.TrimSpace(project)
+	unit = strings.TrimSpace(unit)
+	if project == "" || unit == "" {
+		return ""
+	}
+	rel := "/?view=proto&project=" + url.QueryEscape(project) +
+		"&unit=" + url.QueryEscape(unit)
+	if base := strings.TrimRight(strings.TrimSpace(s.PublicURL), "/"); base != "" {
+		return base + rel
+	}
+	return rel
+}
+
 // mcpHandler 是 POST <I3_MCP_PATH>（默认 /mcp）。
 //
 // 鉴权先于协议处理：401 的响应体仍是 JSON-RPC 错误对象，

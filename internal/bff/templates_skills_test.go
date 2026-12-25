@@ -200,6 +200,10 @@ func TestMCPSkillsZipEndpoint(t *testing.T) {
 		"i3-at-composer/assets/i3-at-template.md",
 		"i3-at-composer/references/at-parser-pitfalls.md",
 		"i3-at-composer/scripts/check_at.py",
+		"i3-proto-composer/SKILL.md",
+		"i3-proto-composer/scripts/check_proto.py",
+		"i3-project-sync/SKILL.md",
+		"i3-project-sync/scripts/scan_project_dir.py",
 	}
 	for _, name := range required {
 		if _, ok := files[name]; !ok {
