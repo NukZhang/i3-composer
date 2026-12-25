@@ -4,6 +4,7 @@
 推断所属 PBC 交付单元并执行轻量预检，输出结构化 JSON 供 WorkBuddy 生成映射确认表。
 严禁修改、创建或删除目标目录下的任何文件。
 """
+from __future__ import annotations
 import argparse
 import json
 import os

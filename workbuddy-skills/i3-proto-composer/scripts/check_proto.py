@@ -3,6 +3,7 @@
 校验 HTML / PNG / JPEG / PDF 原型文件存在性、UTF-8 编码、5 MiB 上限、基本结构与标题提取，
 并检测易在单文件沙箱预览中失效的本地相对静态资源引用（非阻断提示）。
 """
+from __future__ import annotations
 import argparse
 import html.parser
 import json
@@ -248,14 +249,110 @@ def check_file(path: pathlib.Path) -> dict:
     return result
 
 
+def inline_local_assets(src_path: pathlib.Path, html_text: str) -> tuple[str, list[str], list[str]]:
+    """只读内联同目录（及子目录）下的相对 CSS / JS 资源，生成沙箱 iframe 可完整渲染的单文件 HTML。
+    严禁修改源文件，严禁越过源文件所在目录读取上级路径（防路径穿越）。
+    返回 (bundled_html, inlined_refs, skipped_refs)。
+    """
+    base_dir = src_path.parent.resolve()
+    inlined: list[str] = []
+    skipped: list[str] = []
+
+    def safe_read_sibling(ref: str) -> str | None:
+        clean = ref.split("?", 1)[0].split("#", 1)[0].strip()
+        if not clean or clean.startswith("/") or ".." in pathlib.PurePosixPath(clean).parts:
+            return None
+        target = (base_dir / clean).resolve()
+        try:
+            target.relative_to(base_dir)
+        except ValueError:
+            return None
+        if not target.is_file():
+            return None
+        try:
+            raw = target.read_bytes()
+            if b"\x00" in raw or len(raw) > 2 * 1024 * 1024:
+                return None
+            return raw.decode("utf-8").lstrip("\ufeff")
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    link_re = re.compile(
+        r"""<link\b(?=[^>]*\brel\s*=\s*["']?stylesheet["']?)[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>""",
+        re.IGNORECASE,
+    )
+
+    def repl_css(m: re.Match) -> str:
+        ref = m.group(1).strip()
+        if not is_relative_asset_ref(ref):
+            return m.group(0)
+        css = safe_read_sibling(ref)
+        if css is None:
+            skipped.append(ref)
+            return m.group(0)
+        inlined.append(ref)
+        safe_css = css.replace("</style>", "<\\/style>")
+        return f"<style data-inlined-from=\"{ref}\">\n{safe_css}\n</style>"
+
+    out = link_re.sub(repl_css, html_text)
+
+    script_re = re.compile(
+        r"""<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>\s*</script>""",
+        re.IGNORECASE,
+    )
+
+    def repl_js(m: re.Match) -> str:
+        ref = m.group(1).strip()
+        if not is_relative_asset_ref(ref):
+            return m.group(0)
+        js = safe_read_sibling(ref)
+        if js is None:
+            skipped.append(ref)
+            return m.group(0)
+        inlined.append(ref)
+        safe_js = js.replace("</script>", "<\\/script>")
+        return f"<script data-inlined-from=\"{ref}\">\n{safe_js}\n</script>"
+
+    out = script_re.sub(repl_js, out)
+    return out, inlined, skipped
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="离线校验本地原型文件是否满足锦程 MCP 导入规范")
     parser.add_argument("--file", required=True, help="待检查的本地原型文件路径")
+    parser.add_argument("--inline-out", help="可选：将同目录相对 CSS/JS 只读内联后写入指定临时单文件 HTML（不改源文件）")
     parser.add_argument("--json", action="store_true", help="输出紧凑 JSON")
     args = parser.parse_args()
 
     path = pathlib.Path(args.file)
     rep = check_file(path)
+
+    if args.inline_out and rep.get("ready") and rep.get("mediaType") == "text/html":
+        src_text = path.read_bytes().decode("utf-8")
+        bundled, inlined, skipped = inline_local_assets(path, src_text)
+        bundled_bytes = bundled.encode("utf-8")
+        if len(bundled_bytes) > MAX_BYTES:
+            rep["ready"] = False
+            rep["errors"].append({
+                "code": "PROTO_BUNDLED_TOO_LARGE",
+                "message": f"内联静态资源后体积 {len(bundled_bytes)} 字节超过 5 MiB 上限，请直接上传原 HTML 或精简静态资源",
+            })
+        else:
+            out_path = pathlib.Path(args.inline_out)
+            if out_path.resolve() == path.resolve():
+                rep["ready"] = False
+                rep["errors"].append({
+                    "code": "PROTO_INLINE_OVERWRITE_BLOCKED",
+                    "message": "禁止 --inline-out 覆盖本地源原型文件，请指定独立的临时输出路径",
+                })
+            else:
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_bytes(bundled_bytes)
+                rep["bundledPath"] = str(out_path)
+                rep["bundledSizeBytes"] = len(bundled_bytes)
+                rep["inlinedAssets"] = inlined
+                rep["skippedAssets"] = skipped
+
     print(json.dumps(rep, ensure_ascii=False, indent=None if args.json else 2))
     return 0 if rep.get("ready") else 2
 
