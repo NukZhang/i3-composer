@@ -44,6 +44,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
+COPY docs/embed.go docs/WORKBUDDY_QUICKSTART.md ./docs/
 COPY workbuddy-skills ./workbuddy-skills
 COPY .agents/skills/ ./.agents/skills/
 RUN go build -trimpath -o /out/i3-composer ./cmd/i3-composer

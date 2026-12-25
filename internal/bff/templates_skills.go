@@ -9,15 +9,17 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/zhangkun/i3-composer/docs"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	workbuddyskills "github.com/zhangkun/i3-composer/workbuddy-skills"
 )
 
-// 标准模板统一下载、WorkBuddy Skill 套件打包下载与 AT 实时解析体检（Gitee #IL5X7M）。
+// 标准模板统一下载、WorkBuddy Skill 套件打包下载、快速开始指南同源读取与 AT 实时解析体检（Gitee #IL5X7M / #IL5XXG）。
 //
 // 单一来源：
 //   - GET /api/templates/{kind}（brd | prd | at）直接复用 domain.*StandardTemplateMarkdown；
 //   - GET /api/integrations/mcp/skills.zip 直接打包内嵌的 workbuddy-skills/ 目录；
+//   - GET /api/integrations/mcp/quickstart（兼容 .md）直接输出内嵌的 docs/WORKBUDDY_QUICKSTART.md；
 //   - POST /api/artifacts/at/check 直接复用 domain.AnalyzeATTemplate，纯只读不落账。
 
 // downloadTemplate 处理 GET /api/templates/{kind}（支持 brd | prd | at）。
@@ -87,6 +89,21 @@ func (s *Server) mcpSkillsZip(w http.ResponseWriter, _ *http.Request, _ reqCtx) 
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(payload)
+	return nil
+}
+
+// mcpQuickstart 处理 GET /api/integrations/mcp/quickstart（及 .md 兼容路由）：
+// 默认返回纯 Markdown 正文供页面在线阅读；携带 ?download=1 时附加下载头供一键保存分发。
+func (s *Server) mcpQuickstart(w http.ResponseWriter, r *http.Request, _ reqCtx) error {
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-cache")
+	dl := strings.TrimSpace(r.URL.Query().Get("download"))
+	if dl == "1" || strings.EqualFold(dl, "true") {
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", docs.WorkBuddyQuickstartFilename))
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, docs.WorkBuddyQuickstartMarkdown)
 	return nil
 }
 

@@ -707,6 +707,19 @@ export const api = {
     return '/api/templates/' + encodeURIComponent(k) + '?' + param + '=' + encodeURIComponent(name);
   },
   mcpSkillsZipURL: () => '/api/integrations/mcp/skills.zip',
+  // WorkBuddy 快速开始指南同源读取与一键下载（Gitee #IL5XXG）。
+  mcpQuickstartURL: (download = false) =>
+    '/api/integrations/mcp/quickstart' + (download ? '?download=1' : ''),
+  async mcpQuickstart(signal) {
+    const r = await fetch('/api/integrations/mcp/quickstart', { signal, cache: 'no-store' });
+    const txt = await r.text();
+    if (!r.ok) {
+      let body = null;
+      try { body = JSON.parse(txt); } catch { body = null; }
+      throw new ApiError((body && body.error) || '读取快速开始指南失败（HTTP ' + r.status + '）', r.status, body);
+    }
+    return txt;
+  },
   // 本地 backlog.md 快捷导入（#IL1GZT）：落成 Backlog 草稿版本，可选同步工作项投影。
   importBacklog: (pbc, body) =>
     request('/api/backlog/import' + q(pbc), postJSON(body)),

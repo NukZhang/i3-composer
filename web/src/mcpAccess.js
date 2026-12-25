@@ -1,9 +1,14 @@
-// MCP 接入（Gitee #IL367H / #IL5Q0M / #IL5RGN）的展示层纯函数。
+// MCP 接入（Gitee #IL367H / #IL5Q0M / #IL5RGN / #IL5XXG）的展示层纯函数。
 //
 // 核心口径：
 //   - 默认提供本地、测试环境、生产环境三套端点预设（生产环境未配置时显示「待定」）；
 //   - 按当前浏览器访问地址智能选中默认环境；
-//   - 令牌明文只在生成/轮换那一次显示，之后列表里只有掩码。
+//   - 令牌明文只在生成/轮换那一次显示，之后列表里只有掩码；
+//   - 快速开始指南与后端 /api/integrations/mcp/quickstart 同源，支持在线阅读与一键下载。
+import { md2html } from './md.js';
+
+export const MCP_QUICKSTART_PATH = '/api/integrations/mcp/quickstart';
+export const MCP_QUICKSTART_FILENAME = 'jincheng-workbuddy-quickstart.md';
 
 export const DEFAULT_MCP_LOCAL_BASE_URL = 'http://127.0.0.1:8080';
 export const DEFAULT_MCP_TEST_BASE_URL = 'http://58.87.67.254:8080';
@@ -281,4 +286,37 @@ export function canManageTokens({ signed, role, acts } = {}) {
 // canReadTokens：PA / SA 可读（PA 建项目时要确认接没接）。
 export function canReadTokens({ signed, role } = {}) {
   return !!signed && (role === 'PA' || role === 'SA');
+}
+
+// mcpQuickstartUrl 构造快速开始指南查看或下载 URL。
+export function mcpQuickstartUrl({ download = false } = {}) {
+  return download ? `${MCP_QUICKSTART_PATH}?download=1` : MCP_QUICKSTART_PATH;
+}
+
+// mcpQuickstartDownloadUrl 返回带附件下载参数的指南下载地址。
+export function mcpQuickstartDownloadUrl() {
+  return mcpQuickstartUrl({ download: true });
+}
+
+// fetchMcpQuickstart 拉取同源快速开始指南 Markdown 原文。
+export async function fetchMcpQuickstart({ signal, fetchImpl } = {}) {
+  const fn = fetchImpl || fetch;
+  const res = await fn(mcpQuickstartUrl(), { signal, cache: 'no-store' });
+  const text = await res.text();
+  if (!res.ok) {
+    let msg = '';
+    try {
+      const parsed = JSON.parse(text);
+      msg = parsed && parsed.error ? String(parsed.error) : '';
+    } catch {
+      msg = '';
+    }
+    throw new Error(msg || `读取快速开始指南失败（HTTP ${res.status}）`);
+  }
+  return text;
+}
+
+// renderQuickstartMarkdown 将快速开始指南 Markdown 安全渲染为弹窗 HTML。
+export function renderQuickstartMarkdown(markdown) {
+  return md2html(markdown);
 }

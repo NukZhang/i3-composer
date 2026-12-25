@@ -8,10 +8,15 @@ import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_MCP_LOCAL_BASE_URL,
   DEFAULT_MCP_TEST_BASE_URL,
+  MCP_QUICKSTART_FILENAME,
   buildMcpEnvironments,
   canManageTokens,
   canReadTokens,
   configSnippet,
+  fetchMcpQuickstart,
+  mcpQuickstartDownloadUrl,
+  mcpQuickstartUrl,
+  renderQuickstartMarkdown,
   resolveDefaultMcpEnv,
   selectedMcpEnv,
   tokenLastProjectState,
@@ -249,5 +254,69 @@ test('McpAccess.vue 精简文案与分环境交互不变量（#IL5RGN）', () =>
   assert.match(vue, /data-mcp-snippet-pending/);
   assert.match(vue, /data-mcp-download-skills/);
   assert.match(vue, /下载 Skill 套件/);
+  assert.match(vue, /data-mcp-open-quickstart/);
+  assert.match(vue, /快速开始指南/);
+  assert.match(vue, /McpQuickstartModal/);
   assert.match(vue, /复制配置/);
+
+  const modal = readSrc('components/McpQuickstartModal.vue');
+  assert.match(modal, /data-mcp-quickstart-modal/);
+  assert.match(modal, /data-mcp-quickstart-copy/);
+  assert.match(modal, /data-mcp-quickstart-download/);
+  assert.match(modal, /data-mcp-quickstart-close/);
+  assert.match(modal, /下载文档 \(\.md\)/);
+  assert.match(modal, /复制全文/);
+});
+
+test('快速开始指南：URL 构造、拉取封装与安全 Markdown 渲染（#IL5XXG）', async () => {
+  assert.equal(MCP_QUICKSTART_FILENAME, 'jincheng-workbuddy-quickstart.md');
+  assert.equal(mcpQuickstartUrl(), '/api/integrations/mcp/quickstart');
+  assert.equal(mcpQuickstartUrl({ download: true }), '/api/integrations/mcp/quickstart?download=1');
+  assert.equal(mcpQuickstartDownloadUrl(), '/api/integrations/mcp/quickstart?download=1');
+
+  let calledUrl = '';
+  const fetched = await fetchMcpQuickstart({
+    fetchImpl: async (url) => {
+      calledUrl = url;
+      return { ok: true, status: 200, text: async () => '# 指南\n\n正文' };
+    },
+  });
+  assert.equal(calledUrl, '/api/integrations/mcp/quickstart');
+  assert.equal(fetched, '# 指南\n\n正文');
+
+  await assert.rejects(
+    () => fetchMcpQuickstart({
+      fetchImpl: async () => ({
+        ok: false,
+        status: 500,
+        text: async () => JSON.stringify({ error: '服务暂不可用' }),
+      }),
+    }),
+    /服务暂不可用/,
+  );
+
+  // 即使遇到 GitHub 风格 [!TIP] / [!IMPORTANT] / [!NOTE]，渲染器也必须转成友好提示块而非裸字面量。
+  const calloutHtml = renderQuickstartMarkdown(
+    '> [!TIP]\n> 第一条提示\n\n> [!IMPORTANT]\n> 令牌仅显示一次\n\n> [!NOTE]\n> - 说明一\n> - 说明二',
+  );
+  assert.doesNotMatch(calloutHtml, /\[!(?:TIP|IMPORTANT|NOTE)\]/);
+  assert.match(calloutHtml, /md-callout-tip/);
+  assert.match(calloutHtml, /md-callout-important/);
+  assert.match(calloutHtml, /md-callout-note/);
+  assert.match(calloutHtml, /<ul><li>说明一<\/li><li>说明二<\/li><\/ul>/);
+
+  // 真实仓库文档渲染结果不得裸露 [!TIP] 或 Mermaid 源码，且具备标题、表格、代码块与有序列表。
+  const repoDoc = fs.readFileSync(path.resolve(__dirname, '../../docs/WORKBUDDY_QUICKSTART.md'), 'utf8');
+  const html = renderQuickstartMarkdown(repoDoc);
+  assert.doesNotMatch(html, /\[!(?:TIP|IMPORTANT|NOTE|WARNING)\]/);
+  assert.doesNotMatch(html, /flowchart LR/);
+  assert.doesNotMatch(html, /```mermaid/);
+  assert.match(html, /<h1>WorkBuddy × 锦程（i3 Composer）快速开始指南<\/h1>/);
+  assert.match(html, /<ol><li>/);
+  assert.match(html, /<div class="md-table-wrap"><table>/);
+  assert.match(html, /<pre><code>/);
+  assert.match(html, /<hr>/);
+  assert.match(html, /md-callout-tip/);
+  assert.match(html, /md-callout-important/);
+  assert.match(html, /md-callout-note/);
 });
