@@ -133,6 +133,12 @@ type ADDesignRunStatusInput struct {
 	RunID        string
 	ProjectID    string
 	Scope        string
+	Mode         string
+	UnitID       string
+	PBCID        string
+	MacroRunID   string
+	AllowSkipPRD bool
+	SourceVersions *ADSourceVersions
 	State        string
 	Stage        string
 	BRDVersion   string
@@ -165,6 +171,13 @@ type ADDesignRunSummary struct {
 	RunID             string                 `json:"runId,omitempty"`
 	ProjectID         string                 `json:"projectId,omitempty"`
 	Scope             string                 `json:"scope,omitempty"`
+	Mode              string                 `json:"mode,omitempty"`
+	ModeLabel         string                 `json:"modeLabel,omitempty"`
+	UnitID            string                 `json:"unitId,omitempty"`
+	PBCID             string                 `json:"pbcId,omitempty"`
+	MacroRunID        string                 `json:"macroRunId,omitempty"`
+	AllowSkipPRD      bool                   `json:"allowSkipPrd,omitempty"`
+	SourceVersions    *ADSourceVersions      `json:"sourceVersions,omitempty"`
 	State             string                 `json:"state,omitempty"`
 	Stage             string                 `json:"stage,omitempty"`
 	StageLabel        string                 `json:"stageLabel,omitempty"`
@@ -270,7 +283,11 @@ func BuildADDesignRunSummary(in ADDesignRunStatusInput) ADDesignRunSummary {
 	}
 	out := ADDesignRunSummary{
 		Status: status, StatusText: ADDesignStatusText(status),
-		RunID: in.RunID, ProjectID: in.ProjectID, Scope: in.Scope, State: status,
+		RunID: in.RunID, ProjectID: in.ProjectID, Scope: in.Scope,
+		Mode: in.Mode, ModeLabel: ADDesignModeLabel(in.Mode),
+		UnitID: in.UnitID, PBCID: in.PBCID, MacroRunID: in.MacroRunID,
+		AllowSkipPRD: in.AllowSkipPRD, SourceVersions: in.SourceVersions,
+		State: status,
 		Stage: in.Stage, StageLabel: ADDesignStageLabel(in.Stage),
 		BRDVersion: in.BRDVersion, BRDDigest: in.BRDDigest,
 		CurrentBRDVersion: in.CurrentBRDVersion, CurrentBRDDigest: in.CurrentBRDDigest,
@@ -380,8 +397,14 @@ func adErrorSummary(s ADDesignRunSummary) string {
 func adRunSuggestion(s ADDesignRunSummary) string {
 	switch s.Status {
 	case ADDesignStatusNotStarted:
-		return "选择已确认的 BRD 版本发起系统级设计运行；A 阶段由确定性解析完成，B–F 阶段调用架构师模型。"
+		return "请先确认项目 BRD，再发起「项目宏观 AD（拆解 PBC）」（A–B 战略层），绑定 PBC 后在各 PBC 补齐 PRD / AT 生成详细 AD。"
 	case ADDesignStateRunning:
+		if s.Mode == ADDesignModeMacro {
+			return "项目宏观 AD（A–B 战略拆解）正在运行，完成后可预览候选 PBC 并绑定交付单元。"
+		}
+		if s.Mode == ADDesignModePBCDetail {
+			return "PBC 详细 AD（C–F 战术与技术投影）正在运行，完成后会自动写入本 PBC 单元 AD 草稿。"
+		}
 		return "设计运行正在进行，完成后本页会自动刷新；可先查看各阶段的时间与诊断。"
 	case ADDesignStateBlocked:
 		if s.BRDChanged {
@@ -398,6 +421,12 @@ func adRunSuggestion(s ADDesignRunSummary) string {
 	case ADDesignStateDone:
 		if s.BRDChanged {
 			return "设计已完成，但 BRD 已变更：请重新校验后按新版本发起新运行；当前完成快照仍可只读预览，不会自动授权。"
+		}
+		if s.Mode == ADDesignModeMacro {
+			if s.DeterministicReuse {
+				return fmt.Sprintf("项目宏观 AD（A–B）已完成（确定性复用自 %s）：请预览并绑定候选 PBC 为交付单元，随后进入各 PBC 补齐或导入 PRD / AT（及可选原型）生成详细 AD。", s.ReusedFromRunID)
+			}
+			return "项目宏观 AD（A–B）已完成：请预览并绑定候选 PBC 为交付单元，随后进入各 PBC 补齐或导入 PRD / AT（及可选原型）生成详细 AD。"
 		}
 		if s.DeterministicReuse {
 			return fmt.Sprintf("设计已完成（命中输入指纹，确定性复用自 %s，与原运行结果完全一致）：可只读预览候选 PBC 卡片；需要编辑时先显式确认绑定到交付单元，绑定不会自动确认或授权。", s.ReusedFromRunID)
@@ -430,10 +459,16 @@ func adHasIssueCode(s ADDesignRunSummary, code string) bool {
 	return false
 }
 
-// ADDesignRunActionsFor 按权限、模型网关、架构师启停与运行状态算出可用动作。
+// ADDesignRunActionsFor 按权限、模型网关、架构师启停与运行状态算出可用动作（兼容默认 BRD 已确认）。
 //
 // 前端不猜权限：服务端给什么就画什么。reason 写清不能点的原因，避免按钮灰着不说为什么。
 func ADDesignRunActionsFor(sum ADDesignRunSummary, writable, modelReady, workerEnabled bool, startBRDVersion string) ADDesignRunActions {
+	return ADDesignRunActionsForBRD(sum, writable, modelReady, workerEnabled, startBRDVersion, true)
+}
+
+// ADDesignRunActionsForBRD 在 ADDesignRunActionsFor 基础上加入项目 BRD 确认状态门禁（#IL5UIB）：
+// 当项目 BRD 尚未存在或最新 BRD 尚未确认（St != accepted）时，禁用发起按钮并说明先确认 BRD。
+func ADDesignRunActionsForBRD(sum ADDesignRunSummary, writable, modelReady, workerEnabled bool, startBRDVersion string, brdConfirmed bool) ADDesignRunActions {
 	a := ADDesignRunActions{
 		Writable: writable, StartBRDVersion: strings.TrimSpace(startBRDVersion),
 		Reason: map[string]string{},
@@ -456,10 +491,18 @@ func ADDesignRunActionsFor(sum ADDesignRunSummary, writable, modelReady, workerE
 		a.Reason["resume"] = a.Reason["start"]
 	}
 	canRun := modelReady && workerEnabled
+	brdReady := strings.TrimSpace(startBRDVersion) != "" && brdConfirmed
+	if canRun && !brdReady {
+		if strings.TrimSpace(startBRDVersion) == "" {
+			a.Reason["start"] = "请先在项目 BRD 页面编写或导入并确认 BRD 后再发起项目级架构设计"
+		} else {
+			a.Reason["start"] = "请先在项目 BRD 页面确认 BRD 后再发起项目级架构设计"
+		}
+	}
 
 	switch status {
 	case ADDesignStatusNotStarted:
-		a.CanStart = canRun
+		a.CanStart = canRun && brdReady
 		if !canRun {
 			a.Reason["resume"] = "运行尚未发起"
 		}
@@ -471,12 +514,12 @@ func ADDesignRunActionsFor(sum ADDesignRunSummary, writable, modelReady, workerE
 		}
 	case ADDesignStateBlocked:
 		if sum.BRDChanged {
-			if canRun && sum.CurrentBRDVersion != "" && sum.CurrentBRDVersion != sum.BRDVersion {
+			if canRun && brdReady && sum.CurrentBRDVersion != "" && sum.CurrentBRDVersion != sum.BRDVersion {
 				a.CanStart = true
 			}
-			a.Reason["resume"] = "BRD 已变更，不能直接续跑旧运行；请重新校验后按新版本发起"
-			if !a.CanStart && canRun {
-				a.Reason["start"] = "BRD 正文已变更但版本号未变；请先保存为新的 BRD 版本再发起"
+			a.Reason["resume"] = "BRD 已变更，不能直接续跑旧运行；请重新校验并确认新版本 BRD 后重新发起"
+			if !a.CanStart && canRun && brdReady {
+				a.Reason["start"] = "BRD 正文已变更但版本号未变；请先保存并确认新的 BRD 版本再发起"
 			}
 		} else if canRun && sum.Stage != "" {
 			a.CanResume = true
@@ -486,18 +529,18 @@ func ADDesignRunActionsFor(sum ADDesignRunSummary, writable, modelReady, workerE
 			a.Reason["resume"] = "运行缺少停下的阶段，无法按阶段续跑"
 		}
 	case ADDesignStateDone:
-		if sum.BRDChanged && canRun && sum.CurrentBRDVersion != "" && sum.CurrentBRDVersion != sum.BRDVersion {
+		if sum.BRDChanged && canRun && brdReady && sum.CurrentBRDVersion != "" && sum.CurrentBRDVersion != sum.BRDVersion {
 			a.CanStart = true
-		} else if canRun {
-			a.Reason["start"] = "这次设计运行已完成；要重跑请换 BRD 版本或范围重新发起"
+		} else if canRun && brdReady {
+			a.Reason["start"] = "这次设计运行已完成；要重跑请换 BRD 版本或点击强制重新推导"
 			a.Reason["resume"] = "已完成的运行不需要续跑"
 		}
 	case ADDesignStateFailed, ADDesignStateCanceled:
-		if sum.BRDChanged && canRun && sum.CurrentBRDVersion != "" && sum.CurrentBRDVersion != sum.BRDVersion {
+		if sum.BRDChanged && canRun && brdReady && sum.CurrentBRDVersion != "" && sum.CurrentBRDVersion != sum.BRDVersion {
 			a.CanStart = true
 		}
-		if canRun && !a.CanStart {
-			a.Reason["start"] = "同一 BRD 版本与范围的运行已经结束（" + status + "）；要重跑请换 BRD 版本或范围重新发起"
+		if canRun && brdReady && !a.CanStart {
+			a.Reason["start"] = "同一 BRD 版本与范围的运行已经结束（" + status + "）；要重跑请换 BRD 版本或点击强制重新推导"
 		}
 		a.Reason["resume"] = "已结束的运行不能按阶段续跑"
 	}

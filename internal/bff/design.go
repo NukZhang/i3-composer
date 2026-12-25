@@ -30,7 +30,13 @@ type designRunRequest struct {
 	BRDVersion string `json:"brdVersion"`
 	// Scope 取 system / revise / pbc:<id>；空按 system。
 	Scope string `json:"scope"`
-	// ResumeFrom 是重试的起点阶段（blocked 时给失败的那个阶段）；空从 A 开始。
+	// Mode 取 macro（项目级默认，仅跑 A+B 拆 PBC）/ full（快速全量 A–F）/ pbc_detail（单 PBC C–F 详细 AD）。
+	Mode string `json:"mode,omitempty"`
+	// AllowSkipPRD 仅对 pbc_detail 生效：允许在未编写 PBC PRD 时显式跳过校验快速生成。
+	AllowSkipPRD bool `json:"allowSkipPrd,omitempty"`
+	// MacroRunID 仅对 pbc_detail 生效：显式指定参考的项目宏观 AD 运行号；空则自动取最新完成快照。
+	MacroRunID string `json:"macroRunId,omitempty"`
+	// ResumeFrom 是重试的起点阶段（blocked 时给失败的那个阶段）；空从模式首阶段开始。
 	ResumeFrom string `json:"resumeFrom"`
 	// ForceRegenerate=true 时跳过输入指纹复用缓存，强制重新调用模型（仍固定 temperature=0 与 seed，#IL5685）。
 	ForceRegenerate bool `json:"forceRegenerate,omitempty"`
@@ -58,12 +64,23 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 	}
 	in.BRDVersion = strings.TrimSpace(in.BRDVersion)
 	in.Scope = strings.TrimSpace(in.Scope)
+	in.Mode = strings.TrimSpace(in.Mode)
+	in.MacroRunID = strings.TrimSpace(in.MacroRunID)
 	in.ResumeFrom = strings.TrimSpace(in.ResumeFrom)
 	if in.Scope == "" {
 		in.Scope = domain.ADDesignScopeSystem
 	}
 	if !domain.ADDesignScopeValid(in.Scope) {
 		return fmt.Errorf("%w：设计范围 %q 不合法，只认 system / revise / pbc:<id>", errBadRequest, in.Scope)
+	}
+	if !domain.ADDesignModeValid(in.Mode) {
+		return fmt.Errorf("%w：设计模式 %q 不合法，只认 macro / full / pbc_detail", errBadRequest, in.Mode)
+	}
+	if in.Mode == "" {
+		in.Mode = domain.ADDesignModeDefaultForScope(in.Scope)
+	}
+	if in.Mode == domain.ADDesignModePBCDetail && !strings.HasPrefix(in.Scope, domain.ADDesignScopePBC) {
+		return fmt.Errorf("%w：pbc_detail 模式必须指定 scope=pbc:<unitId>", errBadRequest)
 	}
 	if in.ResumeFrom != "" {
 		if _, ok := domain.ADDesignStageSpecOf(in.ResumeFrom); !ok {
@@ -81,23 +98,78 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		return err
 	}
 	version := in.BRDVersion
+	var v *store.BRDVersion
 	if version == "" {
-		version = brd.V
+		if in.Mode == domain.ADDesignModePBCDetail {
+			// 阶段二优先取项目最新已确认 BRD，避免项目级 BRD 临时编辑草稿阻断既有 PBC 的详细设计。
+			v = brd.Confirmed()
+			if v == nil {
+				v = brd.Latest()
+			}
+		} else {
+			v = brd.Latest()
+		}
+		if v != nil {
+			version = v.V
+		}
+	} else {
+		v = brd.Version(version)
 	}
-	v := brd.Version(version)
 	if v == nil {
+		if version == "" {
+			return fmt.Errorf("%w：请先在项目 BRD 页面编写并确认 BRD 后再发起项目级架构设计", errBadRequest)
+		}
 		return fmt.Errorf("%w：BRD 版本 %s 不存在", errNotFound, version)
 	}
 	if strings.TrimSpace(v.Text) == "" {
 		return fmt.Errorf("%w：BRD 版本 %s 没有正文，无法设计", errBadRequest, version)
 	}
+	if v.St != domain.StAccepted {
+		return fmt.Errorf("%w：请先在项目 BRD 页面确认 BRD（当前版本 %s 尚未确认）后再发起架构设计", errBadRequest, version)
+	}
+
+	// 阶段二（pbc_detail）：校验目标交付单元、收集 PRD/AT/原型/宏观 AD 输入并强校 PRD（除非显式 allowSkipPrd）。
+	var pbcSnap *pbcUpstreamSnapshot
+	var srcVers *domain.ADSourceVersions
+	unitID, pbcID, macroRunID, protoSummary := "", "", "", ""
+	if in.Mode == domain.ADDesignModePBCDetail {
+		unitID = strings.TrimSpace(strings.TrimPrefix(in.Scope, domain.ADDesignScopePBC))
+		unit, uerr := s.registeredUnit(r.Context(), unitID)
+		if uerr != nil {
+			return uerr
+		}
+		if strings.TrimSpace(unit.Proj) != proj || strings.TrimSpace(unit.Kind) == "agent" {
+			return fmt.Errorf("%w：交付单元 %s 不属于本项目或不是 PBC 单元", errBadRequest, unitID)
+		}
+		uv, verr := s.load(r, unitID)
+		if verr != nil {
+			return verr
+		}
+		pbcSnap, err = s.collectPBCUpstreamSnapshot(r.Context(), proj, unit, uv, in.MacroRunID, true)
+		if err != nil {
+			return err
+		}
+		if pbcSnap.PRD == nil && !in.AllowSkipPRD {
+			return fmt.Errorf("%w：本 PBC 尚未编写或导入 PRD，请先在「方案 · PRD」页编写或经 WorkBuddy 导入 PRD 后再生成 PBC 详细 AD（或显式勾选「跳过 PRD 快速生成」）", errBadRequest)
+		}
+		pbcID = pbcSnap.PBCID
+		if pbcSnap.MacroRun != nil {
+			macroRunID = pbcSnap.MacroRun.Run.RunID
+		}
+		protoSummary = pbcSnap.ProtoSummary
+		sv := *pbcSnap.SourceVers
+		sv.BRD = version
+		sv.BRDDigest = domain.ADBRDDigest(v.Text)
+		sv.SkipPRD = in.AllowSkipPRD && pbcSnap.PRD == nil
+		srcVers = &sv
+	}
 
 	brdDigest := domain.ADBRDDigest(v.Text)
 	modelName := s.designModelName()
-	fingerprint := domain.ADDesignInputFingerprint(
-		brdDigest, in.Scope, domain.ADDesignSpecVersion, domain.ArchitectSkillDigest, modelName)
+	fingerprint := domain.ADDesignInputFingerprintWithMode(
+		brdDigest, in.Scope, in.Mode, domain.ADDesignSpecVersion, domain.ArchitectSkillDigest, modelName, srcVers)
 
-	runID := designRunID(proj, version, in.Scope)
+	runID := designRunIDForMode(proj, version, in.Scope, in.Mode, srcVers)
 	// 幂等：同一项目同一 BRD 版本同一范围只跑一次。
 	// Dapr 对同一实例号重复 start 返回 409，这里先读账本给出更清楚的回执。
 	facts, err := s.sharedLog().Load(r.Context(), store.ADDesignLedger)
@@ -116,6 +188,10 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 	instance := runID
 	resume := false
 	if existing := runs.ADDesignRunOf(runID); existing != nil {
+		// 续跑沿用原运行的模式（兼容既有测试在默认 runID 上续跑 C 阶段）。
+		if in.ResumeFrom != "" && existing.Run.Mode != "" {
+			in.Mode = existing.Run.Mode
+		}
 		switch existing.State {
 		case domain.ADDesignStateBlocked:
 			// blocked 是唯一允许续跑的状态：必须点名停下的那个阶段。
@@ -145,7 +221,7 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 			if in.ForceRegenerate && in.ResumeFrom == "" {
 				// 显式要求强制重新推导：为同一项目的同一 BRD 版本分配新运行号并跳过指纹复用，
 				// 不改写既有已完成运行的历史事实（#IL5685）。
-				runID = designForceRunID(proj, version, in.Scope, len(runs.Runs)+1)
+				runID = designForceRunID(proj, version, in.Scope+"|"+in.Mode, len(runs.Runs)+1)
 				instance = runID
 			} else {
 				// done / failed / canceled：已经结束，续跑没有意义。
@@ -160,14 +236,14 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		// 运行不存在却带了 resumeFrom：这是想从中间阶段起一次全新运行。
 		// 阶段闸要靠前序阶段产物才判得动，从半途起跑只会落一个看起来像设计失败的 blocked，
 		// 所以在受理处直接拒掉，别让它跑到半路才失败。
-		return fmt.Errorf("%w：resumeFrom 只能用于续跑停在 blocked 的运行；这次运行还不存在，请去掉 resumeFrom 从 A 阶段开始",
+		return fmt.Errorf("%w：resumeFrom 只能用于续跑停在 blocked 的运行；这次运行还不存在，请去掉 resumeFrom 从头开始",
 			errBadRequest)
 	}
 
-	// 跨项目确定性指纹复用（#IL5685）：同一份 BRD 正文 + 范围 + 规范版本 + 技能摘要 + 模型，
-	// 未传 forceRegenerate 时直接复用账本中已验证完成的各阶段快照并按新运行号落账，
-	// 保证多次输入同一材料产出 100% 一致，同时保留完整的审计与差异预览事实。
-	if !resume && !in.ForceRegenerate {
+	// 跨项目确定性指纹复用（#IL5685）：同一份 BRD 正文 + 范围 + 模式 + 规范版本 + 技能摘要 + 模型，
+	// 未传 forceRegenerate 时直接复用账本中已验证完成的各阶段快照并按新运行号落账；
+	// pbc_detail 绑定单单元 PRD/AT/原型且需落入单元账本草稿，不走跨项目快照复用。
+	if !resume && !in.ForceRegenerate && in.Mode != domain.ADDesignModePBCDetail {
 		reusable, rerr := store.FindReusableADDesignRun(facts, fingerprint)
 		if rerr == nil && reusable != nil && reusable.Run.RunID != runID && reusable.Design != nil {
 			if snaps, serr := store.ADDesignStageSnapshots(facts, reusable.Run.RunID); serr == nil && len(snaps.Stages) > 0 {
@@ -175,7 +251,7 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 				stamp := nowStamp()
 				if _, err := s.sharedLog().AppendOp(r.Context(), store.ADDesignLedger, runID+"/started",
 					store.FactADDesignRunStarted, agentID, domain.ADDesignRun{
-						RunID: runID, ProjectID: proj, Scope: in.Scope,
+						RunID: runID, ProjectID: proj, Scope: in.Scope, Mode: in.Mode,
 						BRDVersion: version, BRDDigest: brdDigest,
 						SpecVersion: domain.ADDesignSpecVersion, SchemaVersion: domain.ADContractSchemaVersion,
 						AgentID: agentID, Model: modelName,
@@ -200,25 +276,26 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 						return fmt.Errorf("写入确定性复用阶段 %s 快照失败：%w", st.Stage, err)
 					}
 				}
+				finalStage := domain.ADDesignFinalStage(in.Mode)
 				if _, err := s.sharedLog().AppendOp(r.Context(), store.ADDesignLedger, runID+"/finished",
 					store.FactADDesignRunFinished, agentID, domain.ADDesignRunResult{
 						RunID: runID, ProjectID: proj, State: domain.ADDesignStateDone,
-						Stage: domain.ADDesignStageF, At: stamp, Detail: reuseDetail,
+						Stage: finalStage, At: stamp, Detail: reuseDetail,
 					}); err != nil {
 					return fmt.Errorf("记录确定性复用收口失败：%w", err)
 				}
 				s.publish(store.ADDesignLedger, store.FactADDesignRunStarted, map[string]any{
-					"runId": runID, "proj": proj, "brdVersion": version, "scope": in.Scope,
+					"runId": runID, "proj": proj, "brdVersion": version, "scope": in.Scope, "mode": in.Mode,
 					"reusedFromRunId": reusable.Run.RunID,
 				})
 				s.publish(store.ADDesignLedger, store.FactADDesignRunFinished, map[string]any{
-					"runId": runID, "proj": proj, "state": domain.ADDesignStateDone,
+					"runId": runID, "proj": proj, "state": domain.ADDesignStateDone, "mode": in.Mode,
 					"reusedFromRunId": reusable.Run.RunID,
 				})
 				writeJSON(w, http.StatusAccepted, map[string]any{
 					"runId": runID, "proj": proj, "started": true, "reused": true,
 					"reusedFromRunId": reusable.Run.RunID, "inputFingerprint": fingerprint,
-					"brdVersion": version, "scope": in.Scope, "instance": instance,
+					"brdVersion": version, "scope": in.Scope, "mode": in.Mode, "instance": instance,
 					"skillVersion": domain.ArchitectSkillVersion, "skillDigest": domain.ArchitectSkillDigest,
 					"detail": reuseDetail,
 				})
@@ -228,7 +305,9 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 	}
 
 	in2 := wf.DesignRunInput{
-		RunID: runID, ProjectID: proj, Scope: in.Scope,
+		RunID: runID, ProjectID: proj, Scope: in.Scope, Mode: in.Mode,
+		UnitID: unitID, PBCID: pbcID, MacroRunID: macroRunID,
+		AllowSkipPRD: in.AllowSkipPRD, ProtoSummary: protoSummary,
 		BRDVersion: version, ResumeFrom: in.ResumeFrom, Ledger: s.Log.Prefix(),
 		AgentID: domain.WorkerForArtifact(domain.AD),
 	}
@@ -244,31 +323,29 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		}
 		return fmt.Errorf("启动设计运行失败：%w", err)
 	}
-	// 受理即固定输入快照：运行记录（BRD 版本与摘要、规范版本、schema 版本、Agent、模型）
-	// 在这里落一次，界面不必等第一个 Activity 跑起来才看得到「这次跑的是什么」。
-	// 阶段 Activity 用同一个 OpID 写同一条事实，AppendOp 会命中去重，不会重复。
-	// 续跑不重写 started：输入快照属于这次运行，续跑沿用同一份。
 	if !resume {
+		initStage := domain.ADDesignStageA
+		if in.Mode == domain.ADDesignModePBCDetail {
+			initStage = domain.ADDesignStageC
+		}
 		if _, err := s.sharedLog().AppendOp(r.Context(), store.ADDesignLedger, runID+"/started",
 			store.FactADDesignRunStarted, in2.AgentID, domain.ADDesignRun{
-				RunID: runID, ProjectID: proj, Scope: in.Scope,
+				RunID: runID, ProjectID: proj, Scope: in.Scope, Mode: in.Mode,
+				UnitID: unitID, PBCID: pbcID, MacroRunID: macroRunID,
+				AllowSkipPRD: in.AllowSkipPRD, SourceVersions: srcVers,
 				BRDVersion: version, BRDDigest: brdDigest,
 				SpecVersion: domain.ADDesignSpecVersion, SchemaVersion: domain.ADContractSchemaVersion,
 				AgentID: in2.AgentID, Model: modelName,
 				SkillVersion: domain.ArchitectSkillVersion, SkillDigest: domain.ArchitectSkillDigest,
 				InputFingerprint: fingerprint,
-				Stage:            domain.ADDesignStageA, State: domain.ADDesignStateRunning, At: nowStamp(),
+				Stage:            initStage, State: domain.ADDesignStateRunning, At: nowStamp(),
 			}); err != nil {
-			// 事实没写进去：实例已经在跑，它自己的第一个 Activity 还会再写一次。
-			// 这里如实回报，不把「没写进去」当成受理成功。
 			return fmt.Errorf("记录设计运行失败：%w", err)
 		}
 		s.publish(store.ADDesignLedger, store.FactADDesignRunStarted, map[string]any{
-			"runId": runID, "proj": proj, "brdVersion": version, "scope": in.Scope,
+			"runId": runID, "proj": proj, "brdVersion": version, "scope": in.Scope, "mode": in.Mode, "unitId": unitID,
 		})
 	} else {
-		// 续跑受理即落 resumed 事实：不改写原始输入快照、也不追加阶段完成记录，只把运行
-		// 状态立即从 blocked 翻回 running，让页面马上进入轮询、禁用重复点击「继续」（#IL53N2）。
 		if _, err := s.sharedLog().AppendOp(r.Context(), store.ADDesignLedger, instance+"/resumed",
 			store.FactADDesignRunResumed, in2.AgentID, domain.ADDesignStageFact{
 				RunID: runID, ProjectID: proj, Stage: in.ResumeFrom,
@@ -277,18 +354,26 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 			return fmt.Errorf("记录续跑状态失败：%w", err)
 		}
 		s.publish(store.ADDesignLedger, store.FactADDesignRunResumed, map[string]any{
-			"runId": runID, "proj": proj, "resumeFrom": in.ResumeFrom,
+			"runId": runID, "proj": proj, "resumeFrom": in.ResumeFrom, "mode": in.Mode, "unitId": unitID,
 		})
 	}
 	out := map[string]any{
-		"runId": runID, "proj": proj, "started": true, "brdVersion": version, "scope": in.Scope,
+		"runId": runID, "proj": proj, "started": true, "brdVersion": version, "scope": in.Scope, "mode": in.Mode,
 		"instance": instance,
+	}
+	if unitID != "" {
+		out["unitId"] = unitID
+	}
+	if pbcID != "" {
+		out["pbcId"] = pbcID
+	}
+	if srcVers != nil {
+		out["sourceVersions"] = srcVers
 	}
 	if resume {
 		out["resumed"] = true
 		out["resumeFrom"] = in.ResumeFrom
 	}
-	// 技能的版本与摘要随受理结果回执：人不必等第一个 Activity 就知道这次跑的是哪版工作法。
 	out["skillVersion"] = domain.ArchitectSkillVersion
 	out["skillDigest"] = domain.ArchitectSkillDigest
 	writeJSON(w, http.StatusAccepted, out)
@@ -335,6 +420,28 @@ func designRetryInstance(runID string, attempts int) string {
 func designRunID(proj, brdVersion, scope string) string {
 	key := fmt.Sprintf("%s|%s|%s", strings.TrimSpace(proj), strings.TrimSpace(brdVersion), strings.TrimSpace(scope))
 	return "adrun-" + shortHash(key)
+}
+
+// designRunIDForMode 在保留默认项目级 runID 兼容性的前提下，区分 full 与 pbc_detail（含上游 PRD/AT/原型版本），
+// 确保同一 BRD 下先跑宏观 AD 再切全量模式、或更新 PBC PRD/AT 后重新生成详细 AD 都不会撞旧运行号。
+func designRunIDForMode(proj, brdVersion, scope, mode string, src *domain.ADSourceVersions) string {
+	m := strings.TrimSpace(mode)
+	if m == "" || m == domain.ADDesignModeMacro {
+		return designRunID(proj, brdVersion, scope)
+	}
+	parts := []string{strings.TrimSpace(proj), strings.TrimSpace(brdVersion), strings.TrimSpace(scope), "mode=" + m}
+	if src != nil {
+		parts = append(parts,
+			"macro="+strings.TrimSpace(src.MacroRunID),
+			"prd="+strings.TrimSpace(src.PRD)+":"+strings.TrimSpace(src.PRDDigest),
+			"at="+strings.TrimSpace(src.AT)+":"+strings.TrimSpace(src.ATDigest),
+			"proto="+strings.TrimSpace(src.Proto)+":"+strings.TrimSpace(src.ProtoDigest),
+		)
+		if src.SkipPRD {
+			parts = append(parts, "skipPrd=1")
+		}
+	}
+	return "adrun-" + shortHash(strings.Join(parts, "|"))
 }
 
 // designForceRunID 在用户显式触发 forceRegenerate 时给出独立运行号，不与历史已完成运行冲突。

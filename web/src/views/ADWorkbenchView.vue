@@ -20,6 +20,7 @@ import {
   checkSeverityText,
   designRunActions,
   designRunDetailRows,
+  designRunModeMeta,
   designRunStageLabel,
   designRunStages,
   designRunStartBody,
@@ -50,6 +51,7 @@ const seqKey = ref('');
 // 未开始/阻塞时也能先显示运行状态与失败原因。
 const designRun = ref(null);
 const runActions = ref({ reason: {} });
+const brdMeta = ref({ version: '', confirmed: true, confirmedVersion: '', changed: false });
 const candidates = ref([]);
 const runBusy = ref(false);
 const bindBusy = ref(false);
@@ -85,11 +87,32 @@ const activeSeq = computed(() => {
 const activeSeqModel = computed(() => (activeSeq.value ? overviewSequenceModel(activeSeq.value) : null));
 const blockingChecks = computed(() => checks.value.filter((c) => c.severity === 'block'));
 const runStatus = computed(() => designRunStatus(designRun.value));
+const runMode = computed(() => designRunModeMeta(designRun.value));
 const runRows = computed(() => designRunDetailRows(designRun.value));
 const runStages = computed(() => designRunStages(designRun.value));
 const runError = computed(() => (designRun.value && designRun.value.errorSummary) || '');
 const runSuggestion = computed(() => (designRun.value && designRun.value.suggestion) || '');
 const runBrdChange = computed(() => (designRun.value && designRun.value.brdChanged ? designRun.value.brdChangeText || 'BRD 已变更，请重新校验后再发起' : ''));
+const brdUnconfirmed = computed(() => !!(brdMeta.value && brdMeta.value.confirmed === false));
+const macroNextStep = computed(() => {
+  const dr = designRun.value;
+  if (!dr || dr.status !== 'done' || dr.mode !== 'macro') return '';
+  const pbcs = (overview.value && overview.value.pbcs) || [];
+  const boundCount = pbcs.filter((p) => !!p.unit).length;
+  const unboundCount = candidates.value.filter((c) => !c.bound).length;
+  if (unboundCount > 0) {
+    return `项目宏观 AD 已产出 ${pbcs.length} 个候选 PBC（尚有 ${unboundCount} 个未绑定）：请先确认绑定交付单元，随后进入各 PBC 补齐或经 WorkBuddy 导入 PRD / AT（及可选原型），再生成各 PBC 详细 AD。`;
+  }
+  if (boundCount > 0) {
+    return `已绑定 ${boundCount} 个 PBC，请进入各 PBC 补齐或经 WorkBuddy 导入 PRD / AT（及可选原型），再生成各 PBC 详细 AD。`;
+  }
+  return '';
+});
+const isMacroCandidate = (cand) => {
+  const p = candidatePBC(cand);
+  if (designRun.value && designRun.value.mode === 'macro') return true;
+  return !!(p && !p.aggregateCount && !p.tableCount && !p.apiCount && !p.eventCount);
+};
 const runStartBlocked = computed(() => {
   const a = runActions.value || {};
   if (a.canStart || a.canResume) return '';
@@ -151,6 +174,12 @@ async function load() {
     overview.value = out && out.overview ? out.overview : out;
     designRun.value = (out && out.designRun) || null;
     runActions.value = designRunActions(out);
+    brdMeta.value = (out && out.brd) ? {
+      version: out.brd.version || '',
+      confirmed: out.brd.confirmed !== false,
+      confirmedVersion: out.brd.confirmedVersion || '',
+      changed: !!out.brd.changed,
+    } : { version: '', confirmed: true, confirmedVersion: '', changed: false };
     candidates.value = overviewCandidates(out);
     error.value = '';
   } catch (e) {
@@ -183,12 +212,13 @@ watch(() => runStatus.value.status, (st) => {
 }, { immediate: true });
 onBeforeUnmount(stopRunPoll);
 
-async function startDesignRun(resume, forceRegenerate = false) {
+async function startDesignRun(resume, forceRegenerate = false, mode = '') {
   if (runBusy.value) return;
   if (forceRegenerate && !window.confirm('确定跳过输入指纹复用缓存、强制重新调用架构师模型推导？既有已完成快照仍保留在历史记录中。')) {
     return;
   }
-  const body = designRunStartBody(designRun.value, runActions.value, { resume, forceRegenerate });
+  const targetMode = resume ? '' : (mode || 'macro');
+  const body = designRunStartBody(designRun.value, runActions.value, { resume, forceRegenerate, mode: targetMode });
   runBusy.value = true;
   try {
     const res = await api.startDesignRun(S.projId, body);
@@ -196,7 +226,8 @@ async function startDesignRun(resume, forceRegenerate = false) {
       if (res.reused) {
         toast(`命中输入指纹，已确定性复用 ${res.reusedFromRunId || ''} 的设计快照（100% 一致）`, 'ok');
       } else {
-        toast(res.resumed ? `已从阶段 ${res.resumeFrom} 继续，复用已完成阶段` : (forceRegenerate ? '已发起强制重新推导' : '已发起设计运行'), 'ok');
+        const modeText = targetMode === 'full' ? '快速全量设计运行（A–F）' : '项目宏观 AD（A–B 拆解 PBC）';
+        toast(res.resumed ? `已从阶段 ${res.resumeFrom} 继续，复用已完成阶段` : (forceRegenerate ? '已发起强制重新推导' : `已发起${modeText}`), 'ok');
       }
     } else if (res && res.detail) {
       toast(res.detail, '');
@@ -358,6 +389,7 @@ function kindLabel(kind) {
       <span v-html="icon('activity', 14)" />
       <h3>分阶段系统设计运行</h3>
       <span class="tag" :class="runStatus.tone" data-testid="ad-design-run-status">{{ runStatus.label }}</span>
+      <span v-if="runMode.shortLabel" class="tag" :class="runMode.tone" data-testid="ad-design-run-mode">{{ runMode.shortLabel }}</span>
       <span v-if="runStatus.stage" class="tag t-gray" data-testid="ad-design-run-stage-name">{{ runStatus.stageText || designRunStageLabel(runStatus.stage) }}</span>
       <span
         v-if="designRun && designRun.deterministicReuse"
@@ -371,17 +403,27 @@ function kindLabel(kind) {
         type="button"
         class="btn small primary"
         :disabled="runBusy"
+        title="两段式默认：先执行战略层 A+B 拆解 PBC 与概念模型，绑定后再基于各 PBC 的 PRD / AT 生成详细 AD"
         data-testid="ad-design-run-start"
-        @click="startDesignRun(false, false)"
-      >{{ designRun && designRun.status === 'blocked' ? '按新 BRD 重新发起' : '发起设计运行' }}</button>
+        @click="startDesignRun(false, false, 'macro')"
+      >{{ designRun && designRun.status === 'blocked' ? '按新 BRD 生成项目宏观 AD' : '生成项目宏观 AD（拆解 PBC）' }}</button>
       <button
-        v-if="runActions.writable && (runStatus.status === 'done' || runActions.canStart) && runStatus.status !== 'running'"
+        v-if="runActions.canStart"
+        type="button"
+        class="btn small"
+        :disabled="runBusy"
+        title="跳过 PBC 级 PRD 阶段，一步跑完 A–F 全量设计（适合快速演示）"
+        data-testid="ad-design-run-start-full"
+        @click="startDesignRun(false, false, 'full')"
+      >快速全量生成（跳过 PRD）</button>
+      <button
+        v-if="runActions.writable && !brdUnconfirmed && (runStatus.status === 'done' || runActions.canStart) && runStatus.status !== 'running'"
         type="button"
         class="btn small"
         :disabled="runBusy"
         title="跳过输入指纹复用缓存，固定 temperature=0 与 seed 强制重新调用模型推导"
         data-testid="ad-design-run-force-regenerate"
-        @click="startDesignRun(false, true)"
+        @click="startDesignRun(false, true, (designRun && designRun.mode) || 'macro')"
       >强制重新推导</button>
       <button
         v-if="runActions.canResume"
@@ -410,6 +452,16 @@ function kindLabel(kind) {
       <button class="btn small" :disabled="loading" data-testid="ad-design-run-refresh" @click="load">
         <span v-html="icon('refresh', 12)" /> 刷新状态
       </button>
+    </div>
+
+    <div v-if="brdUnconfirmed" class="ad-two-stage-bar warn" data-testid="ad-design-brd-unconfirmed">
+      <span class="small">
+        <b>需要先确认项目 BRD：</b>{{ brdMeta.version ? `当前 BRD ${brdMeta.version} 尚未确认` : '项目尚未保存并确认 BRD' }}，请先确认业务范围后再发起项目级架构设计。
+      </span>
+      <button type="button" class="btn tiny primary" data-testid="ad-design-go-brd" @click="S.view = 'brd'">前往确认 BRD</button>
+    </div>
+    <div v-if="macroNextStep" class="ad-two-stage-bar info" data-testid="ad-macro-next-step">
+      <span class="small">{{ macroNextStep }}</span>
     </div>
 
     <div v-if="!designRun" class="small muted" data-testid="ad-design-run-loading">
@@ -581,7 +633,12 @@ function kindLabel(kind) {
                   单元 {{ cand.unitName || cand.unitId || '未绑定' }} · {{ cand.runId }}
                 </div>
                 <div class="small muted" style="margin-top: 4px">
-                  聚合 {{ (candidatePBC(cand) || {}).aggregateCount || 0 }} · 表 {{ (candidatePBC(cand) || {}).tableCount || 0 }} · 接口 {{ (candidatePBC(cand) || {}).apiCount || 0 }} · 事件 {{ (candidatePBC(cand) || {}).eventCount || 0 }}
+                  <template v-if="isMacroCandidate(cand)">
+                    宏观战略边界（绑定后进入该 PBC 补齐 PRD / AT 再生成详细 AD）
+                  </template>
+                  <template v-else>
+                    聚合 {{ (candidatePBC(cand) || {}).aggregateCount || 0 }} · 表 {{ (candidatePBC(cand) || {}).tableCount || 0 }} · 接口 {{ (candidatePBC(cand) || {}).apiCount || 0 }} · 事件 {{ (candidatePBC(cand) || {}).eventCount || 0 }}
+                  </template>
                 </div>
                 <div class="row wrap" style="gap: 6px; margin-top: 6px">
                   <button
@@ -904,6 +961,26 @@ function kindLabel(kind) {
   margin-bottom: 8px;
   background: var(--ad-paper, #fff);
   border-color: var(--ad-line, #e1e6ee);
+}
+.ad-two-stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin: 4px 0 6px;
+  border: 1px solid var(--ad-line, #e1e6ee);
+  background: var(--ad-wash, #f7f8fa);
+}
+.ad-two-stage-bar.warn {
+  border-color: color-mix(in srgb, var(--warn, #d97706) 45%, var(--ad-line, #e1e6ee));
+  background: color-mix(in srgb, var(--warn, #d97706) 10%, var(--ad-paper, #fff));
+}
+.ad-two-stage-bar.info {
+  border-color: color-mix(in srgb, var(--ad-blue, #236da8) 38%, var(--ad-line, #e1e6ee));
+  background: color-mix(in srgb, var(--ad-blue, #236da8) 8%, var(--ad-paper, #fff));
 }
 @media (max-width: 900px) {
   .ad-run-grid { grid-template-columns: 1fr; }

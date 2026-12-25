@@ -69,6 +69,9 @@ const (
 	CodeConfirmedObjectChanged = "CONFIRMED_OBJECT_CHANGED"
 	// CodeConfirmRevokeIncomplete 表示撤销确认没有留下 who/when/reason。
 	CodeConfirmRevokeIncomplete = "CONFIRM_REVOKE_INCOMPLETE"
+	// CodeMacroSkeletonIncomplete 表示当前单元 AD 仅为阶段一项目宏观 AD 绑定的战略骨架，
+	// 尚未基于本 PBC 的 PRD / AT 生成详细 AD（C–F），阻止将其误当作完整设计确认或授权（#IL5UIB）。
+	CodeMacroSkeletonIncomplete = "AD_MACRO_SKELETON_INCOMPLETE"
 )
 
 // ValidateADDesignForGate 是一份设计过某道闸时的全部诊断。
@@ -146,6 +149,13 @@ func ValidateADDesignForGateAgainst(gate ADGate, unit string, prev *ADContract, 
 	}
 	if gate != ADGateDraft && prev != nil {
 		issues = append(issues, adConfirmedObjectIssues(*prev, c)...)
+	}
+	if c.IsMacroSkeleton() {
+		issues = append(issues, DesignIssue{
+			Code: CodeMacroSkeletonIncomplete, Path: "stageScope", Severity: ADSeverityBlock,
+			Text: "当前仅为项目宏观 AD 绑定的战略骨架，尚未基于本 PBC 的 PRD / AT 生成详细 AD",
+			Hint: "请先在「方案 · PRD」页编写或导入本 PBC 的 PRD（及可选 AT/原型），再触发「生成 PBC 详细 AD」完成 C–F 阶段设计",
+		})
 	}
 
 	out := make([]DesignIssue, 0, len(issues))

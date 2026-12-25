@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/dapr/durabletask-go/workflow"
@@ -55,6 +56,14 @@ type DesignRunInput struct {
 	RunID     string `json:"runId"`
 	ProjectID string `json:"projectId"`
 	Scope     string `json:"scope"`
+	// Mode 取 macro / full / pbc_detail；空表示历史全量 A–F。
+	Mode string `json:"mode,omitempty"`
+	// UnitID / PBCID / MacroRunID / AllowSkipPRD / ProtoSummary 用于阶段二 pbc_detail（#IL5UIB）。
+	UnitID       string `json:"unitId,omitempty"`
+	PBCID        string `json:"pbcId,omitempty"`
+	MacroRunID   string `json:"macroRunId,omitempty"`
+	AllowSkipPRD bool   `json:"allowSkipPrd,omitempty"`
+	ProtoSummary string `json:"protoSummary,omitempty"`
 	// BRDVersion 是发起时人选的 BRD 版本；摘要由 Activity 从该版正文计算并随运行固定。
 	BRDVersion string `json:"brdVersion,omitempty"`
 	ResumeFrom string `json:"resumeFrom,omitempty"`
@@ -88,13 +97,9 @@ func Design(ctx *workflow.WorkflowContext) (any, error) {
 	if err := ctx.GetInput(&in); err != nil {
 		return nil, fmt.Errorf("解码设计运行输入失败：%w", err)
 	}
-	start := in.ResumeFrom
-	if start == "" {
-		start = domain.ADDesignStageA
-	}
-	stages := domain.ADDesignStagesFrom(start)
+	stages := domain.ADDesignStagesForMode(in.Mode, in.ResumeFrom)
 	if len(stages) == 0 {
-		return nil, fmt.Errorf("恢复阶段 %q 不在 A–F 之内", start)
+		return nil, fmt.Errorf("恢复阶段 %q 不在模式 %q 允许的阶段之内", in.ResumeFrom, in.Mode)
 	}
 	for _, stage := range stages {
 		name, ok := designActivityOf(stage)
@@ -119,7 +124,8 @@ func Design(ctx *workflow.WorkflowContext) (any, error) {
 			}, nil
 		}
 	}
-	return map[string]any{"runId": in.RunID, "state": domain.ADDesignStateDone, "stage": domain.ADDesignStageF}, nil
+	finalStage := stages[len(stages)-1]
+	return map[string]any{"runId": in.RunID, "state": domain.ADDesignStateDone, "stage": finalStage}, nil
 }
 
 // DesignWorkflowName 给出设计工作流在 Dapr 侧的名字（按实例前缀隔离）。
@@ -211,17 +217,23 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 		if err != nil {
 			return DesignStageResult{}, err
 		}
+		initStage := domain.ADDesignStageA
+		if in.Mode == domain.ADDesignModePBCDetail {
+			initStage = domain.ADDesignStageC
+		}
 		r := domain.ADDesignRun{
 			RunID: in.RunID, ProjectID: in.ProjectID, Scope: in.Scope,
+			Mode: in.Mode, UnitID: in.UnitID, PBCID: in.PBCID,
+			MacroRunID: in.MacroRunID, AllowSkipPRD: in.AllowSkipPRD,
 			SpecVersion: domain.ADDesignSpecVersion, SchemaVersion: domain.ADContractSchemaVersion,
 			AgentID: designAgentID(in.AgentID), Model: a.designModelName(),
 			SkillVersion: domain.ArchitectSkillVersion, SkillDigest: domain.ArchitectSkillDigest,
-			Stage: domain.ADDesignStageA, State: domain.ADDesignStateRunning, At: now(),
+			Stage: initStage, State: domain.ADDesignStateRunning, At: now(),
 		}
 		if brd != nil {
 			r.BRDVersion, r.BRDDigest = brd.V, domain.ADBRDDigest(brd.Text)
-			r.InputFingerprint = domain.ADDesignInputFingerprint(
-				r.BRDDigest, r.Scope, r.SpecVersion, r.SkillDigest, r.Model)
+			r.InputFingerprint = domain.ADDesignInputFingerprintWithMode(
+				r.BRDDigest, r.Scope, r.Mode, r.SpecVersion, r.SkillDigest, r.Model, r.SourceVersions)
 		}
 		if _, err := log.AppendOp(ctx, store.ADDesignLedger, in.RunID+"/started",
 			store.FactADDesignRunStarted, designAgentID(in.AgentID), r); err != nil {
@@ -263,9 +275,21 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 		return a.voidDesignRun(ctx, log, in, stage, why)
 	}
 
+	effectiveMode := strings.TrimSpace(run.Run.Mode)
+	if effectiveMode == "" {
+		effectiveMode = strings.TrimSpace(in.Mode)
+	}
+	finalStage := domain.ADDesignFinalStage(effectiveMode)
+
 	// 幂等：这一阶段已经完成过就直接回报结果，不重复调模型、不重复落账。
 	if run.StageDone(stage) {
-		if stage == domain.ADDesignStageF {
+		if stage == finalStage {
+			if effectiveMode == domain.ADDesignModePBCDetail && run.Design != nil {
+				unitID := pbcDetailUnitID(run, in)
+				if err := a.writePBCDetailDraft(ctx, in, unitID, *run.Design, run.Run.SourceVersions); err != nil {
+					return DesignStageResult{}, err
+				}
+			}
 			if err := a.finishDesignRun(ctx, log, in, stage, domain.ADDesignStateDone, nil, ""); err != nil {
 				return DesignStageResult{}, err
 			}
@@ -276,6 +300,29 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 	base := domain.ADContract{}
 	if run.Design != nil {
 		base = *run.Design
+	}
+	var pbcCtx *domain.ADPBCDesignContext
+	var pbcSrcVers *domain.ADSourceVersions
+	pbcUnitID := ""
+	if effectiveMode == domain.ADDesignModePBCDetail {
+		initBase, pc, sv, uid, blockIss, berr := a.loadPBCDesignContext(ctx, log, in, run, runs, facts, brd, brdText)
+		if berr != nil {
+			return DesignStageResult{}, berr
+		}
+		if len(blockIss) > 0 {
+			spec0, _ := domain.ADDesignStageSpecOf(stage)
+			return a.blockDesignStage(ctx, log, in, stage, spec0, base, blockIss, blockIss[0].Text)
+		}
+		pbcCtx = pc
+		pbcSrcVers = sv
+		pbcUnitID = uid
+		if run.Design == nil {
+			base = initBase
+		}
+		base.StageScope = domain.ADStageScopePBCDetail
+		if pbcSrcVers != nil {
+			base.SourceVersions = pbcSrcVers
+		}
 	}
 
 	spec, _ := domain.ADDesignStageSpecOf(stage)
@@ -326,13 +373,13 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 
 	if stage == domain.ADDesignStageD {
 		if split, ok := a.D.DesignModel.(domain.ADStageSplitCapable); ok && split.SupportsStageDSplit() {
-			return a.designStageDSplit(ctx, log, in, run, spec, base)
+			return a.designStageDSplit(ctx, log, in, run, spec, base, pbcCtx)
 		}
 	}
 
 	allowed := domain.ADDesignStageAllowedBlocks(stage)
 	out, err := a.D.DesignModel.Complete(ctx, domain.ADStageInput{
-		Run: run.Run, Stage: stage, BRDText: brdText, Base: base,
+		Run: run.Run, Stage: stage, BRDText: brdText, Base: base, PBCContext: pbcCtx,
 	})
 	if err != nil {
 		attempts, tok := stageModelFailureStats(err)
@@ -365,7 +412,7 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 			return DesignStageResult{}, err
 		}
 		out, err = a.D.DesignModel.Complete(ctx, domain.ADStageInput{
-			Run: run.Run, Stage: stage, BRDText: brdText, Base: merged,
+			Run: run.Run, Stage: stage, BRDText: brdText, Base: merged, PBCContext: pbcCtx,
 			Issues: req.Issues, Targets: req.Targets, Attempt: corrections,
 		})
 		if err != nil {
@@ -399,7 +446,12 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 	if err := a.finishDesignStage(ctx, log, in, stage, spec, merged, issues, corrections, modelName, tokens, modelAttempts); err != nil {
 		return DesignStageResult{}, err
 	}
-	if stage == domain.ADDesignStageF {
+	if stage == finalStage {
+		if effectiveMode == domain.ADDesignModePBCDetail {
+			if err := a.writePBCDetailDraft(ctx, in, pbcUnitID, merged, pbcSrcVers); err != nil {
+				return DesignStageResult{}, err
+			}
+		}
 		if err := a.finishDesignRun(ctx, log, in, stage, domain.ADDesignStateDone, nil, ""); err != nil {
 			return DesignStageResult{}, err
 		}
@@ -584,7 +636,7 @@ func upsertSubStageStat(stats *[]domain.ADDesignSubStageStat, add domain.ADDesig
 // 断点续跑：仅在 resumeFrom=D 且检查点中的 D1 块合并到当前最新干净 base 上仍通过 D1 校验时复用，
 // 绝不携带旧 D2 脏块或覆盖新版 Stage B/C 产物；修正轮总预算与公开契约 spec.MaxFixRounds 严格一致。
 func (a *Activities) designStageDSplit(ctx context.Context, log *store.Store, in DesignStageInput,
-	run *store.ADDesignRunView, spec domain.ADDesignStageSpec, base domain.ADContract) (DesignStageResult, error) {
+	run *store.ADDesignRunView, spec domain.ADDesignStageSpec, base domain.ADContract, pbcCtx *domain.ADPBCDesignContext) (DesignStageResult, error) {
 	stage := domain.ADDesignStageD
 	d1Allowed := domain.ADDesignStageD1AllowedBlocks()
 	d2Allowed := domain.ADDesignStageD2AllowedBlocks()
@@ -616,7 +668,7 @@ func (a *Activities) designStageDSplit(ctx context.Context, log *store.Store, in
 		d1Start := time.Now()
 		d1Model, d1Tok, d1Att, d1Corr := "", 0, 0, 0
 		out, err := a.D.DesignModel.Complete(ctx, domain.ADStageInput{
-			Run: run.Run, Stage: stage, SubStage: domain.ADDesignStageD1, Base: cleanBase,
+			Run: run.Run, Stage: stage, SubStage: domain.ADDesignStageD1, Base: cleanBase, PBCContext: pbcCtx,
 		})
 		if err != nil {
 			att, tok := stageModelFailureStats(err)
@@ -662,7 +714,7 @@ func (a *Activities) designStageDSplit(ctx context.Context, log *store.Store, in
 				return DesignStageResult{}, err
 			}
 			out, err = a.D.DesignModel.Complete(ctx, domain.ADStageInput{
-				Run: run.Run, Stage: stage, SubStage: domain.ADDesignStageD1, Base: d1Merged,
+				Run: run.Run, Stage: stage, SubStage: domain.ADDesignStageD1, Base: d1Merged, PBCContext: pbcCtx,
 				Issues: req.Issues, Targets: req.Targets, Attempt: totalCorrections,
 			})
 			if err != nil {
@@ -725,7 +777,7 @@ func (a *Activities) designStageDSplit(ctx context.Context, log *store.Store, in
 	d2Start := time.Now()
 	d2Model, d2Tok, d2Att := "", 0, 0
 	out, err := a.D.DesignModel.Complete(ctx, domain.ADStageInput{
-		Run: run.Run, Stage: stage, SubStage: domain.ADDesignStageD2, Base: d1Merged,
+		Run: run.Run, Stage: stage, SubStage: domain.ADDesignStageD2, Base: d1Merged, PBCContext: pbcCtx,
 	})
 	if err != nil {
 		att, tok := stageModelFailureStats(err)
@@ -798,7 +850,7 @@ func (a *Activities) designStageDSplit(ctx context.Context, log *store.Store, in
 		}
 		fixStart := time.Now()
 		out, err = a.D.DesignModel.Complete(ctx, domain.ADStageInput{
-			Run: run.Run, Stage: stage, SubStage: fixSub, Base: merged,
+			Run: run.Run, Stage: stage, SubStage: fixSub, Base: merged, PBCContext: pbcCtx,
 			Issues: req.Issues, Targets: req.Targets, Attempt: totalCorrections,
 		})
 		if err != nil {

@@ -135,7 +135,11 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 		// 显著降低相同 BRD 在强制重跑时的结构漂移（#IL5685）。
 		temp := 0.0
 		topP := 1.0
-		seed := designStageSeed(in.Run.BRDDigest, in.Run.Scope, stageLabel, in.Attempt, attempt, spec.PromptVersion)
+		seedDigest := in.Run.BRDDigest
+		if in.Run.InputFingerprint != "" && in.Run.Mode == domain.ADDesignModePBCDetail {
+			seedDigest = in.Run.InputFingerprint
+		}
+		seed := designStageSeed(seedDigest, in.Run.Scope, stageLabel, in.Attempt, attempt, spec.PromptVersion)
 		comp, callErr := callModel.CompleteWithOptions(ctx, systemPrompt, task, agentexec.CompletionOptions{
 			MaxTokens:   budget,
 			Temperature: &temp,

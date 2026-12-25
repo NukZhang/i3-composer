@@ -595,6 +595,20 @@ export function designRunStages(run) {
   }));
 }
 
+export function designRunModeMeta(run) {
+  const mode = (run && run.mode) || '';
+  switch (mode) {
+    case 'macro':
+      return { mode, label: '项目宏观 AD（A–B 拆解 PBC）', shortLabel: '宏观战略 A–B', tone: 't-info' };
+    case 'pbc_detail':
+      return { mode, label: 'PBC 详细 AD（C–F）', shortLabel: 'PBC 详细 C–F', tone: 't-accent' };
+    case 'full':
+      return { mode, label: '快速全量 AD（A–F）', shortLabel: '全量 A–F', tone: 't-gray' };
+    default:
+      return { mode: '', label: '', shortLabel: '', tone: 't-gray' };
+  }
+}
+
 // designRunDetailRows 是运行详情的键值行：版本、时间、模型、错误摘要与建议。
 export function designRunDetailRows(run) {
   if (!run) return [];
@@ -605,7 +619,9 @@ export function designRunDetailRows(run) {
     }
   };
   const status = designRunStatus(run);
+  const modeMeta = designRunModeMeta(run);
   add('运行状态', status.label + (run.voided ? '（已作废）' : ''));
+  add('设计模式', run.modeLabel || modeMeta.label);
   add('当前阶段', run.stage ? (run.stageText || status.stageText) : '');
   add('关联 BRD 版本', [run.brdVersion, run.brdDigest ? shortDigest(run.brdDigest) : ''].filter(Boolean).join(' · '));
   add('当前最新 BRD', [run.currentBrdVersion, run.currentBrdDigest ? shortDigest(run.currentBrdDigest) : ''].filter(Boolean).join(' · '));
@@ -647,16 +663,19 @@ export function designRunActions(out) {
 export function designRunStartBody(run, actions, opts = {}) {
   const a = actions || {};
   if (opts.resume && a.canResume) {
-    return {
+    const body = {
       brdVersion: (run && run.brdVersion) || a.startBrdVersion || '',
       scope: (run && run.scope) || 'system',
       resumeFrom: a.resumeStage || (run && run.stage) || '',
     };
+    if (run && run.mode) body.mode = run.mode;
+    return body;
   }
   const body = {
     brdVersion: a.startBrdVersion || (run && run.currentBrdVersion) || '',
     scope: 'system',
   };
+  if (opts.mode) body.mode = opts.mode;
   if (opts.forceRegenerate) body.forceRegenerate = true;
   return body;
 }
@@ -700,7 +719,98 @@ export function candidateBindBody(candidate, extra = {}) {
 export function candidateBindText(res) {
   if (!res) return '';
   const unit = res.unitName || res.unitId || '交付单元';
+  if (res.isMacroSkeleton || res.stageScope === 'macro_skeleton') {
+    const prefix = res.alreadyBound ? '已绑定 PBC 战略骨架：' : '已绑定 PBC 战略骨架：';
+    return `${prefix} ${unit}（待补齐 PRD / AT 后生成详细 AD）`;
+  }
   const ver = res.adVersion ? 'AD ' + res.adVersion : '';
   const prefix = res.alreadyBound ? '已绑定到' : '已绑定并写入草稿：';
   return `${prefix} ${unit}${ver ? ' · ' + ver : ''}（未确认、未授权）`;
+}
+
+// ---------- 两段式 AD：PBC 级详细 AD 上游就绪、阶段进度与防脑裂漂移（Gitee #IL5UIB） ----------
+
+export function pbcDesignInputChips(pbcDesign) {
+  const inputs = (pbcDesign && pbcDesign.inputs) || {};
+  const specs = [
+    { key: 'macroAd', fallbackLabel: '项目宏观 AD', optional: true },
+    { key: 'prd', fallbackLabel: '本 PBC PRD', optional: false },
+    { key: 'at', fallbackLabel: '本 PBC AT', optional: true },
+    { key: 'proto', fallbackLabel: '本 PBC 原型', optional: true },
+  ];
+  return specs.map(({ key, fallbackLabel, optional }) => {
+    const item = inputs[key] || {};
+    const ready = !!item.ready;
+    const isOpt = item.optional != null ? !!item.optional : optional;
+    let stateText = ready ? (item.version ? `✓ ${item.version}` : '✓ 就绪') : (isOpt ? '可选' : '待补');
+    if (key === 'macroAd' && ready) stateText = '✓ 已就绪';
+    if (key === 'prd' && ready && item.version) stateText = `✓ v${item.version}`;
+    if (key === 'at' && ready && item.version) stateText = `✓ v${item.version}`;
+    const tone = ready ? 't-ok' : (isOpt ? 't-gray' : 't-warn');
+    return {
+      key,
+      label: item.label || fallbackLabel,
+      ready,
+      optional: isOpt,
+      version: item.version || '',
+      stateText,
+      detail: item.detail || '',
+      tone,
+    };
+  });
+}
+
+const PBC_DETAIL_STAGE_STEPS = [
+  { key: 'C', stage: 'C', label: 'C 领域聚合' },
+  { key: 'D1', stage: 'D', label: 'D1 物理模型与组件' },
+  { key: 'D2', stage: 'D', label: 'D2 接口与事件时序' },
+  { key: 'E', stage: 'E', label: 'E 用例/AT 对齐' },
+  { key: 'F', stage: 'F', label: 'F ADR 决策' },
+];
+
+export function pbcDesignStageSteps(pbcDesign) {
+  const run = (pbcDesign && pbcDesign.run) || null;
+  const stages = listOf(run && run.stages);
+  const doneSet = new Set(stages.filter((s) => s.state === 'finished').map((s) => s.stage));
+  const failSet = new Set(stages.filter((s) => s.state === 'failed').map((s) => s.stage));
+  const curStage = (run && run.stage) || '';
+  const status = (run && run.status) || 'not_started';
+  return PBC_DETAIL_STAGE_STEPS.map((step) => {
+    let state = 'pending';
+    if (status === 'done' || doneSet.has(step.stage)) {
+      state = 'done';
+    } else if (status === 'blocked' && (curStage === step.stage || failSet.has(step.stage))) {
+      state = 'failed';
+    } else if (status === 'running' && curStage === step.stage) {
+      state = 'running';
+    }
+    return { ...step, state };
+  });
+}
+
+export function pbcDetailStartBody(pbcDesign, opts = {}) {
+  const unitId = (pbcDesign && pbcDesign.unitId) || opts.unitId || '';
+  const body = {
+    scope: 'pbc:' + unitId,
+    mode: 'pbc_detail',
+  };
+  if (opts.allowSkipPrd) body.allowSkipPrd = true;
+  if (opts.forceRegenerate) body.forceRegenerate = true;
+  if (opts.resume && pbcDesign && pbcDesign.canResume) {
+    body.resumeFrom = pbcDesign.resumeStage || (pbcDesign.run && pbcDesign.run.stage) || '';
+    if (pbcDesign.run && pbcDesign.run.brdVersion) body.brdVersion = pbcDesign.run.brdVersion;
+  }
+  return body;
+}
+
+export function upstreamDriftBanner(drift) {
+  if (!drift || !drift.stale) {
+    return { stale: false, headline: '', reasons: [] };
+  }
+  const reasons = listOf(drift.reasons).filter(Boolean);
+  return {
+    stale: true,
+    headline: '上游 PRD / AT 已更新，当前详细 AD 可能与最新需求不一致，建议重新生成或复核',
+    reasons,
+  };
 }

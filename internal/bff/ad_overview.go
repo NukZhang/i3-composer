@@ -47,10 +47,16 @@ func (s *Server) adProjectOverview(w http.ResponseWriter, r *http.Request, c req
 		return err
 	}
 	curVersion, curDigest := "", ""
+	curConfirmed := false
+	confirmedVersion := ""
 	if brd != nil {
 		if latest := brd.Latest(); latest != nil {
 			curVersion = latest.V
 			curDigest = domain.ADBRDDigest(latest.Text)
+			curConfirmed = latest.St == domain.StAccepted
+		}
+		if conf := brd.Confirmed(); conf != nil {
+			confirmedVersion = conf.V
 		}
 	}
 
@@ -150,7 +156,7 @@ func (s *Server) adProjectOverview(w http.ResponseWriter, r *http.Request, c req
 			workerEnabled = rt.Enabled
 		}
 	}
-	actions := domain.ADDesignRunActionsFor(designRun, writableRun, modelReady, workerEnabled, curVersion)
+	actions := domain.ADDesignRunActionsForBRD(designRun, writableRun, modelReady, workerEnabled, curVersion, curConfirmed)
 
 	resp := map[string]any{
 		"proj": proj, "overview": out,
@@ -160,7 +166,9 @@ func (s *Server) adProjectOverview(w http.ResponseWriter, r *http.Request, c req
 		"candidates": candidates,
 		"brd": map[string]any{
 			"version": curVersion, "digest": curDigest,
-			"changed": designRun.BRDChanged,
+			"changed":          designRun.BRDChanged,
+			"confirmed":        curConfirmed,
+			"confirmedVersion": confirmedVersion,
 		},
 	}
 	if doneRun := adFindDoneSnapshotRun(runs, ""); doneRun != nil && doneRun.Design != nil && len(doneRun.Design.PBCs) > 0 {

@@ -160,6 +160,13 @@ type ADContract struct {
 	ConfirmedAt string `json:"confirmedAt,omitempty"`
 	// ExtractedFrom 是抽取所依据的 AD 版本，方便人回查原文。
 	ExtractedFrom string `json:"extractedFrom,omitempty"`
+	// StageScope 标记两段式 AD 的契约粒度（#IL5UIB）：
+	// 空或 "full" 为完整契约，"macro_skeleton" 为阶段一宏观战略骨架（待补齐 PRD/AT 生成详细 AD），
+	// "pbc_detail" 为阶段二 PBC 详细 AD。omitempty 保证旧契约重放字节不变。
+	StageScope string `json:"stageScope,omitempty"`
+	// SourceVersions 记录生成本版 AD 时消费的上游源版本号与摘要（BRD / 宏观 AD / PRD / AT / 原型），
+	// 供防脑裂漂移检测使用。omitempty 保证旧契约重放字节不变。
+	SourceVersions *ADSourceVersions `json:"sourceVersions,omitempty"`
 	// SchemaVersion 是设计模型的 schema 版本：0 与 1 都按旧语义读，2 才带 v2 各块。
 	SchemaVersion int `json:"schemaVersion,omitempty"`
 

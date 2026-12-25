@@ -146,6 +146,9 @@ type stateView struct {
 	// AI 是 AI 生成能力在服务端的可用状态：model 未配置时页面直接说清，
 	// 不让「点了没反应」冒充「生成失败」。
 	AI aiDraftAvailability `json:"ai"`
+	// PBCDesign 与 UpstreamDrift 供两段式 AD（PBC 级详细 AD）在无 AD 版本或骨架态下也能展示上游就绪与漂移提示（#IL5UIB）。
+	PBCDesign     *adPBCDesignStatus      `json:"pbcDesign,omitempty"`
+	UpstreamDrift *domain.ADUpstreamDrift `json:"upstreamDrift,omitempty"`
 }
 
 // aiDraftAvailability 是 /api/state 上 AI 生成能力的可用状态。
@@ -349,6 +352,10 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		viewCopy := *sv.View
 		viewCopy.Deploys = s.reconcileLocalDeploys(unit, sv.View.Deploys)
 		sv.View = &viewCopy
+	}
+	if pbcDesign, drift := s.buildPBCDesignStatusAndDrift(r, c, unit, v); pbcDesign != nil {
+		sv.PBCDesign = pbcDesign
+		sv.UpstreamDrift = drift
 	}
 	writeJSON(w, http.StatusOK, sv)
 	return nil

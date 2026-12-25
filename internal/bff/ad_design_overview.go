@@ -36,6 +36,8 @@ func adDesignRunSummary(run *store.ADDesignRunView, curVersion, curDigest string
 	}
 	in := domain.ADDesignRunStatusInput{
 		RunID: run.Run.RunID, ProjectID: run.Run.ProjectID, Scope: run.Run.Scope,
+		Mode: run.Run.Mode, UnitID: run.Run.UnitID, PBCID: run.Run.PBCID,
+		MacroRunID: run.Run.MacroRunID, AllowSkipPRD: run.Run.AllowSkipPRD, SourceVersions: run.Run.SourceVersions,
 		State: run.State, Stage: run.Stage,
 		BRDVersion: run.Run.BRDVersion, BRDDigest: run.Run.BRDDigest,
 		Model: run.Run.Model, SpecVersion: run.Run.SpecVersion,
@@ -64,6 +66,10 @@ func adDesignRunSummaries(runs *store.ADDesignRunsView, proj, curVersion, curDig
 	if runs != nil {
 		for i := range runs.Runs {
 			if strings.TrimSpace(runs.Runs[i].Run.ProjectID) != proj {
+				continue
+			}
+			// 项目总览只聚焦项目级运行（macro / full / revise），避免单 PBC 详细设计覆盖总览运行摘要（#IL5UIB）。
+			if !domain.ADDesignIsProjectRun(runs.Runs[i].Run.Scope, runs.Runs[i].Run.Mode) {
 				continue
 			}
 			all = append(all, adDesignRunSummary(&runs.Runs[i], curVersion, curDigest))
@@ -106,7 +112,8 @@ func adFindDoneSnapshotRun(runs *store.ADDesignRunsView, runID string) *store.AD
 	}
 	for i := len(runs.Runs) - 1; i >= 0; i-- {
 		rv := &runs.Runs[i]
-		if rv.State == domain.ADDesignStateDone && !rv.Voided && rv.Design != nil {
+		if rv.State == domain.ADDesignStateDone && !rv.Voided && rv.Design != nil &&
+			domain.ADDesignIsProjectRun(rv.Run.Scope, rv.Run.Mode) {
 			return rv
 		}
 	}
@@ -427,6 +434,19 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 	scoped.ConfirmedBy, scoped.ConfirmedAt = "", ""
 	// 保留追溯来源：这份草稿来自哪个运行、哪个候选 PBC。
 	scoped.ExtractedFrom = origin
+	isMacroSnapshot := run.Run.Mode == domain.ADDesignModeMacro ||
+		(len(design.Aggregates) == 0 && len(design.Tables) == 0 && len(design.APIs) == 0 && len(design.Components) == 0)
+	if isMacroSnapshot {
+		// 宏观战略快照（仅 A+B）：写入战略边界骨架并标注 macro_skeleton，等待补齐 PRD/AT 后生成详细 AD，
+		// 防止空壳被误当作完整详细 AD 确认或授权（#IL5UIB）。
+		scoped.StageScope = domain.ADStageScopeMacroSkeleton
+		scoped.SourceVersions = &domain.ADSourceVersions{
+			BRD:        run.Run.BRDVersion,
+			BRDDigest:  run.Run.BRDDigest,
+			MacroRunID: run.Run.RunID,
+			MacroAD:    run.Run.RunID,
+		}
+	}
 	scoped = domain.StampADSchemaVersion(scoped)
 
 	v, err := s.load(r, unit.ID)
@@ -454,10 +474,14 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 	latest := func(x domain.Artifact) string { return domain.Latest(v.Versions, x) }
+	bindNote := fmt.Sprintf("显式确认绑定自分阶段设计快照 %s 的候选 PBC %s（未确认、未授权）", run.Run.RunID, pbc.ID)
+	if isMacroSnapshot {
+		bindNote = fmt.Sprintf("由项目宏观 AD（%s）绑定候选 PBC %s 的战略骨架（待补齐 PRD / AT 后生成详细 AD）", run.Run.RunID, pbc.ID)
+	}
 	ver := domain.Version{
 		T: domain.AD, V: nv, At: nowStamp(), By: c.Role.String(),
 		Source: domain.SourceManual, DF: domain.DeriveRefs(domain.AD, latest), St: domain.StDraft,
-		Note:       fmt.Sprintf("显式确认绑定自分阶段设计快照 %s 的候选 PBC %s（未确认、未授权）", run.Run.RunID, pbc.ID),
+		Note:       bindNote,
 		Structured: &scoped,
 	}
 	if _, err := s.Log.Append(ctx, unit.ID, store.FactArtifactDrafted, c.Role.String(), ver,
@@ -485,11 +509,18 @@ func adBindResponse(proj, runID string, pbc *domain.ADPBC, unit store.Unit, adVe
 	if view != nil {
 		auths = view.ADAuthorizations().Writes()
 	}
+	stageScope := ""
+	isMacro := false
+	if ver.Structured != nil {
+		stageScope = strings.TrimSpace(ver.Structured.StageScope)
+		isMacro = ver.Structured.IsMacroSkeleton()
+	}
 	return map[string]any{
 		"proj": proj, "runId": runID, "pbcId": pbc.ID, "pbcName": pbc.Name,
 		"unitId": unit.ID, "unitName": unit.Name, "unitKind": unit.Kind,
 		"adVersion": adVersion, "version": adVersion,
 		"source": domain.ADProjectSourceDesignDraft, "origin": adBindOrigin(runID, pbc.ID),
+		"stageScope": stageScope, "isMacroSkeleton": isMacro,
 		"confirmed": false, "authorized": false, "alreadyBound": already,
 		"etag": adStructureETag(ver, auths),
 	}

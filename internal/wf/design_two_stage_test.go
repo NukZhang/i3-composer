@@ -1,0 +1,170 @@
+package wf_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/store"
+	"github.com/zhangkun/i3-composer/internal/wf"
+)
+
+func TestDesignMacroModeRunsOnlyABAndFinishesAtB(t *testing.T) {
+	log, acts, m, _ := newDesignFixture(t)
+	proj := "p1"
+	m.reply = map[string]string{domain.ADDesignStageB: fixtureB}
+	// C–F 不给任何回答：若误调会直接失败。
+
+	in := wf.DesignRunInput{
+		RunID: "adrun-macro-1", ProjectID: proj, Scope: domain.ADDesignScopeSystem,
+		Mode: domain.ADDesignModeMacro, BRDVersion: "0.1",
+	}
+	resA, err := acts.DesignStageA(t.Context(), wf.DesignStageInput{DesignRunInput: in, Stage: domain.ADDesignStageA, OpID: "macro/A"})
+	if err != nil || resA.State != wf.DesignStageDone {
+		t.Fatalf("阶段 A 应完成：err=%v res=%+v", err, resA)
+	}
+	resB, err := acts.DesignStageB(t.Context(), wf.DesignStageInput{DesignRunInput: in, Stage: domain.ADDesignStageB, OpID: "macro/B"})
+	if err != nil || resB.State != wf.DesignStageDone {
+		t.Fatalf("阶段 B 应完成：err=%v res=%+v", err, resB)
+	}
+	if m.count(domain.ADDesignStageB) != 1 || m.count(domain.ADDesignStageC) != 0 {
+		t.Fatalf("macro 模式只应调用 B 阶段一次、不调用 C：%v", m.calls)
+	}
+	facts, err := log.Load(t.Context(), store.ADDesignLedger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := store.ProjectADDesignRuns(facts, proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rv := runs.ADDesignRunOf("adrun-macro-1")
+	if rv == nil || rv.State != domain.ADDesignStateDone || rv.Stage != domain.ADDesignStageB {
+		t.Fatalf("macro 运行应在 B 阶段收口为 done：%+v", rv)
+	}
+	if rv.Design == nil || len(rv.Design.PBCs) != 1 || len(rv.Design.Tables) != 0 || len(rv.Design.APIs) != 0 {
+		t.Fatalf("macro 快照应含 PBC 战略模型且不含过早拍板的表与接口：%+v", rv.Design)
+	}
+}
+
+func TestDesignPBCDetailInjectsPRDATProtoAndWritesUnitDraft(t *testing.T) {
+	log, acts, m, _ := newDesignFixture(t)
+	proj := "p1"
+	ctx := t.Context()
+
+	// 1. 先跑完项目宏观 AD（A + B）。
+	m.reply[domain.ADDesignStageB] = fixtureB
+	macroIn := wf.DesignRunInput{
+		RunID: "adrun-macro-base", ProjectID: proj, Scope: domain.ADDesignScopeSystem,
+		Mode: domain.ADDesignModeMacro, BRDVersion: "0.1",
+	}
+	if _, err := acts.DesignStageA(ctx, wf.DesignStageInput{DesignRunInput: macroIn, Stage: "A", OpID: "m/A"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acts.DesignStageB(ctx, wf.DesignStageInput{DesignRunInput: macroIn, Stage: "B", OpID: "m/B"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. 创建交付单元并写入 PRD、AT 与原型导入记录。
+	unitID := "pbc-accept"
+	if err := log.Ensure(ctx, unitID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, "units", store.FactUnitCreated, "PA", store.Unit{
+		ID: unitID, Name: "验收", Code: "PBC-ACCEPT", Kind: "pbc", Proj: proj, Responsibility: "负责完工验收",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, unitID, store.FactArtifactDrafted, "BA", domain.Version{
+		T: domain.PRD, V: "1.0.2", St: domain.StAccepted, Source: domain.SourceManual,
+		MD: "# 验收域 PRD\n- 承包商上传完工凭证后触发运行主管复核",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, unitID, store.FactArtifactDrafted, "QA", domain.Version{
+		T: domain.AT, V: "1.0.1", St: domain.StAccepted, Source: domain.SourceManual,
+		MD: "# 验收域 AT\n- AT-PBC-01: 重复验收必须返回拒绝",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, unitID, store.FactPrototypeImported, "UI", store.PrototypeImport{
+		FileName: "acceptance-workbench.html", MediaType: "text/html", Digest: "sha256:proto1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. 跑阶段二 pbc_detail（C → D → E → F）。
+	m.reply[domain.ADDesignStageC] = fixtureC
+	m.reply[domain.ADDesignStageD] = fixtureD
+	m.reply[domain.ADDesignStageE] = fixtureE
+	m.reply[domain.ADDesignStageF] = fixtureF
+
+	pbcIn := wf.DesignRunInput{
+		RunID: "adrun-pbc-detail-1", ProjectID: proj, Scope: "pbc:" + unitID,
+		Mode: domain.ADDesignModePBCDetail, UnitID: unitID, PBCID: "PBC-001",
+		MacroRunID: "adrun-macro-base", BRDVersion: "0.1",
+		ProtoSummary: "原型文件：acceptance-workbench.html\n- 按钮：提交完工申请",
+	}
+	for _, st := range []string{"C", "D", "E", "F"} {
+		step := wf.DesignStageInput{DesignRunInput: pbcIn, Stage: st, OpID: "pbc/" + st}
+		var res wf.DesignStageResult
+		var err error
+		switch st {
+		case "C":
+			res, err = acts.DesignStageC(ctx, step)
+		case "D":
+			res, err = acts.DesignStageD(ctx, step)
+		case "E":
+			res, err = acts.DesignStageE(ctx, step)
+		case "F":
+			res, err = acts.DesignStageF(ctx, step)
+		}
+		if err != nil || res.State != wf.DesignStageDone {
+			t.Fatalf("pbc_detail 阶段 %s 应完成：err=%v res=%+v", st, err, res)
+		}
+	}
+
+	// 4. 校验模型收到的上下文包含 PRD / AT / 原型摘要。
+	lastD, ok := m.last(domain.ADDesignStageD)
+	if !ok || lastD.PBCContext == nil {
+		t.Fatalf("阶段 D 应注入 PBCContext")
+	}
+	if !strings.Contains(lastD.PBCContext.PRDText, "验收域 PRD") ||
+		!strings.Contains(lastD.PBCContext.ATText, "AT-PBC-01") ||
+		!strings.Contains(lastD.PBCContext.ProtoSummary, "acceptance-workbench.html") {
+		t.Fatalf("PBCContext 应完整注入 PRD / AT / 原型摘要：%+v", lastD.PBCContext)
+	}
+
+	// 5. 校验完成后已自动写入单元 AD 草稿，并记录 SourceVersions 与包含 PRD + AT 的 DF 引用。
+	unitFacts, err := log.Load(ctx, unitID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uv, err := store.Project(unitID, unitFacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adVer, ok := domain.LatestVersion(uv.Versions, domain.AD)
+	if !ok || adVer.Structured == nil {
+		t.Fatalf("完成后应写入单元 AD 结构化草稿：%+v", uv.Versions[domain.AD])
+	}
+	if adVer.Structured.StageScope != domain.ADStageScopePBCDetail {
+		t.Fatalf("StageScope 应为 pbc_detail，实得 %q", adVer.Structured.StageScope)
+	}
+	sv := adVer.Structured.SourceVersions
+	if sv == nil || sv.PRD != "1.0.2" || sv.AT != "1.0.1" || sv.MacroRunID != "adrun-macro-base" {
+		t.Fatalf("SourceVersions 应记录上游版本号：%+v", sv)
+	}
+	hasPRDRef, hasATRef := false, false
+	for _, r := range adVer.DF {
+		if r.T == domain.PRD && r.V == "1.0.2" {
+			hasPRDRef = true
+		}
+		if r.T == domain.AT && r.V == "1.0.1" {
+			hasATRef = true
+		}
+	}
+	if !hasPRDRef || !hasATRef {
+		t.Fatalf("单元 AD 草稿 DF 应包含 PRD 1.0.2 与 AT 1.0.1：%+v", adVer.DF)
+	}
+}
