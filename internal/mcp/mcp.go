@@ -48,9 +48,9 @@ const (
 	// DefaultServerVersion 与 web/package.json 的产品版本同口径；装配方可以覆盖。
 	DefaultServerVersion = "0.3.0"
 
-	// DefaultMaxBody 是单次 JSON-RPC 请求体的上限。BRD 正文上限 1 MiB，
-	// JSON 可以把一个字节转义成六个字节，所以留 6 MiB + 说明字段的余量。
-	DefaultMaxBody = 6*(1<<20) + (600 << 10)
+	// DefaultMaxBody 是单次 JSON-RPC 请求体的上限。BRD/PRD/AT 正文上限 1 MiB，
+	// 原型导入上限 5 MiB（Base64 膨胀约 4/3，JSON 转义或 HTML 文本均留足余量）。
+	DefaultMaxBody = 8*(1<<20) + (600 << 10)
 )
 
 // SupportedProtocolVersions 按「从新到旧」排列。
@@ -275,6 +275,10 @@ type Service interface {
 	SubmitArtifactDraft(ctx context.Context, project, unit, artifact string, in ArtifactDraftInput) (ArtifactDraftResult, error)
 	GetArtifactTemplate(ctx context.Context, artifact, unitName string) (TemplateDoc, error)
 	CheckArtifactTemplate(ctx context.Context, artifact, text, file string) (any, error)
+
+	// 交付单元原型发现与导入模块（list_prototypes / submit_prototype）。
+	ListPrototypes(ctx context.Context, project, unit string) (PrototypeListResult, error)
+	SubmitPrototype(ctx context.Context, project, unit string, in PrototypeSubmitInput) (PrototypeSubmitResult, error)
 }
 
 // Scope 是本次请求的令牌权限范围与默认项目/单元路由上下文。
@@ -541,12 +545,13 @@ func (s *Server) initialize(params json.RawMessage) (any, *failure) {
 		"protocolVersion": s.negotiate(p.ProtocolVersion),
 		"capabilities":    map[string]any{"tools": map[string]any{}},
 		"serverInfo":      map[string]any{"name": DefaultServerName, "version": s.serverVersion()},
-		"instructions": "锦程 · 平台级项目 BRD 与交付单元 PRD/AT 读写与模板体检（向下兼容存量单项目令牌）。\n" +
-			"1. 只往锦程已有项目与已有交付单元推送，不支持自动新建项目或新建单元；可用 list_projects 查项目、list_units 查项目下交付单元。\n" +
+		"instructions": "锦程 · 平台级项目 BRD、交付单元 PRD/AT 与原型读写及模板体检（向下兼容存量单项目令牌）。\n" +
+			"1. 只往锦程已有项目与已有交付单元推送，不支持自动新建项目或新建单元；可用 list_projects 查项目、list_units 查项目下交付单元、list_prototypes 查单元已有原型。\n" +
 			"2. 支持两级默认路由（Project → Unit）：首次未指定将返回已有项目或单元列表供用户确认，推送成功后自动记住并后续沿用；只读工具不会改变上次目标；存量单项目令牌跨项目返回 403。\n" +
 			"3. 每次 submit_brd_draft 完成后必须醒目展示：目标项目名称（projectName）、版本号（version）、是否沿用上次项目（usedLastProject）及确认页链接（brdPageUrl）。\n" +
 			"4. 每次 submit_artifact_draft（PRD/AT）完成后必须醒目展示：目标项目名称（projectName）、目标交付单元名称（unitName）、制品类型（PRD/AT）、版本号（version）、是否沿用上次目标（usedLastProject/usedLastUnit）、当前文档方案页直达链接（artifactPageUrl）以及「下一步前往生成/查看 PBC 详细 AD」直达链接（detailAdPageUrl）。\n" +
-			"5. 所有提交工具只落草稿（不自动确认/接受/提交）；推荐先用 get_*_template 与 check_*_template 做只读体检后再推送。",
+			"5. 每次 submit_prototype 完成后必须醒目展示：目标项目名称（projectName）、目标交付单元名称（unitName）、文件名（fileName）、交付状态/版本号（delivered/version）、原型查看直达链接（protoPageUrl）以及「下一步前往生成/查看 PBC 详细 AD」直达链接（detailAdPageUrl）。HTML 原型默认 deliver=true，落交付草稿与原件后立即支持原型页渲染与 PBC 详细 AD 原型语义提取。\n" +
+			"6. 所有提交工具只落草稿/原型原件（不自动确认/接受/提交）；推荐先用 get_*_template 与 check_*_template 做只读体检后再推送。",
 	}, nil
 }
 
@@ -1495,10 +1500,14 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 		if res, fail, handled := s.callUnitArtifactTool(ctx, p.Name, p.Arguments, scope); handled {
 			return res, fail
 		}
+		if res, fail, handled := s.callPrototypeTool(ctx, p.Name, p.Arguments, scope); handled {
+			return res, fail
+		}
 		// MCP 规定未知工具名按「参数不合法」处理（-32602），不是「方法不存在」。
-		return nil, rpcFail(CodeInvalidParams, "未知工具 %q；可用工具：%s、%s、%s、%s、%s、%s、%s、%s、%s、%s、%s、%s",
+		return nil, rpcFail(CodeInvalidParams, "未知工具 %q；可用工具：%s、%s、%s、%s、%s、%s、%s、%s、%s、%s、%s、%s、%s、%s",
 			p.Name, ToolListProjects, ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft, ToolGetBRDTemplate, ToolCheckBRDTemplate,
-			ToolListUnits, ToolListArtifactVersions, ToolGetArtifactVersion, ToolSubmitArtifactDraft, ToolGetArtifactTemplate, ToolCheckArtifactTemplate)
+			ToolListUnits, ToolListArtifactVersions, ToolGetArtifactVersion, ToolSubmitArtifactDraft, ToolGetArtifactTemplate, ToolCheckArtifactTemplate,
+			ToolListPrototypes, ToolSubmitPrototype)
 	}
 }
 
@@ -1567,7 +1576,7 @@ func storeListPayload(resolved ResolvedProject, versions []VersionSummary) (stri
 	return marshalMCPJSON(payload)
 }
 
-// ToolDefinitions 是六张工具名片的唯一来源：协议层 tools/list、文档与测试都读它。
+// ToolDefinitions 是十四张工具名片的唯一来源：协议层 tools/list、文档与测试都读它。
 func ToolDefinitions() []map[string]any {
 	project := map[string]any{
 		"type": "string",
@@ -1667,5 +1676,6 @@ func ToolDefinitions() []map[string]any {
 			}, "text"),
 		},
 	}
-	return append(defs, unitArtifactToolDefinitions(project, projectName, object)...)
+	defs = append(defs, unitArtifactToolDefinitions(project, projectName, object)...)
+	return append(defs, prototypeToolDefinitions(project, projectName, object)...)
 }

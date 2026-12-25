@@ -52,6 +52,7 @@ type UnitSummary struct {
 	PRDPageURL       string `json:"prdPageUrl,omitempty"`
 	ATPageURL        string `json:"atPageUrl,omitempty"`
 	ADPageURL        string `json:"adPageUrl,omitempty"`
+	ProtoPageURL     string `json:"protoPageUrl,omitempty"`
 	IsLastUnit       bool   `json:"isLastUnit,omitempty"`
 }
 
@@ -68,10 +69,11 @@ type ResolvedUnit struct {
 	Name       string
 	Code       string
 	Kind       string
-	PRDPageURL string
-	ATPageURL  string
-	ADPageURL  string
-	RoutedFrom string // UnitRouteExplicit | UnitRouteLastUnit
+	PRDPageURL   string
+	ATPageURL    string
+	ADPageURL    string
+	ProtoPageURL string
+	RoutedFrom   string // UnitRouteExplicit | UnitRouteLastUnit
 }
 
 func (u ResolvedUnit) artifactPageURL(artifact string) string {
@@ -437,10 +439,11 @@ func (s *Server) resolveUnit(ctx context.Context, project ResolvedProject, argUn
 					Name:       u.Name,
 					Code:       u.Code,
 					Kind:       u.Kind,
-					PRDPageURL: u.PRDPageURL,
-					ATPageURL:  u.ATPageURL,
-					ADPageURL:  u.ADPageURL,
-					RoutedFrom: UnitRouteLastUnit,
+					PRDPageURL:   u.PRDPageURL,
+					ATPageURL:    u.ATPageURL,
+					ADPageURL:    u.ADPageURL,
+					ProtoPageURL: u.ProtoPageURL,
+					RoutedFrom:   UnitRouteLastUnit,
 				}, nil, nil
 			}
 		}
@@ -496,10 +499,11 @@ func (s *Server) resolveUnit(ctx context.Context, project ResolvedProject, argUn
 			Name:       target.Name,
 			Code:       target.Code,
 			Kind:       target.Kind,
-			PRDPageURL: target.PRDPageURL,
-			ATPageURL:  target.ATPageURL,
-			ADPageURL:  target.ADPageURL,
-			RoutedFrom: UnitRouteExplicit,
+			PRDPageURL:   target.PRDPageURL,
+			ATPageURL:    target.ATPageURL,
+			ADPageURL:    target.ADPageURL,
+			ProtoPageURL: target.ProtoPageURL,
+			RoutedFrom:   UnitRouteExplicit,
 		}, nil, nil
 	}
 	if len(matched) > 1 {

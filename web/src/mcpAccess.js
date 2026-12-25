@@ -183,6 +183,7 @@ function formatArtifactLabel(raw) {
   if (s === 'prd') return 'PRD';
   if (s === 'at') return 'AT';
   if (s === 'brd') return 'BRD';
+  if (s === 'proto' || s === 'prototype') return '原型';
   return '';
 }
 

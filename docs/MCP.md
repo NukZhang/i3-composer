@@ -1,16 +1,17 @@
-# 锦程侧 MCP 服务器（Gitee #IL367H / #IL5Q0M / #IL5UHK）
+# 锦程侧 MCP 服务器（Gitee #IL367H / #IL5Q0M / #IL5UHK / #IL5X7M / #IL5XCU）
 
-本文是 MCP 接入的唯一口径：协议与传输选择、十二个工具的语义（6 个项目/BRD 工具 + 6 个交付单元 PRD/AT 工具）、
-平台级全项目令牌与两级默认路由（Project → Unit，A 方案）、鉴权与幂等、WorkBuddy 侧的配置步骤、安全边界，以及**没做**与演进预留的部分。
+本文是 MCP 接入的唯一口径：协议与传输选择、十四个工具的语义（6 个项目/BRD 工具 + 6 个交付单元 PRD/AT 工具 + 2 个交付单元原型工具）、
+平台级全项目令牌与两级默认路由（Project → Unit，A 方案）、鉴权与幂等、WorkBuddy 侧的配置与 5 个 Skill 套件安装分工、安全边界，以及**没做**与演进预留的部分。
 
 配套代码：
 
-- `internal/mcp/mcp.go` + `internal/mcp/unit_artifacts.go` —— 协议层（JSON-RPC 2.0、握手、十二张工具名片、项目与交付单元两级路由决策表、错误码）。只依赖一个 `Service` 接口，能单独测。
-- `internal/bff/mcp.go` + `internal/bff/mcp_unit_artifacts.go` —— 鉴权、平台级/存量单项目令牌生命周期、Dapr 偏好键（`lastProject` 与 `lastUnitsByProject`）与十二个工具实现（复用既有项目、单元与 BRD/PRD/AT 读写及模板体检路径）。
+- `internal/mcp/mcp.go` + `internal/mcp/unit_artifacts.go` + `internal/mcp/prototypes.go` —— 协议层（JSON-RPC 2.0、握手、十四张工具名片、项目与交付单元两级路由决策表、错误码）。只依赖一个 `Service` 接口，能单独测。
+- `internal/bff/mcp.go` + `internal/bff/mcp_unit_artifacts.go` + `internal/bff/mcp_prototypes.go` —— 鉴权、平台级/存量单项目令牌生命周期、Dapr 偏好键（`lastProject` 与 `lastUnitsByProject`）与十四个工具实现（复用既有项目、单元、BRD/PRD/AT 读写、模板体检及原型内容寻址存储/交付路径）。
+- `internal/bff/templates_skills.go` + `workbuddy-skills/` —— 标准模板统一下载（`/api/templates/{brd,prd,at}`）、WorkBuddy 5 Skill 套件内嵌 zip 打包下载（`/api/integrations/mcp/skills.zip`）与 AT 实时解析体检（`/api/artifacts/at/check`）。
 - `internal/domain/prd_at_template.go` —— PRD / AT 标准模板与确定性体检器（AT 严格复用 `DeliveryChecksFromAT` 并拆解常见解析陷阱）。
 - `internal/store/mcp_tokens.go` —— 令牌事实与投影（账本只落元数据与掩码，不含明文与摘要；存量无 `scope` 事实零迁移归一化）。
 - `web/src/components/McpAccess.vue` + `web/src/mcpAccess.js` —— 配置页的「MCP 接入」平台级区块与展示层纯函数。
-- `internal/bff/mcp_test.go`、`internal/bff/mcp_unit_artifacts_test.go`、`internal/mcp/mcp_test.go`、`internal/mcp/unit_artifacts_test.go`、`internal/domain/prd_at_template_test.go`、`internal/store/mcp_tokens_test.go`、`web/test/mcpAccess.test.mjs`、`web/e2e/acceptance_mcp.cjs` —— 单测与验收脚本。
+- `internal/bff/mcp_test.go`、`internal/bff/mcp_unit_artifacts_test.go`、`internal/bff/mcp_prototypes_test.go`、`internal/bff/templates_skills_test.go`、`internal/mcp/mcp_test.go`、`internal/mcp/unit_artifacts_test.go`、`internal/mcp/prototypes_test.go`、`internal/domain/prd_at_template_test.go`、`internal/store/mcp_tokens_test.go`、`web/test/mcpAccess.test.mjs`、`web/e2e/acceptance_mcp.cjs` —— 单测与验收脚本。
 
 ## 一、方向：客户机上的 WorkBuddy 连到服务器
 
@@ -37,7 +38,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 - 无状态：不签发、不校验 `Mcp-Session-Id`；客户端若发来，忽略即可。
 - 不做 SSE 流式响应；一次请求一个 JSON 响应。
 - 不支持 JSON-RPC 批量请求（一次只处理一个对象，便于定位失败的那一条）。
-- 单次请求体上限 6 MiB + 600 KiB（BRD 正文上限 1 MiB，JSON 可以把一个字节转义成六个字节）。
+- 单次请求体上限 8 MiB + 600 KiB（BRD/PRD/AT 正文上限 1 MiB，原型原件上限 5 MiB，Base64 与 JSON 转义均留足余量）。
 
 **为什么无状态、为什么不 SSE：**
 
@@ -55,7 +56,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 | `initialize` | 返回 `protocolVersion`、`capabilities: { tools: {} }`、`serverInfo: { name: "jincheng", version }`、一段 `instructions` |
 | `notifications/initialized` | 通知：HTTP `204`，无响应体 |
 | `ping` | 回空 `result`，握手期客户端常调 |
-| `tools/list` | 十二个工具的 `name` / `description` / `inputSchema`（不提供 `create_project` / `create_unit`） |
+| `tools/list` | 十四个工具的 `name` / `description` / `inputSchema`（不提供 `create_project` / `create_unit`） |
 | `tools/call` | 按 `name` 分发，返回 `{ content: [{type:"text", text}], isError? }` |
 
 其他通知（任意以 `notifications/` 开头的无 id 请求）一律 `204`，不回错误对象——
@@ -83,7 +84,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 `result: { content: [{type:"text", text:"…原因原文…"}], isError: true }`。
 这样客户端才能把这句话原样展示给用户——「版本 v9.9 不存在」和「请求不合协议」是两件事。
 
-## 三、十二个工具与两级默认路由（Project → Unit）
+## 三、十四个工具与两级默认路由（Project → Unit）
 
 ### `list_projects`
 
@@ -283,6 +284,100 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 | `get_artifact_template` | `artifact`（可选 `unitName`） | 只读返回标准 PRD（`prd-template-v1`）或 AT（`at-template-v1`）Markdown 模板与章节规范（不落账） |
 | `check_artifact_template` | `artifact`, `text`（可选 `file`） | 只读确定性体检（不落账）；AT 复用 `domain.DeliveryChecksFromAT` 并拆解定位重复编号（`AT_DUPLICATE_ID`）、缺失 GWT（`AT_INCOMPLETE_GWT`）、孤立 `AT-` 行阻断表格（`AT_HEADER_TABLE_CONFLICT`）与表格缺列（`AT_TABLE_INVALID`） |
 
+### 交付单元原型发现与导入工具（2 个工具，总工具数 14）
+
+原型工具完全复用平台级全项目令牌与两级默认路由（`Project → Unit`），不自动建项目/单元；底层复用原生内容寻址仓库（`s.Pipe.Store`）、格式与安全校验、交付草稿版本线（`store.PrototypeDeliveryDraft`）及 SSE 广播。
+
+#### `list_prototypes`
+
+入参：`{ "project"?: string, "projectName"?: string, "unit"?: string, "unitName"?: string }`
+
+只读返回目标交付单元下所有已导入原件与交付版本摘要（不含原件字节，**不改变 `lastProject` / `lastUnitsByProject`**），便于上传前查重与核验：
+
+```json
+{
+  "project": "p1",
+  "projectId": "p1",
+  "projectName": "GinSpace（锦域）园区版",
+  "unit": "pbc-03",
+  "unitId": "pbc-03",
+  "unitName": "能碳管理域",
+  "total": 1,
+  "latestDeliveryVersion": "1.0.1",
+  "latestSeq": 5,
+  "prototypes": [
+    {
+      "seq": 5,
+      "fileName": "p6-1.html",
+      "title": "计量管理",
+      "mediaType": "text/html",
+      "size": 18240,
+      "digest": "sha256:...",
+      "delivered": true,
+      "version": "1.0.1",
+      "status": "draft",
+      "source": "WorkBuddy",
+      "by": "WorkBuddy · mt3fa2…",
+      "at": "12-25 14:20"
+    }
+  ],
+  "versions": [
+    { "version": "1.0.1", "status": "draft", "source": "WorkBuddy", "fileName": "p6-1.html", "importSeq": 5 }
+  ],
+  "protoPageUrl": "https://i3.example.com/?view=proto&project=p1&unit=pbc-03",
+  "detailAdPageUrl": "https://i3.example.com/?view=plan&project=p1&unit=pbc-03&artifact=ad"
+}
+```
+
+#### `submit_prototype`
+
+入参：
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `project` / `projectName` | 否 | 目标项目名或 ID；留空按默认项目路由解析 |
+| `unit` / `unitName` | 否 | 目标交付单元名/编码/ID；留空按 `LastUnitsByProject` 解析 |
+| `fileName` | **是** | 文件名（如 `p6-1.html`、`wireframe.png`）；严格校验禁止空名、`/`、`\`、`..`、`.` 开头及控制字符；仅允许 `.html` / `.htm` / `.png` / `.jpg` / `.jpeg` / `.pdf`（与原生原型上传完全一致） |
+| `title` / `label` | 否 | 展示标题，缺省取文件名去后缀 |
+| `html` / `content` | 二选一 | UTF-8 文本内容（最常用于单文件 HTML 原型） |
+| `contentBase64` | 二选一 | Base64 编码字节（适用于 PNG/JPEG/PDF 或大 HTML）；单文件原始大小上限 **5 MiB** |
+| `mimeType` | 否 | 媒体类型（缺省按扩展名自动推断，显式传入且与扩展名冲突时拒绝） |
+| `deliver` | 否 | 布尔值，**默认 `true`**：对 PBC 单元的 HTML 原型同步落交付草稿（`1.0.x`）+ 原件（`FactArtifactDrafted` + `PrototypeDeliveryDraft`），确保 `PrototypeView` 立即交互预览，且立即被 PBC 详细 AD 原型语义提取与 `upstreamDrift.protoStale` 检测识别；传 `false`（或 PNG/JPEG/PDF / 非 PBC 单元）则落 `FactPrototypeImported` 暂存导入（同样可预览与被详细 AD 识别） |
+| `summary` | 否 | 变更说明（≤ 200 字） |
+| `externalId` / `externalVersion` / `idempotencyKey` | 否 | 幂等去重键；重复提交同一幂等键，或完全相同 `fileName + 内容摘要 + 交付态` 时直接返回既有记录（`idempotent: true`、`unchanged: true`），不造脏重复 |
+| `source` | 否 | 来源标签，缺省记为 `WorkBuddy` |
+
+成功回执示例（成功后自动更新 `LastUnitsByProject[project]` 且 `lastArtifact="proto"`，配置页「最近推送」展示 `原型 · <单元名>`）：
+
+```json
+{
+  "project": "p1",
+  "projectId": "p1",
+  "projectName": "GinSpace（锦域）园区版",
+  "projectAutoResolved": false,
+  "unit": "pbc-03",
+  "unitId": "pbc-03",
+  "unitName": "能碳管理域",
+  "unitAutoResolved": false,
+  "seq": 5,
+  "fileName": "p6-1.html",
+  "title": "计量管理",
+  "mediaType": "text/html",
+  "size": 18240,
+  "digest": "sha256:...",
+  "version": "1.0.1",
+  "status": "draft",
+  "delivered": true,
+  "idempotent": false,
+  "unchanged": false,
+  "source": "WorkBuddy",
+  "protoPageUrl": "https://i3.example.com/?view=proto&project=p1&unit=pbc-03",
+  "detailAdPageUrl": "https://i3.example.com/?view=plan&project=p1&unit=pbc-03&artifact=ad",
+  "nextStep": "可在原型页直接查看交互效果或继续上传本交付单元的其他原型页面；也可直达 PBC 详细 AD 页面生成或刷新详细架构设计（系统将自动提取本原型界面语义作为参考）。",
+  "message": "已推送原型到项目「GinSpace（锦域）园区版」· 交付单元「能碳管理域」：文件「p6-1.html」已生成交付原型草稿 1.0.1（原型页可立即交互预览，PBC 详细 AD 已自动识别该原型语义）。"
+}
+```
+
 ## 四、幂等
 
 - **BRD 幂等键** = `mcp（通道）+ externalId + externalVersion`；**PRD / AT 幂等键** = `mcp（通道）+ artifact + externalId + externalVersion`（落在单元账本 `domain.Version.External` 字段）。
@@ -355,8 +450,14 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
    - **本地**：`http://127.0.0.1:8080<mcpPath>`（默认 `/mcp`）
    - **测试环境**：`http://58.87.67.254:8080<mcpPath>`
    - **生产环境**：若服务端显式配置了非本地/非测试的 `I3_PUBLIC_URL`，自动填充为 `<I3_PUBLIC_URL><mcpPath>`；未配置时显示「待定」且不输出无效占位配置片段。
-4. 重启 WorkBuddy（或重连 MCP）；首次接入该自定义 MCP 连接器时，进入 WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」界面点击「信任」确认启用，它会在握手时调 `initialize` → `notifications/initialized` → `tools/list` 并载入 12 个工具。
-5. 之后客户机上的 AI 即可通过同一把令牌向锦程任意已有项目推送 BRD，以及向项目下已有交付单元推送 PRD / AT 草稿：首次未指定项目或单元会先列出已有候选供选择，推送成功后自动记住并沿用，每次回执都会醒目展示目标项目名称、交付单元名称、制品类型、版本号与直达链接。
+4. 重启 WorkBuddy（或重连 MCP）；首次接入该自定义 MCP 连接器时，进入 WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」界面点击「信任」确认启用，它会在握手时调 `initialize` → `notifications/initialized` → `tools/list` 并载入 **14 个工具**。
+5. 点击配置页右上角 **「下载 Skill 套件」**（`GET /api/integrations/mcp/skills.zip`），解压后运行 `bash install.sh` 一键安装全部 **5 个 WorkBuddy Skill** 到 `~/.workbuddy/skills/`：
+   - `i3-brd-composer`：项目级标准 BRD 整理、业务域规模门禁校验与草稿推送；
+   - `i3-prd-composer`：交付单元（PBC）级 PRD 整理、5 节规范体检与草稿推送；
+   - `i3-at-composer`：交付单元（PBC）级 AT 验收标准整理、规避三大解析陷阱并推送；
+   - `i3-proto-composer`：交付单元原型（HTML/图片/PDF）离线预检、上传交付与原型页/详细 AD 直达回执；
+   - `i3-project-sync`：整项目设计目录只读扫描、本地文件 ↔ 项目/PBC 映射确认表与按两段式 AD 顺序分步批量导入编排器。
+6. 之后客户机上的 AI 即可通过同一把令牌向锦程任意已有项目推送 BRD，以及向项目下已有交付单元推送 PRD / AT 草稿与原型文件：首次未指定项目或单元会先列出已有候选供选择，推送成功后自动记住并沿用，每次回执都会醒目展示目标项目名称、交付单元名称、版本号与完整可点击直达链接。
 
 网络要求：客户机能出站访问服务器的 MCP 端点。若中间有反向代理，注意 `/mcp` 必须允许 POST 与
 `Authorization` 头，且不要缓冲长响应（本实现响应很短，一般无需调整）。
@@ -374,7 +475,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 
 ## 八、没做的部分与演进预留
 
-- **暂未开放 AD 的 MCP 写入**：本期已完成项目级 BRD + 单元级 PRD / AT（12 个工具）；未来支持 AD 仅需在既有单元制品工具上扩展 `artifact` 枚举并接入 `ExtractADStructure`，零新增工具。
+- **暂未开放 AD 的 MCP 写入**：本期已完成项目级 BRD + 单元级 PRD / AT + 单元级原型（共 14 个工具）；未来支持 AD 仅需在既有单元制品工具上扩展 `artifact` 枚举并接入 `ExtractADStructure`，零新增工具。
 - **不做自动新建项目或交付单元（无 `create_project` / `create_unit`）**：坚持先在锦程工作台建好项目与交付单元再推送。
 - **不做 SSE 流式响应**：一次 POST 一个 JSON 响应。需要 progress notification 的客户端收不到流式事件。
 - **不做 OAuth 授权码流程**：只有长期 Bearer 令牌（人在配置页签发）。没有动态客户端注册、

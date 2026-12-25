@@ -55,6 +55,12 @@ type fakeService struct {
 	artTemplateErr       error
 	artCheckReport       any
 	artCheckErr          error
+
+	protoListResult  PrototypeListResult
+	protoListErr     error
+	protoSubmit      func(in PrototypeSubmitInput) (PrototypeSubmitResult, error)
+	gotProto         PrototypeSubmitInput
+	protoSubmitCalls int
 }
 
 func (f *fakeService) ListProjects(context.Context, string) ([]ProjectSummary, error) {
@@ -220,6 +226,38 @@ func (f *fakeService) CheckArtifactTemplate(_ context.Context, artifact, text, f
 	return map[string]any{"artifact": artifact, "ready": true, "complete": true}, nil
 }
 
+func (f *fakeService) ListPrototypes(_ context.Context, project, unit string) (PrototypeListResult, error) {
+	if f.protoListErr != nil {
+		return PrototypeListResult{}, f.protoListErr
+	}
+	res := f.protoListResult
+	res.Project = project
+	res.ProjectID = project
+	res.Unit = unit
+	res.UnitID = unit
+	return res, nil
+}
+
+func (f *fakeService) SubmitPrototype(_ context.Context, project, unit string, in PrototypeSubmitInput) (PrototypeSubmitResult, error) {
+	in.Project, in.Unit = project, unit
+	f.gotProto = in
+	f.protoSubmitCalls++
+	if f.protoSubmit != nil {
+		return f.protoSubmit(in)
+	}
+	ver := ""
+	status := "imported"
+	if in.Deliver {
+		ver = "1.0.1"
+		status = "draft"
+	}
+	return PrototypeSubmitResult{
+		Project: project, Unit: unit, Seq: 1, FileName: in.FileName, Title: in.Title,
+		MediaType: "text/html", Size: 128, Digest: "sha256:fake",
+		Version: ver, Status: status, Delivered: in.Deliver, Source: "WorkBuddy",
+	}, nil
+}
+
 func newServer(svc Service) *Server { return &Server{Service: svc, Version: "9.9.9"} }
 
 func post(t *testing.T, s *Server, body string, scope Scope) (*httptest.ResponseRecorder, map[string]any) {
@@ -337,13 +375,14 @@ func TestToolsListShape(t *testing.T) {
 	for _, want := range []string{
 		ToolListProjects, ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft, ToolGetBRDTemplate, ToolCheckBRDTemplate,
 		ToolListUnits, ToolListArtifactVersions, ToolGetArtifactVersion, ToolSubmitArtifactDraft, ToolGetArtifactTemplate, ToolCheckArtifactTemplate,
+		ToolListPrototypes, ToolSubmitPrototype,
 	} {
 		if !names[want] {
 			t.Fatalf("tools/list 缺 %s：%v", want, names)
 		}
 	}
-	if len(tools) != 12 {
-		t.Fatalf("应有 12 个工具，实际 %d", len(tools))
+	if len(tools) != 14 {
+		t.Fatalf("应有 14 个工具，实际 %d", len(tools))
 	}
 	if names["create_project"] || names["create_unit"] {
 		t.Fatal("MCP 严禁暴露 create_project 或 create_unit")

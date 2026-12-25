@@ -125,6 +125,7 @@ watch(canRead, load, { immediate: true });
         class="btn small"
         href="/api/integrations/mcp/skills.zip"
         download="i3-workbuddy-skills.zip"
+        title="含全部 5 个 Skill：BRD / PRD / AT / 原型 / 整目录批量同步"
         data-mcp-download-skills
       ><span v-html="icon('doc', 11)" /> 下载 Skill 套件</a>
     </div>

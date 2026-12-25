@@ -160,8 +160,8 @@ func TestMCPHandshakeAndToolsListOverHTTP(t *testing.T) {
 
 	_, out = c.rpc("tools/list", nil)
 	tools := out["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 12 {
-		t.Fatalf("应有 12 个工具，实际 %d", len(tools))
+	if len(tools) != 14 {
+		t.Fatalf("应有 14 个工具，实际 %d", len(tools))
 	}
 
 	resp, out = c.rpc("ping", nil)
@@ -647,7 +647,8 @@ func TestMCPEndToEndClientFlow(t *testing.T) {
 		names = append(names, tool.(map[string]any)["name"].(string))
 	}
 	wantTools := "list_projects,list_brd_versions,get_brd_version,submit_brd_draft,get_brd_template,check_brd_template," +
-		"list_units,list_artifact_versions,get_artifact_version,submit_artifact_draft,get_artifact_template,check_artifact_template"
+		"list_units,list_artifact_versions,get_artifact_version,submit_artifact_draft,get_artifact_template,check_artifact_template," +
+		"list_prototypes,submit_prototype"
 	if strings.Join(names, ",") != wantTools {
 		t.Fatalf("工具清单不对：%v", names)
 	}
