@@ -689,6 +689,24 @@ export const api = {
   addAnnotation: (body, pbc) => request('/api/annotations' + q(pbc), { method: 'POST', body: JSON.stringify(body) }),
   saveDraft: (pbc, body) =>
     request('/api/artifacts' + q(pbc), { method: 'POST', body: JSON.stringify(body) }),
+  // 显式接受当前草稿（Gitee #IL41ZO / #IL5X7M）：只落 artifact.accepted，前置缺失原样返回后端原因。
+  acceptArtifact: (pbc, body, proj) =>
+    request('/api/artifacts/accept' + q(pbc) + (proj ? '&proj=' + encodeURIComponent(proj) : ''), postJSON(body)),
+  // AT 实时确定性解析体检（Gitee #IL5X7M）：纯只读不落账。
+  checkATTemplate: (text, file, signal) =>
+    request('/api/artifacts/at/check', {
+      method: 'POST',
+      body: JSON.stringify({ text: text || '', file: file || '' }),
+      signal,
+    }),
+  // 统一标准模板下载路径（brd | prd | at）与 WorkBuddy Skill 套件下载路径（Gitee #IL5X7M）。
+  templateDownloadURL: (kind, name) => {
+    const k = String(kind || '').trim().toLowerCase();
+    if (!name) return '/api/templates/' + encodeURIComponent(k);
+    const param = k === 'brd' ? 'projectName' : 'unitName';
+    return '/api/templates/' + encodeURIComponent(k) + '?' + param + '=' + encodeURIComponent(name);
+  },
+  mcpSkillsZipURL: () => '/api/integrations/mcp/skills.zip',
   // 本地 backlog.md 快捷导入（#IL1GZT）：落成 Backlog 草稿版本，可选同步工作项投影。
   importBacklog: (pbc, body) =>
     request('/api/backlog/import' + q(pbc), postJSON(body)),

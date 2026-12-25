@@ -389,6 +389,7 @@ async function main() {
   assert.equal(prdReceipt.unitName, '设备与物联域');
   assert.equal(prdReceipt.artifactLabel, 'PRD');
   assert.match(prdReceipt.artifactPageUrl, /view=plan.*artifact=prd/);
+  assert.match(prdReceipt.detailAdPageUrl, /view=plan.*artifact=ad/);
   assert.ok(prdReceipt.message.includes(projectName) && prdReceipt.message.includes('设备与物联域'));
 
   // 幂等重复提交（留空 project & unit，自动沿用上次项目与单元）
@@ -428,6 +429,7 @@ async function main() {
   assert.equal(atPush.templateCheck.ready, true);
   assert.equal(atPush.templateCheck.counts.checks, 4);
   assert.match(atPush.artifactPageUrl, /view=plan.*artifact=at/);
+  assert.match(atPush.detailAdPageUrl, /view=plan.*artifact=ad/);
 
   // 读回 AT 正文核对一致，且通过 /api/artifacts/versions 核对草稿已落账
   const gotAT = await mcp(token, {
@@ -465,6 +467,23 @@ async function main() {
     },
   });
   console.log('PASS 交付单元 PRD/AT 两级路由、幂等、只读不改偏好、单单元引导、歧义/0单元/作废单元边界全部通过');
+
+  // 基础包端点校验：标准模板下载、WorkBuddy Skill 套件 zip 下载与 AT 实时解析体检（#IL5X7M）。
+  for (const kind of ['brd', 'prd', 'at']) {
+    const tplResp = await fetch(base + '/api/templates/' + kind);
+    assert.equal(tplResp.status, 200, 'GET /api/templates/' + kind + ' 应返回 200');
+    assert.match(tplResp.headers.get('content-type') || '', /text\/markdown/);
+  }
+  const zipResp = await fetch(base + '/api/integrations/mcp/skills.zip');
+  assert.equal(zipResp.status, 200, 'GET /api/integrations/mcp/skills.zip 应返回 200');
+  assert.equal(zipResp.headers.get('content-type'), 'application/zip');
+  const zipBytes = new Uint8Array(await zipResp.arrayBuffer());
+  assert.equal(zipBytes[0], 0x50, 'zip 魔数应以 PK 开头');
+  assert.equal(zipBytes[1], 0x4b, 'zip 魔数应以 PK 开头');
+  const atCheckResp = (await as('PA', '/api/artifacts/at/check', 200, { text: atTpl.markdown })).body;
+  assert.equal(atCheckResp.ready, true);
+  assert.equal(atCheckResp.counts.checks, 4);
+  console.log('PASS /api/templates/{brd,prd,at}、/api/integrations/mcp/skills.zip 与 /api/artifacts/at/check 全部通过');
 
   // 轮换平台级令牌后保留 lastProject；吊销后立即 401 且不落事实。
   const rotated = (await as('SA', '/api/integrations/mcp/tokens', 201, { tokenId: issued.id })).body;
@@ -539,6 +558,7 @@ async function main() {
         assert.equal((await card.locator('[data-mcp-endpoint-pending]').textContent()).trim(), '待定');
       }
       await card.locator('[data-mcp-env="local"]').click();
+      assert.equal(await card.locator('[data-mcp-download-skills]').count(), 1, '配置页应展示「下载 Skill 套件」按钮');
       await shot('01-config-mcp');
       console.log('PASS 配置页精简展示 MCP 接入并支持本地/测试/生产分环境切换联动');
 
@@ -592,6 +612,8 @@ async function main() {
       assert.match(prdPageText, /设备与物联域/, '方案页应展示目标交付单元名');
       assert.match(prdPageText, /1\.0\.1/, '方案页应展示导入 PRD 草稿版本号');
       assert.match(prdPageText, /草稿/, '方案页应标示草稿状态');
+      assert.equal(await page.locator('[data-testid="plan-download-template"]').count(), 1, 'PRD 页应展示「下载模板」');
+      assert.equal(await page.locator('[data-testid="plan-accept-draft"]').count(), 1, 'PRD 草稿态应展示「接受此草稿」');
       await shot('04b-plan-prd-draft');
 
       const atRelPath = '/?view=plan&project=' + encodeURIComponent(project) + '&unit=' + encodeURIComponent(unitA.id) + '&artifact=at';
@@ -599,6 +621,10 @@ async function main() {
       await page.locator('.vline').first().waitFor();
       const atPageText = await page.locator('body').textContent();
       assert.match(atPageText, /1\.0\.2/, '方案页应展示最新 AT 草稿 1.0.2');
+      assert.equal(await page.locator('[data-testid="plan-download-template"]').count(), 1, 'AT 页应展示「下载模板」');
+      assert.equal(await page.locator('[data-testid="plan-accept-draft"]').count(), 1, 'AT 草稿态应展示「接受此草稿」');
+      await page.locator('[data-testid="at-check-badge"]').waitFor();
+      assert.match((await page.locator('[data-testid="at-check-badge"]').textContent()).trim(), /已识别 4 条可用验收用例/);
       await shot('04c-plan-at-draft');
       console.log('PASS 方案页直达链接精准定位 PRD / AT 导入草稿与版本线');
 

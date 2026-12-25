@@ -51,6 +51,7 @@ type UnitSummary struct {
 	ATStatus         string `json:"atStatus,omitempty"`
 	PRDPageURL       string `json:"prdPageUrl,omitempty"`
 	ATPageURL        string `json:"atPageUrl,omitempty"`
+	ADPageURL        string `json:"adPageUrl,omitempty"`
 	IsLastUnit       bool   `json:"isLastUnit,omitempty"`
 }
 
@@ -69,6 +70,7 @@ type ResolvedUnit struct {
 	Kind       string
 	PRDPageURL string
 	ATPageURL  string
+	ADPageURL  string
 	RoutedFrom string // UnitRouteExplicit | UnitRouteLastUnit
 }
 
@@ -154,6 +156,7 @@ type ArtifactDraftResult struct {
 	TemplateCheck     *ArtifactTemplateSummary `json:"templateCheck,omitempty"`
 	UpstreamHint      string                   `json:"upstreamHint,omitempty"`
 	ArtifactPageURL   string                   `json:"artifactPageUrl,omitempty"`
+	DetailADPageURL   string                   `json:"detailAdPageUrl,omitempty"`
 	Message           string                   `json:"message"`
 }
 
@@ -436,6 +439,7 @@ func (s *Server) resolveUnit(ctx context.Context, project ResolvedProject, argUn
 					Kind:       u.Kind,
 					PRDPageURL: u.PRDPageURL,
 					ATPageURL:  u.ATPageURL,
+					ADPageURL:  u.ADPageURL,
 					RoutedFrom: UnitRouteLastUnit,
 				}, nil, nil
 			}
@@ -494,6 +498,7 @@ func (s *Server) resolveUnit(ctx context.Context, project ResolvedProject, argUn
 			Kind:       target.Kind,
 			PRDPageURL: target.PRDPageURL,
 			ATPageURL:  target.ATPageURL,
+			ADPageURL:  target.ADPageURL,
 			RoutedFrom: UnitRouteExplicit,
 		}, nil, nil
 	}
@@ -558,15 +563,23 @@ func formatArtifactDraftMessage(r ArtifactDraftResult) string {
 		if r.External != nil {
 			extID, extVer = r.External.ID, r.External.Version
 		}
-		return fmt.Sprintf("已是最新：项目「%s」· 交付单元「%s」%s的外部文档 %s 版本 %s 已落为 %s %s，本次未新增",
-			projName, unitName, routeHint, extID, extVer, artLabel, r.V)
+		adHint := ""
+		if strings.TrimSpace(r.DetailADPageURL) != "" {
+			adHint = "；下一步可前往生成/查看 PBC 详细 AD"
+		}
+		return fmt.Sprintf("已是最新：项目「%s」· 交付单元「%s」%s的外部文档 %s 版本 %s 已落为 %s %s，本次未新增%s",
+			projName, unitName, routeHint, extID, extVer, artLabel, r.V, adHint)
+	}
+	adHint := ""
+	if strings.TrimSpace(r.DetailADPageURL) != "" {
+		adHint = "下一步可前往生成/查看 PBC 详细 AD。"
 	}
 	tail := ""
 	if r.UsedLastProject || r.UsedLastUnit {
 		tail = "如需推送到其他项目或单元，下次请直接指定名称。"
 	}
-	return fmt.Sprintf("已推送到项目「%s」· 交付单元「%s」%s：新增 %s 草稿 %s（未确认；请在锦程方案页复核）。%s",
-		projName, unitName, routeHint, artLabel, r.V, tail)
+	return fmt.Sprintf("已推送到项目「%s」· 交付单元「%s」%s：新增 %s 草稿 %s（未确认；请在锦程方案页复核）。%s%s",
+		projName, unitName, routeHint, artLabel, r.V, adHint, tail)
 }
 
 func storeArtifactListPayload(project ResolvedProject, unit ResolvedUnit, artifact, acceptedVersion string, versions []ArtifactVersionSummary) (string, error) {
@@ -906,6 +919,9 @@ func (s *Server) callUnitArtifactTool(ctx context.Context, name string, rawArgs 
 		if result.ArtifactPageURL == "" {
 			result.ArtifactPageURL = resolvedUnit.artifactPageURL(artifact)
 		}
+		if result.DetailADPageURL == "" {
+			result.DetailADPageURL = resolvedUnit.ADPageURL
+		}
 		result.Message = formatArtifactDraftMessage(result)
 
 		// 写入草稿成功后更新路由偏好（尽力而为，不反悔已落账草稿）。
@@ -1033,7 +1049,7 @@ func unitArtifactToolDefinitions(project, projectName map[string]any, object fun
 			"name": ToolSubmitArtifactDraft,
 			"description": "把一份 PRD 或 AT 正文作为**草稿版本**写进锦程已有项目的已有交付单元（不自动新建项目/单元，不自动接受/提交）。" +
 				"支持两级默认路由（Project → Unit）：首次未指定将返回已有项目或单元列表供选择，推送成功后按项目记住该单元并同步记住项目，后续未指定自动沿用。" +
-				"回执必含 projectName、unitName、artifactLabel、version、usedLastProject、usedLastUnit、templateCheck 与 artifactPageUrl。同时给出 externalId 与 externalVersion 时幂等。",
+				"回执必含 projectName、unitName、artifactLabel、version、usedLastProject、usedLastUnit、templateCheck、artifactPageUrl 与 detailAdPageUrl（下一步前往生成/查看 PBC 详细 AD）。同时给出 externalId 与 externalVersion 时幂等。",
 			"inputSchema": object(map[string]any{
 				"project":     project,
 				"projectName": projectName,

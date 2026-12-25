@@ -232,5 +232,7 @@ test('McpAccess.vue 精简文案与分环境交互不变量（#IL5RGN）', () =>
   assert.match(vue, /data-mcp-endpoint-pending/);
   assert.match(vue, /data-mcp-snippet/);
   assert.match(vue, /data-mcp-snippet-pending/);
+  assert.match(vue, /data-mcp-download-skills/);
+  assert.match(vue, /下载 Skill 套件/);
   assert.match(vue, /复制配置/);
 });

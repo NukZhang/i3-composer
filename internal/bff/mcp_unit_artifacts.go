@@ -81,6 +81,7 @@ func (m *mcpBRDService) ListUnits(ctx context.Context, project string) ([]mcp.Un
 			Responsibility: strings.TrimSpace(u.Responsibility),
 			PRDPageURL:     m.s.mcpArtifactPageURL(project, u.ID, "prd"),
 			ATPageURL:      m.s.mcpArtifactPageURL(project, u.ID, "at"),
+			ADPageURL:      m.s.mcpArtifactPageURL(project, u.ID, "ad"),
 		}
 		if v, verr := m.s.loadCurrent(ctx, u.ID); verr == nil && v != nil {
 			if prd, ok := domain.LatestVersion(v.Versions, domain.PRD); ok {
@@ -324,6 +325,7 @@ func (m *mcpBRDService) SubmitArtifactDraft(ctx context.Context, project, unit, 
 	projectName := m.s.mcpProjectName(ctx, project)
 	unitName := strings.TrimSpace(u.Name)
 	pageURL := m.s.mcpArtifactPageURL(project, u.ID, string(t))
+	detailADURL := m.s.mcpArtifactPageURL(project, u.ID, "ad")
 
 	for range 8 {
 		facts, err := m.s.Log.Load(ctx, u.ID)
@@ -356,6 +358,7 @@ func (m *mcpBRDService) SubmitArtifactDraft(ctx context.Context, project, unit, 
 					TemplateCheck:   artifactTemplateSummaryOf(t, prev.MD, prev.File),
 					UpstreamHint:    artifactUpstreamHint(cur, t),
 					ArtifactPageURL: pageURL,
+					DetailADPageURL: detailADURL,
 				}, nil
 			}
 		}
@@ -429,6 +432,7 @@ func (m *mcpBRDService) SubmitArtifactDraft(ctx context.Context, project, unit, 
 			TemplateCheck:   artifactTemplateSummaryOf(t, cleanText, fileName),
 			UpstreamHint:    artifactUpstreamHint(cur, t),
 			ArtifactPageURL: pageURL,
+			DetailADPageURL: detailADURL,
 		}, nil
 	}
 	return mcp.ArtifactDraftResult{}, store.ErrAppendBusy
