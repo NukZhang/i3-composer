@@ -447,6 +447,14 @@ func ValidateATRequirements(c ADContract, risks []DesignIssue) []DesignIssue {
 			rulesByReq[rid] = append(rulesByReq[rid], strings.TrimSpace(r.ID))
 		}
 	}
+	isPBCDetail := strings.TrimSpace(c.StageScope) == ADStageScopePBCDetail
+	anyReqCovered := false
+	for _, req := range c.Requirements {
+		if rid := strings.TrimSpace(req.ID); rid != "" && adATRequirementCovered(c, rid) {
+			anyReqCovered = true
+			break
+		}
+	}
 	for i, req := range c.Requirements {
 		rid := strings.TrimSpace(req.ID)
 		if rid == "" {
@@ -459,10 +467,16 @@ func ValidateATRequirements(c ADContract, risks []DesignIssue) []DesignIssue {
 		if adATRequirementCovered(c, rid) {
 			continue
 		}
-		d.add(ADSeverityBlock, CodeATCriticalRequirementUncovered, fmt.Sprintf("requirements[%d]", i),
+		sev := ADSeverityBlock
+		hint := "关键需求至少要有一条 Given/When/Then 场景；确实不适用时在 atWaivers 里写明理由"
+		if isPBCDetail && anyReqCovered {
+			sev = ADSeverityWarn
+			hint = "单 PBC 详细设计仅要求覆盖归属本 PBC 的关键需求；若本需求归属本 PBC，请补充验收场景"
+		}
+		d.add(sev, CodeATCriticalRequirementUncovered, fmt.Sprintf("requirements[%d]", i),
 			fmt.Sprintf("关键需求 %s《%s》关联 %d 条业务规则（%s），但没有任何验收场景覆盖",
 				rid, strings.TrimSpace(req.Title), len(rules), strings.Join(rules, "、")),
-			"关键需求至少要有一条 Given/When/Then 场景；确实不适用时在 atWaivers 里写明理由", rid)
+			hint, rid)
 	}
 
 	return sortDesignIssues(d.out)

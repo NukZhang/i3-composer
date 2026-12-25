@@ -169,7 +169,11 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 				continue
 			}
 			if r.Stage == "" {
-				r.Stage = domain.ADDesignStageA
+				if r.Mode == domain.ADDesignModePBCDetail {
+					r.Stage = domain.ADDesignStageC
+				} else {
+					r.Stage = domain.ADDesignStageA
+				}
 			}
 			if r.State == "" {
 				r.State = domain.ADDesignStateRunning
@@ -231,7 +235,7 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 				if p.Stage != "" {
 					r.Stage = p.Stage
 				}
-				if next, ok := domain.ADDesignNextStage(p.Stage); ok {
+				if next, ok := domain.ADDesignNextStageForMode(r.Run.Mode, p.Stage); ok {
 					r.Stage = next
 				}
 				r.State = domain.ADDesignStateRunning
@@ -518,8 +522,8 @@ func FindReusableADDesignRun(facts []Fact, fingerprint string) (*ADDesignRunView
 		}
 		fp := strings.TrimSpace(r.Run.InputFingerprint)
 		if fp == "" {
-			fp = domain.ADDesignInputFingerprint(
-				r.Run.BRDDigest, r.Run.Scope, r.Run.SpecVersion, r.Run.SkillDigest, r.Run.Model)
+			fp = domain.ADDesignInputFingerprintWithMode(
+				r.Run.BRDDigest, r.Run.Scope, r.Run.Mode, r.Run.SpecVersion, r.Run.SkillDigest, r.Run.Model, r.Run.SourceVersions)
 		}
 		if fp == fingerprint {
 			cp := r

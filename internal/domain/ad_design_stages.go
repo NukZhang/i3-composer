@@ -779,16 +779,26 @@ func adValidateStageE(c ADContract) []DesignIssue {
 		}
 	}
 	var out []DesignIssue
+	isPBCDetail := strings.TrimSpace(c.StageScope) == ADStageScopePBCDetail
+	anyCovered := len(covered) > 0
 	for i, r := range c.Requirements {
 		id := strings.TrimSpace(r.ID)
 		if id == "" || covered[id] {
 			continue
 		}
+		sev := ADSeverityBlock
+		hint := "AT 从同一份 BRD 场景推导；缺覆盖的需求要么补场景，要么说明它不适用并记录理由"
+		if isPBCDetail && anyCovered {
+			// 单 PBC 详细设计携带完整项目级 BRD 需求表以保持全局 REQ-xxx ID 一致；
+			// 归属其他 PBC 的需求在本 PBC 内未覆盖不阻断，只作提示，避免单 PBC 阶段 E 死锁（#IL5UIB）。
+			sev = ADSeverityWarn
+			hint = "单 PBC 详细设计仅需覆盖归属本 PBC 的需求及本 PBC PRD/AT 场景；其他 PBC 需求在各自单元覆盖"
+		}
 		out = append(out, DesignIssue{
 			Code: CodeRequirementUncovered, Path: fmt.Sprintf("requirements[%d]", i),
-			Severity: ADSeverityBlock,
+			Severity: sev,
 			Text:     fmt.Sprintf("需求 %s《%s》没有用例或验收场景覆盖", id, strings.TrimSpace(r.Title)),
-			Hint:     "AT 从同一份 BRD 场景推导；缺覆盖的需求要么补场景，要么说明它不适用并记录理由", Refs: []string{id},
+			Hint:     hint, Refs: []string{id},
 		})
 	}
 	// T7：追溯与高风险的确定性判据。与上面的「需求有没有被覆盖」并列给出，

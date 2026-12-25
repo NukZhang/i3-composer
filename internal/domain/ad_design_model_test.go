@@ -628,6 +628,7 @@ func TestADDesignViewSchemaMatchesDocument(t *testing.T) {
 		"scenario":           reflect.TypeOf(ADScenario{}),
 		"sequenceMessage":    reflect.TypeOf(ADSequenceMessage{}),
 		"sourceLoc":          reflect.TypeOf(ADSourceLoc{}),
+		"sourceVersions":     reflect.TypeOf(ADSourceVersions{}),
 		"stateTransition":    reflect.TypeOf(ADStateTransition{}),
 		"subdomain":          reflect.TypeOf(ADSubdomain{}),
 		"systemSequence":     reflect.TypeOf(ADSystemSequence{}),

@@ -15,6 +15,8 @@
     "confirmedBy": { "type": "string" },
     "confirmedAt": { "type": "string" },
     "extractedFrom": { "type": "string", "description": "抽取所依据的 AD 版本号。" },
+    "stageScope": { "type": "string", "enum": ["macro_skeleton", "pbc_detail", "full"], "description": "两段式 AD 的契约粒度：macro_skeleton（阶段一宏观战略骨架，未生成详细设计）、pbc_detail（阶段二 PBC 详细 AD）、full（全量）。" },
+    "sourceVersions": { "$ref": "#/$defs/sourceVersions", "description": "生成本版 AD 时所消费的上游源版本号与摘要（BRD / 宏观 AD / PRD / AT / 原型），用于防脑裂漂移检测。" },
 
     "components": { "type": "array", "items": { "$ref": "#/$defs/component" } },
     "apis": { "type": "array", "items": { "$ref": "#/$defs/api" } },
@@ -85,6 +87,23 @@
     "direction": { "enum": ["north_south", "east_west"] },
     "deploymentKind": { "enum": ["service", "job", "gateway", "static"] },
     "severity": { "enum": ["block", "warn", "confirm"] },
+    "sourceVersions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "brd": { "type": "string" },
+        "brdDigest": { "type": "string" },
+        "macroRunId": { "type": "string" },
+        "macroAd": { "type": "string" },
+        "prd": { "type": "string" },
+        "prdDigest": { "type": "string" },
+        "at": { "type": "string" },
+        "atDigest": { "type": "string" },
+        "proto": { "type": "string" },
+        "protoDigest": { "type": "string" },
+        "skipPrd": { "type": "boolean" }
+      }
+    },
     "sourceLoc": {
       "type": "object",
       "additionalProperties": false,

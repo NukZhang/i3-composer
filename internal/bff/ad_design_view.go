@@ -39,6 +39,11 @@ type adDesignView struct {
 	// Project 是同一项目内其它单元解析出的上下游上下文（Gitee #IL4IG5）：
 	// 出站/入站接口、跨单元事件生产者、actor 名称与未解析诊断。无项目归属时省略。
 	Project *domain.ADUnitProjectContext `json:"project,omitempty"`
+	// StageScope / SourceVersions / UpstreamDrift / PBCDesign 用于两段式 AD 闭环与防脑裂（#IL5UIB）。
+	StageScope     string                  `json:"stageScope,omitempty"`
+	SourceVersions *domain.ADSourceVersions `json:"sourceVersions,omitempty"`
+	UpstreamDrift  *domain.ADUpstreamDrift `json:"upstreamDrift,omitempty"`
+	PBCDesign      *adPBCDesignStatus      `json:"pbcDesign,omitempty"`
 }
 
 // adDesignWorkbenchView 是 GET /api/artifacts/ad-design：这一版 AD 的设计视图。
@@ -49,7 +54,8 @@ func (s *Server) adDesignWorkbenchView(w http.ResponseWriter, r *http.Request, c
 	if err := requireExplicitUnit(r); err != nil {
 		return err
 	}
-	if _, err := s.registeredUnit(r.Context(), c.PBC); err != nil {
+	unit, err := s.registeredUnit(r.Context(), c.PBC)
+	if err != nil {
 		return err
 	}
 	v, err := s.load(r, c.PBC)
@@ -94,6 +100,13 @@ func (s *Server) adDesignWorkbenchView(w http.ResponseWriter, r *http.Request, c
 		ctx.Project = proj
 		projectCtx = &ctx
 	}
+	pbcDesign, upstreamDrift := s.buildPBCDesignStatusAndDrift(r, c, unit, v)
+	stageScope := ""
+	var sourceVersions *domain.ADSourceVersions
+	if view.Design != nil {
+		stageScope = strings.TrimSpace(view.Design.StageScope)
+		sourceVersions = view.Design.SourceVersions
+	}
 	out := adDesignView{
 		ADDesignWorkbenchView: view,
 		Unit:                  c.PBC,
@@ -101,6 +114,10 @@ func (s *Server) adDesignWorkbenchView(w http.ResponseWriter, r *http.Request, c
 		ETag:                  adStructureETag(ver, av.Writes()),
 		Blueprint:             check,
 		Project:               projectCtx,
+		StageScope:            stageScope,
+		SourceVersions:        sourceVersions,
+		UpstreamDrift:         upstreamDrift,
+		PBCDesign:             pbcDesign,
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil

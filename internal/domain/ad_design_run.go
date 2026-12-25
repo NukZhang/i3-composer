@@ -57,6 +57,31 @@ const (
 	ADDesignScopeRevise = "revise"
 )
 
+// 两段式设计运行模式（Gitee #IL5UIB）：
+//   - macro      项目级默认：仅执行战略层 A + B（拆解 PBC、四色概念模型、限界上下文），不提前编造物理表与南北向接口；
+//   - full       兼容快速全量模式：一次跑完 A–F；
+//   - pbc_detail PBC 级详细 AD：消费项目宏观 AD + 本 PBC 的 PRD / AT / 可选原型，在单 PBC 边界内执行 C–F。
+const (
+	ADDesignModeMacro     = "macro"
+	ADDesignModeFull      = "full"
+	ADDesignModePBCDetail = "pbc_detail"
+)
+
+// ADSourceVersions 记录生成 AD 所依据的上游源版本与摘要，用于防脑裂漂移检测（Gitee #IL5UIB）。
+type ADSourceVersions struct {
+	BRD         string `json:"brd,omitempty"`
+	BRDDigest   string `json:"brdDigest,omitempty"`
+	MacroRunID  string `json:"macroRunId,omitempty"`
+	MacroAD     string `json:"macroAd,omitempty"`
+	PRD         string `json:"prd,omitempty"`
+	PRDDigest   string `json:"prdDigest,omitempty"`
+	AT          string `json:"at,omitempty"`
+	ATDigest    string `json:"atDigest,omitempty"`
+	Proto       string `json:"proto,omitempty"`
+	ProtoDigest string `json:"protoDigest,omitempty"`
+	SkipPRD     bool   `json:"skipPrd,omitempty"`
+}
+
 // 设计规范版本。改提示模板、校验口径或输出 Schema 含义时同步换版本号。
 // 运行记录固定它，历史上跑出来的设计才能复现「当时用的是哪版规范」。
 const ADDesignSpecVersion = "ad-spec-2026-12-1"
@@ -104,6 +129,14 @@ type ADDesignRun struct {
 	ProjectID string `json:"projectId"`
 	// Scope 取 ADDesignScope* 之一（pbc:<id> 形如 "pbc:fee"）。
 	Scope string `json:"scope"`
+	// Mode 取 ADDesignMode*（macro / full / pbc_detail）；空表示历史全量 A–F 运行。
+	Mode string `json:"mode,omitempty"`
+	// UnitID / PBCID / MacroRunID / AllowSkipPRD / SourceVersions 用于两段式 AD（#IL5UIB）；omitempty 保持旧账本字节不变。
+	UnitID         string            `json:"unitId,omitempty"`
+	PBCID          string            `json:"pbcId,omitempty"`
+	MacroRunID     string            `json:"macroRunId,omitempty"`
+	AllowSkipPRD   bool              `json:"allowSkipPrd,omitempty"`
+	SourceVersions *ADSourceVersions `json:"sourceVersions,omitempty"`
 	// BRDVersion / BRDDigest 是输入快照：跑完核对，换版就作废这次运行。
 	BRDVersion string `json:"brdVersion"`
 	BRDDigest  string `json:"brdDigest"`
@@ -362,6 +395,94 @@ func ADDesignScopeValid(scope string) bool {
 	return false
 }
 
+// ADDesignModeValid 判模式取值是否在枚举内（空表示按 scope 取默认模式）。
+func ADDesignModeValid(mode string) bool {
+	switch strings.TrimSpace(mode) {
+	case "", ADDesignModeMacro, ADDesignModeFull, ADDesignModePBCDetail:
+		return true
+	}
+	return false
+}
+
+// ADDesignModeDefaultForScope 按设计范围返回默认模式：
+// pbc:<id> 默认走 pbc_detail（C–F），项目级默认走 macro（A–B 战略拆解）。
+func ADDesignModeDefaultForScope(scope string) string {
+	if strings.HasPrefix(strings.TrimSpace(scope), ADDesignScopePBC) {
+		return ADDesignModePBCDetail
+	}
+	return ADDesignModeMacro
+}
+
+// ADDesignIsProjectRun 判一次运行是否属于项目级设计（排除单 PBC 详细设计），
+// 防止单 PBC 运行覆盖项目总览的宏观/全量快照与运行摘要。
+func ADDesignIsProjectRun(scope, mode string) bool {
+	if strings.TrimSpace(mode) == ADDesignModePBCDetail {
+		return false
+	}
+	if strings.HasPrefix(strings.TrimSpace(scope), ADDesignScopePBC) {
+		return false
+	}
+	return true
+}
+
+// ADDesignStagesForMode 返回指定模式（及可选 resumeFrom）应执行的阶段序列。
+//   - macro：A → B；
+//   - pbc_detail：C → D → E → F；
+//   - full / ""：A → B → C → D → E → F（保持历史运行完全兼容）。
+func ADDesignStagesForMode(mode, resumeFrom string) []string {
+	var base []string
+	switch strings.TrimSpace(mode) {
+	case ADDesignModeMacro:
+		base = []string{ADDesignStageA, ADDesignStageB}
+	case ADDesignModePBCDetail:
+		base = []string{ADDesignStageC, ADDesignStageD, ADDesignStageE, ADDesignStageF}
+	default:
+		base = ADDesignStageOrder()
+	}
+	resumeFrom = strings.TrimSpace(resumeFrom)
+	if resumeFrom == "" {
+		return append([]string(nil), base...)
+	}
+	for i, s := range base {
+		if s == resumeFrom {
+			return append([]string(nil), base[i:]...)
+		}
+	}
+	return nil
+}
+
+// ADDesignFinalStage 返回该模式的终点阶段：macro 为 B，其余为 F。
+func ADDesignFinalStage(mode string) string {
+	if strings.TrimSpace(mode) == ADDesignModeMacro {
+		return ADDesignStageB
+	}
+	return ADDesignStageF
+}
+
+// ADDesignNextStageForMode 返回该模式下某阶段的下一阶段；已是终点阶段返回 false。
+func ADDesignNextStageForMode(mode, stage string) (string, bool) {
+	seq := ADDesignStagesForMode(mode, "")
+	for i, s := range seq {
+		if s == stage && i+1 < len(seq) {
+			return seq[i+1], true
+		}
+	}
+	return "", false
+}
+
+// ADDesignModeLabel 返回运行模式的中文短名。
+func ADDesignModeLabel(mode string) string {
+	switch strings.TrimSpace(mode) {
+	case ADDesignModeMacro:
+		return "项目宏观 AD（A–B 拆解 PBC）"
+	case ADDesignModePBCDetail:
+		return "PBC 详细 AD（C–F）"
+	case ADDesignModeFull:
+		return "快速全量 AD（A–F）"
+	}
+	return ""
+}
+
 // ADBRDDigest 是 BRD 正文的输入快照摘要（sha256）。
 //
 // 只摘要正文，不掺版本号、时间：同一份稿子换了版本标签不算输入变化；
@@ -386,6 +507,37 @@ func ADDesignInputFingerprint(brdDigest, scope, specVersion, skillDigest, model 
 		strings.TrimSpace(model),
 	}, "|")
 	sum := sha256.Sum256([]byte(key))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// ADDesignInputFingerprintWithMode 在输入指纹中纳入运行模式与 PBC 上游源摘要（#IL5UIB），
+// 防止宏观快照（A–B）与全量快照（A–F）或不同 PRD/AT 版本的 PBC 详细运行互相误复用。
+func ADDesignInputFingerprintWithMode(brdDigest, scope, mode, specVersion, skillDigest, model string, src *ADSourceVersions) string {
+	m := strings.TrimSpace(mode)
+	if (m == "" || m == ADDesignModeFull) && src == nil {
+		return ADDesignInputFingerprint(brdDigest, scope, specVersion, skillDigest, model)
+	}
+	parts := []string{
+		"v2",
+		strings.TrimSpace(brdDigest),
+		strings.TrimSpace(scope),
+		m,
+		strings.TrimSpace(specVersion),
+		strings.TrimSpace(skillDigest),
+		strings.TrimSpace(model),
+	}
+	if src != nil {
+		parts = append(parts,
+			strings.TrimSpace(src.MacroRunID),
+			strings.TrimSpace(src.PRDDigest),
+			strings.TrimSpace(src.ATDigest),
+			strings.TrimSpace(src.ProtoDigest),
+		)
+		if src.SkipPRD {
+			parts = append(parts, "skipPrd=1")
+		}
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 

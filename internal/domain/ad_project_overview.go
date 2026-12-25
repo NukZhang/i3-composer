@@ -95,6 +95,7 @@ type ADOverviewPBC struct {
 	Boundary       string `json:"boundary,omitempty"`
 	ContextID      string `json:"contextId,omitempty"`
 	Source         string `json:"source"`
+	StageScope     string `json:"stageScope,omitempty"`
 	Version        string `json:"version,omitempty"`
 	Confirmed      bool   `json:"confirmed"`
 	Authorized     bool   `json:"authorized"`
@@ -571,10 +572,14 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 		if key == "" {
 			return
 		}
+		stageScope := ""
+		if in.View.Design != nil {
+			stageScope = strings.TrimSpace(in.View.Design.StageScope)
+		}
 		card := &ADOverviewPBC{
 			Key: key, ID: id, Unit: in.Unit, UnitName: in.UnitName,
 			Name: name, Responsibility: responsibility, Boundary: boundary, ContextID: contextID,
-			Source: in.Source, Version: in.Version, Confirmed: in.Confirmed, Authorized: in.Authorized,
+			Source: in.Source, StageScope: stageScope, Version: in.Version, Confirmed: in.Confirmed, Authorized: in.Authorized,
 			Components: []ADComponent{}, Datastores: []ADDatastore{}, Middleware: []ADMiddleware{},
 			Aggregates: []ADOverviewAggregate{},
 		}
@@ -979,6 +984,38 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 					Kind: "depends_on", FromKey: fromKey, FromName: names[fromKey],
 					ToKey: toKey, ToName: names[toKey], Label: "声明依赖", Unit: unit,
 				})
+			}
+		}
+		// 宏观战略层上下文映射兜底（#IL5UIB）：当阶段一宏观 AD 绑定到各单元后（尚无东西向 API），
+		// 按 ContextMappings 的 fromContextId → toContextId 还原跨 PBC 战略依赖边，避免总览图退化为孤立节点。
+		if design != nil && len(design.ContextMappings) > 0 {
+			ctxToCards := map[string][]string{}
+			for _, ck := range cardKeys {
+				if cid := strings.TrimSpace(cards[ck].ContextID); cid != "" {
+					ctxToCards[cid] = append(ctxToCards[cid], ck)
+				}
+			}
+			for _, m := range design.ContextMappings {
+				fromCtx := strings.TrimSpace(m.FromContextID)
+				toCtx := strings.TrimSpace(m.ToContextID)
+				if fromCtx == "" || toCtx == "" || fromCtx == toCtx {
+					continue
+				}
+				lbl := "上下文映射"
+				if k := strings.TrimSpace(m.Kind); k != "" {
+					lbl = "上下文映射 · " + k
+				}
+				for _, fk := range ctxToCards[fromCtx] {
+					for _, tk := range ctxToCards[toCtx] {
+						if fk == tk {
+							continue
+						}
+						addDep(ADOverviewDependency{
+							Kind: "depends_on", FromKey: fk, FromName: names[fk],
+							ToKey: tk, ToName: names[tk], Label: lbl, Unit: unit,
+						})
+					}
+				}
 			}
 		}
 		if design != nil {

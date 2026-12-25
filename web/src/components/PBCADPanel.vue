@@ -39,9 +39,13 @@ import {
   eventList,
   listOf,
   pbcArchitecture,
+  pbcDesignInputChips,
+  pbcDesignStageSteps,
+  pbcDetailStartBody,
   pbcGroupsOf,
   physicalModel,
   sequenceList,
+  upstreamDriftBanner,
 } from '../adWorkbench.js';
 
 const props = defineProps({
@@ -99,6 +103,36 @@ const editDrawer = ref(null);
 const editError = ref('');
 const editBusy = ref(false);
 const editJSON = reactive({});
+// 两段式 AD 阶段二（PBC 级详细 AD）触发、轮询与跳过 PRD 开关（#IL5UIB）。
+const pbcDetailBusy = ref(false);
+const allowSkipPrd = ref(false);
+const pbcDesign = computed(() => {
+  if (props.previewSource) return null;
+  return (view.value && view.value.pbcDesign) || (S.state && S.state.pbcDesign) || null;
+});
+const upstreamDrift = computed(() => {
+  if (props.previewSource) return null;
+  return (view.value && view.value.upstreamDrift) || (S.state && S.state.upstreamDrift) || null;
+});
+const isMacroSkeleton = computed(() => (
+  !!(pbcDesign.value && pbcDesign.value.isMacroSkeleton)
+  || !!(view.value && view.value.stageScope === 'macro_skeleton')
+));
+const pbcInputChips = computed(() => pbcDesignInputChips(pbcDesign.value));
+const pbcStageSteps = computed(() => pbcDesignStageSteps(pbcDesign.value));
+const driftBanner = computed(() => upstreamDriftBanner(upstreamDrift.value));
+const pbcRun = computed(() => (pbcDesign.value && pbcDesign.value.run) || null);
+const pbcRunRunning = computed(() => !!(pbcRun.value && pbcRun.value.status === 'running'));
+const showPbcStage2Card = computed(() => {
+  if (props.previewSource || !pbcDesign.value) return false;
+  return !view.value || isMacroSkeleton.value || pbcRunRunning.value || (pbcRun.value && pbcRun.value.status === 'blocked');
+});
+const canTriggerPbcDetail = computed(() => {
+  const pd = pbcDesign.value;
+  if (!pd || pbcDetailBusy.value || props.readonly) return false;
+  if (pd.canGenerate) return true;
+  return !!(allowSkipPrd.value && pd.canSkipPrd);
+});
 
 const groups = computed(() => pbcGroupsOf(view.value));
 const activeGroup = computed(() => activePBCGroup(view.value, pbcId.value));
@@ -417,6 +451,79 @@ watch(() => [tab.value, physical.value.relations.length, physical.value.tables.l
   if (tab.value === 'table') scheduleErEdges();
 }, { immediate: true });
 watch(() => [props.unit, S.tick], () => { nextTick(resetErEls); }, { immediate: true });
+
+let pbcDetailPollTimer = null;
+function stopPbcDetailPoll() {
+  if (pbcDetailPollTimer) {
+    clearInterval(pbcDetailPollTimer);
+    pbcDetailPollTimer = null;
+  }
+}
+watch(pbcRunRunning, (running, prev) => {
+  stopPbcDetailPoll();
+  if (running) {
+    pbcDetailPollTimer = setInterval(() => {
+      if (!pbcDetailBusy.value) {
+        refresh();
+        load();
+      }
+    }, 2000);
+  } else if (prev && !running) {
+    refresh();
+    load();
+  }
+}, { immediate: true });
+onBeforeUnmount(stopPbcDetailPoll);
+
+function goToPrdTab() {
+  S.editArt = 'prd';
+  S.planTab = 'edit';
+}
+
+async function startPbcDetailDesign(opts = {}) {
+  const pd = pbcDesign.value;
+  const proj = (pd && pd.projectId) || props.project || S.projId;
+  if (!pd || !proj || pbcDetailBusy.value) return;
+  pbcDetailBusy.value = true;
+  try {
+    const body = pbcDetailStartBody(pd, {
+      unitId: props.unit,
+      allowSkipPrd: !!opts.allowSkipPrd || allowSkipPrd.value,
+      resume: !!opts.resume,
+      forceRegenerate: !!opts.forceRegenerate,
+    });
+    const res = await api.startDesignRun(proj, body);
+    if (res && res.started) {
+      toast(res.resumed ? `已从阶段 ${res.resumeFrom} 继续生成 PBC 详细 AD` : '已发起 PBC 详细 AD 设计（C → D1 → D2 → E → F）', 'ok');
+    } else if (res && res.detail) {
+      toast(res.detail, '');
+    }
+    await refresh();
+    await load();
+  } catch (e) {
+    toast(e.message || '发起 PBC 详细 AD 失败', 'err');
+  } finally {
+    pbcDetailBusy.value = false;
+  }
+}
+
+async function cancelPbcDetailDesign() {
+  const pd = pbcDesign.value;
+  const proj = (pd && pd.projectId) || props.project || S.projId;
+  const runId = pd && pd.run && pd.run.runId;
+  if (!proj || !runId || pbcDetailBusy.value) return;
+  pbcDetailBusy.value = true;
+  try {
+    await api.cancelDesignRun(proj, runId, '在 PBC AD 页取消详细设计');
+    toast('已取消 PBC 详细 AD 生成', 'ok');
+    await refresh();
+    await load();
+  } catch (e) {
+    toast(e.message || '取消失败', 'err');
+  } finally {
+    pbcDetailBusy.value = false;
+  }
+}
 
 // ---------- 写操作（沿用既有授权/回退入口） ----------
 async function withWrite(label, fn) {
@@ -1234,16 +1341,126 @@ function onErResize() { nextTick(computeErEdges); }
         @click="backToOverview"
       >← 返回项目 AD</button>
       <span v-html="icon('layers')" />
-      <h3>PBC AD · {{ currentPBC.name || '本单元' }}</h3>
+      <h3>PBC AD · {{ currentPBC.name || (pbcDesign && pbcDesign.pbcName) || '本单元' }}</h3>
+      <span v-if="isMacroSkeleton" class="tag t-warn" data-testid="ad-pbc-macro-skeleton-tag">战略骨架 · 待生成详细 AD</span>
       <span class="spacer" />
-      <span class="tag" :class="source.tone" data-testid="ad-pbc-source">{{ source.text }}</span>
+      <button
+        v-if="!previewSource && view && !isMacroSkeleton && !readonly && pbcDesign && (pbcDesign.canGenerate || pbcDesign.canSkipPrd) && !pbcRunRunning"
+        type="button"
+        class="btn tiny"
+        :disabled="pbcDetailBusy"
+        title="按当前最新 PRD / AT / 原型重新执行 C–F 生成 PBC 详细 AD"
+        data-testid="pbc-ad-regenerate-btn"
+        @click="startPbcDetailDesign({ forceRegenerate: true })"
+      >按最新 PRD/AT 重算</button>
+      <span v-if="view" class="tag" :class="source.tone" data-testid="ad-pbc-source">{{ source.text }}</span>
       <span class="small muted" data-testid="ad-pbc-version">{{ view ? 'AD ' + view.version : '' }}</span>
+    </div>
+
+    <!-- 上游 PRD / AT 漂移防脑裂提示条（#IL5UIB） -->
+    <div v-if="!previewSource && driftBanner.stale" class="pbc-drift-bar" data-testid="pbc-ad-upstream-drift">
+      <div class="pbc-drift-main">
+        <span class="tag t-warn">上游已更新</span>
+        <span class="small"><b>{{ driftBanner.headline }}</b></span>
+        <span class="small muted" data-testid="pbc-ad-drift-reasons">{{ driftBanner.reasons.join('；') }}</span>
+      </div>
+      <button
+        type="button"
+        class="btn small primary"
+        :disabled="pbcDetailBusy || pbcRunRunning || readonly"
+        data-testid="pbc-ad-regenerate-drift"
+        @click="startPbcDetailDesign({ forceRegenerate: true })"
+      >{{ pbcRunRunning ? '重新生成中…' : '按最新 PRD / AT 重新生成 PBC 详细 AD' }}</button>
+    </div>
+
+    <!-- 两段式 AD 阶段二入口：上游输入就绪状态条 + 生成 PBC 详细 AD + C→D1→D2→E→F 进度（#IL5UIB） -->
+    <div v-if="showPbcStage2Card" class="pbc-stage2-card" data-testid="pbc-ad-two-stage">
+      <div class="pbc-stage2-head">
+        <div>
+          <b class="small">
+            <template v-if="pbcRunRunning">正在生成 PBC 详细 AD（C → D1 → D2 → E → F）</template>
+            <template v-else-if="isMacroSkeleton">当前为项目宏观 AD 绑定的战略骨架 · 待生成 PBC 详细 AD</template>
+            <template v-else>阶段二 · 基于本 PBC 的 PRD / AT 生成详细 AD</template>
+          </b>
+          <div class="small muted" style="margin-top: 2px">
+            消费项目宏观 AD 边界与本 PBC 最新 PRD / AT（及可选原型），仅在本 PBC 边界内推导领域聚合、物理表、南北/东西向接口、事件时序与 ADR。
+          </div>
+        </div>
+        <div class="row wrap" style="gap: 6px; align-items: center">
+          <button
+            v-if="pbcDesign.canResume"
+            type="button"
+            class="btn small primary"
+            :disabled="pbcDetailBusy"
+            data-testid="pbc-ad-resume-detail"
+            @click="startPbcDetailDesign({ resume: true })"
+          >从阶段 {{ pbcDesign.resumeStage }} 继续</button>
+          <button
+            v-if="!pbcRunRunning"
+            type="button"
+            class="btn small primary"
+            :disabled="!canTriggerPbcDetail"
+            :title="!canTriggerPbcDetail ? (pbcDesign.blockedReason || '请先补齐上游输入') : '基于本 PBC 的 PRD / AT 触发阶段 C–F 详细设计'"
+            data-testid="pbc-ad-generate-detail"
+            @click="startPbcDetailDesign({})"
+          >{{ pbcDetailBusy ? '发起中…' : '基于 PRD / AT 生成 PBC 详细 AD' }}</button>
+          <button
+            v-if="pbcDesign.canCancel"
+            type="button"
+            class="btn small"
+            :disabled="pbcDetailBusy"
+            data-testid="pbc-ad-cancel-detail"
+            @click="cancelPbcDetailDesign"
+          >取消生成</button>
+        </div>
+      </div>
+
+      <div class="pbc-stage2-inputs" data-testid="pbc-ad-inputs">
+        <span
+          v-for="chip in pbcInputChips"
+          :key="'in-' + chip.key"
+          class="pbc-input-chip"
+          :title="chip.detail"
+          :data-testid="'pbc-ad-input-' + chip.key"
+        >
+          <span class="small muted">{{ chip.label }}</span>
+          <span class="tag" :class="chip.tone">{{ chip.stateText }}</span>
+        </span>
+        <template v-if="pbcDesign.needsPrd && !pbcRunRunning">
+          <button type="button" class="btn tiny" data-testid="pbc-ad-go-prd" @click="goToPrdTab">去 PRD 页编写 / 导入</button>
+          <label class="pbc-skip-prd small muted">
+            <input v-model="allowSkipPrd" type="checkbox" data-testid="pbc-ad-skip-prd" />
+            <span>跳过 PRD 快速生成</span>
+          </label>
+        </template>
+      </div>
+
+      <div v-if="pbcDesign.blockedReason && !canTriggerPbcDetail && !pbcRunRunning" class="small muted" style="margin-top: 4px" data-testid="pbc-ad-blocked-reason">
+        {{ pbcDesign.blockedReason }}
+      </div>
+
+      <div v-if="pbcRun && pbcRun.status !== 'not_started'" class="pbc-stage2-progress" data-testid="pbc-ad-stage-progress">
+        <span
+          v-for="st in pbcStageSteps"
+          :key="'pstep-' + st.key"
+          class="pbc-stage-pill"
+          :class="'st-' + st.state"
+          :data-stage="st.key"
+          :data-state="st.state"
+        >
+          <span class="pbc-stage-dot" />
+          <span>{{ st.label }}</span>
+        </span>
+      </div>
+      <div v-if="pbcRun && pbcRun.errorSummary && pbcRun.status !== 'done'" class="small ad-warn" style="margin-top: 6px" data-testid="pbc-ad-run-error">
+        <b>生成阻塞：</b>{{ pbcRun.errorSummary }}
+      </div>
     </div>
 
     <div v-if="view && (view.candidate || view.source === 'design_draft')" class="small ad-candidate-note" data-testid="ad-pbc-candidate-note">
       候选 PBC · 设计草案（只读）：来自完成的设计快照；尚未绑定交付单元，绑定不会自动确认或授权。
     </div>
-    <div v-if="error" class="small ad-warn" data-testid="ad-pbc-error">
+    <div v-if="error && !showPbcStage2Card" class="small ad-warn" data-testid="ad-pbc-error">
       判不了：{{ error }}
     </div>
     <template v-else-if="view">
@@ -3017,6 +3234,104 @@ function onErResize() { nextTick(computeErEdges); }
   background: var(--ad-wash, var(--bg-inset)); flex: 0 0 auto;
 }
 .dm-process-fallback { font-size: 11.5px; line-height: 1.45; }
+
+/* 两段式 AD：上游漂移提示条 + PBC 阶段二就绪/进度卡片（#IL5UIB） */
+.pbc-drift-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  border: 1px solid color-mix(in srgb, var(--warn, #d97706) 48%, var(--ad-line, var(--line-e)));
+  background: color-mix(in srgb, var(--warn, #d97706) 10%, var(--ad-paper, var(--bg-card)));
+  border-radius: 9px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+.pbc-drift-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 240px;
+}
+.pbc-stage2-card {
+  border: 1px solid color-mix(in srgb, var(--ad-blue, #236da8) 32%, var(--ad-line, var(--line-e)));
+  background: var(--ad-wash, var(--bg-inset));
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.pbc-stage2-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pbc-stage2-inputs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--ad-line, var(--line-e));
+}
+.pbc-input-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ad-line, var(--line-e));
+  background: var(--ad-paper, var(--bg-card));
+}
+.pbc-skip-prd {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.pbc-stage2-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.pbc-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ad-line, var(--line-e));
+  background: var(--ad-paper, var(--bg-card));
+  color: var(--ad-dim, var(--tx-7));
+}
+.pbc-stage-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.pbc-stage-pill.st-done {
+  color: var(--ok, #16a34a);
+  border-color: color-mix(in srgb, var(--ok, #16a34a) 40%, var(--ad-line, var(--line-e)));
+}
+.pbc-stage-pill.st-running {
+  color: var(--ad-blue, var(--info, #236da8));
+  border-color: color-mix(in srgb, var(--ad-blue, #236da8) 45%, var(--ad-line, var(--line-e)));
+  font-weight: 600;
+}
+.pbc-stage-pill.st-failed {
+  color: var(--err, #dc2626);
+  border-color: color-mix(in srgb, var(--err, #dc2626) 45%, var(--ad-line, var(--line-e)));
+  font-weight: 600;
+}
 
 .dm-obj-grid {
   display: grid;

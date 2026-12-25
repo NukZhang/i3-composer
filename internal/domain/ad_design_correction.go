@@ -55,18 +55,38 @@ func (e *ADStageModelFailure) Unwrap() error {
 	return e.Err
 }
 
+// ADPBCDesignContext 是两段式 AD 阶段二（pbc_detail）注入给 C–F 阶段的本 PBC 上游上下文（#IL5UIB）。
+type ADPBCDesignContext struct {
+	UnitID         string `json:"unitId,omitempty"`
+	UnitName       string `json:"unitName,omitempty"`
+	PBCID          string `json:"pbcId,omitempty"`
+	PBCName        string `json:"pbcName,omitempty"`
+	Responsibility string `json:"responsibility,omitempty"`
+	Boundary       string `json:"boundary,omitempty"`
+	MacroSummary   string `json:"macroSummary,omitempty"`
+	PRDVersion     string `json:"prdVersion,omitempty"`
+	PRDText        string `json:"prdText,omitempty"`
+	ATVersion      string `json:"atVersion,omitempty"`
+	ATText         string `json:"atText,omitempty"`
+	ProtoVersion   string `json:"protoVersion,omitempty"`
+	ProtoSummary   string `json:"protoSummary,omitempty"`
+}
+
 // ADStageInput 是模型一次阶段调用的输入：固定快照摘要 + 已有设计 + 本阶段要求。
 //
 // 不把整份 BRD 原文塞进每一阶段：A 阶段已经把业务事实结构化，后一阶段看事实；
-// 只有 A 阶段自己（确定性解析，不调模型）看原文。
+// 只有 A 阶段自己（确定性解析，不调模型）看原文。两段式阶段二通过 PBCContext 注入本 PBC
+// 的 PRD / AT / 原型摘要与宏观上下文边界。
 type ADStageInput struct {
-	Run     ADDesignRun
-	Stage   string
+	Run ADDesignRun
+	Stage string
 	// SubStage 为空表示常规整阶段调用；阶段 D 拆解模式下取 D1 或 D2。
 	SubStage string
 	BRDText  string
 	// Base 是已经完成的阶段产物（A 阶段的业务事实 + 此前各阶段的块）。
 	Base ADContract
+	// PBCContext 在 pbc_detail 模式下非空，承载本 PBC 的 PRD / AT / 原型摘要与宏观边界。
+	PBCContext *ADPBCDesignContext
 	// Issues 与 Targets 只在修正轮里有值：这是「只改这些」的边界。
 	Issues  []DesignIssue
 	Targets []string

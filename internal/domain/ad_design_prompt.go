@@ -57,8 +57,15 @@ func ADDesignPrompt(in ADStageInput) (system, user string, ok bool) {
 	fmt.Fprintf(&b, "设计规范版本：%s\n提示模板版本：%s\n目标设计 Schema：%s\n",
 		ADDesignSpecVersion, spec.PromptVersion, spec.OutputSchema)
 	if in.Run.RunID != "" {
-		fmt.Fprintf(&b, "运行：%s，范围：%s，BRD 版本：%s（摘要 %s）\n",
-			in.Run.RunID, in.Run.Scope, in.Run.BRDVersion, in.Run.BRDDigest)
+		modeNote := ""
+		if in.Run.Mode != "" {
+			modeNote = "，模式：" + in.Run.Mode
+		}
+		fmt.Fprintf(&b, "运行：%s，范围：%s%s，BRD 版本：%s（摘要 %s）\n",
+			in.Run.RunID, in.Run.Scope, modeNote, in.Run.BRDVersion, in.Run.BRDDigest)
+	}
+	if in.PBCContext != nil {
+		b.WriteString(adRenderPBCContextPrompt(in.Stage, subStage, in.PBCContext))
 	}
 	fmt.Fprintf(&b, "本阶段允许写的块：%s\n", string(allowJSON))
 	if len(spec.CarriedBlocks) > 0 {
@@ -136,7 +143,7 @@ func adDesignStageInstructionFor(stage, subStage string) string {
 			return `本子步骤任务（D1：基础设施与物理数据投影，只输出 components / datastores / middleware / deployments / tables / indexes / constraints / migrations）：
 1. 为每个 PBC 给出独立交付组件（components，必须写 ownerPbcId，按 PBC-001 → PBC-002 → … 顺序排列），遵循 GinCode 组件门禁：每个 PBC 优先 1–4 个独立交付组件（第 5 个复核、6–9 确认、严禁 ≥10 个）；前端端与用户入口放在 PBC 外部，接口/事件/表/中间件/副本不计入交付组件，独立发布的异步作业计为组件。
 2. 为每个 PBC 给出自有数据存储（datastores，ownerPbcId 必填）与部署单元（deployments，pbcId 与 componentIds 必填）；middleware 只写跨 PBC 共享或关键中间件（≤6 条，必须有主）。
-3. 物理表（tables）必须关联同 PBC 聚合（aggregateId 与 pbcId 必须同属同一 PBC）：为每个拥有聚合的 PBC 覆盖核心聚合主表（若全系统聚合总数 > 16，每个 PBC 聚焦 2–4 张核心聚合主表、全系统表总数控制在 ≤20 张以保持紧凑精炼，同时确保每个拥有聚合的 PBC 至少 1 张表）；每张表 4–6 列（主键 id、tenant_id、同 PBC 父表外键列 <父表>_id、业务键与状态列）。
+3. 物理表（tables）必须关联同 PBC 聚合（aggregateId 与 pbcId 必须同属同一 PBC），每张表同时填写表中文业务名称 cnName（如「设备台账」「巡检工单」）：为每个拥有聚合的 PBC 覆盖核心聚合主表（若全系统聚合总数 > 16，每个 PBC 聚焦 2–4 张核心聚合主表、全系统表总数控制在 ≤20 张以保持紧凑精炼，同时确保每个拥有聚合的 PBC 至少 1 张表）；每张表 4–6 列（主键 id、tenant_id、同 PBC 父表外键列 <父表>_id、业务键与状态列）。
 4. 表内 constraints 写主键 + 同 PBC 所有 <父表>_id 关联列对应的 kind="foreign_key" 外键约束（必须写全 name="fk_<源表>__<目标表>"、columns、refTable、refColumns=["id"]、cardinality 如 1:1 / N:1 / 1:N，避免触发 TABLE_FK_MISSING）；表内 indexes 每表 1 条高频索引；顶层 indexes/constraints 留空 []；migrations 覆盖全部表（每表 1 条）。跨 PBC 严禁外键。
 5. 输出必须是紧凑单个 JSON 对象（目标 ≤18,000 字符），不写 meta/provenance/source 等可选元数据，不要输出 apis/events/sequences（留给 D2）。`
 		case ADDesignStageD2:
@@ -250,4 +257,66 @@ func adDesignStageInstruction(stage string) string {
 4. 不重画已完成的边界与契约；不新增 PBC、聚合、表或接口。`
 	}
 	return ""
+}
+
+// adRenderPBCContextPrompt 为阶段二（pbc_detail）渲染本 PBC 专属上游上下文（宏观边界 + PRD + AT + 原型摘要）。
+// 严格限定字符预算防止撑爆模型上下文，同时按阶段强调本阶段应重点吸收的材料。
+func adRenderPBCContextPrompt(stage, subStage string, pctx *ADPBCDesignContext) string {
+	if pctx == nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n【PBC 级详细设计作用域与上游材料（两段式 AD 阶段二）】\n")
+	fmt.Fprintf(&b, "目标 PBC：%s《%s》（交付单元：%s / %s）\n",
+		strings.TrimSpace(pctx.PBCID), strings.TrimSpace(pctx.PBCName),
+		strings.TrimSpace(pctx.UnitID), strings.TrimSpace(pctx.UnitName))
+	if strings.TrimSpace(pctx.Responsibility) != "" {
+		fmt.Fprintf(&b, "PBC 职责：%s\n", strings.TrimSpace(pctx.Responsibility))
+	}
+	if strings.TrimSpace(pctx.Boundary) != "" {
+		fmt.Fprintf(&b, "PBC 边界：%s\n", strings.TrimSpace(pctx.Boundary))
+	}
+	b.WriteString("单 PBC 详细设计硬性边界：\n")
+	b.WriteString("- 本次仅针对上述目标 PBC 推导阶段 C–F，严禁改写或新增其他 PBC；所有聚合/组件/物理表/接口/事件必须归属该目标 PBC。\n")
+	b.WriteString("- 快照中的 `pbcs` 仅保留目标 PBC；`apis.consumers` / `apiSpecs.consumerPbcIds` / `events.consumers` / `eventSpecs.consumerPbcIds` / 时序 `from`/`to` 只能使用快照里已登记的 ID（本 PBC、本 PBC 组件、`actors` 中的角色或外部系统），不要引用快照 `pbcs` 之外的其他 `PBC-xxx` ID 以免触发 REF_TARGET_MISSING。\n")
+	if strings.TrimSpace(pctx.MacroSummary) != "" {
+		fmt.Fprintf(&b, "\n项目宏观 AD 战略边界与同项目其他 PBC 概览（用于保持全局概念与边界一致，不要把其他 PBC 的职责画进本 PBC）：\n%s\n",
+			adTruncatePromptRunes(pctx.MacroSummary, 4000))
+	}
+	if strings.TrimSpace(pctx.PRDText) != "" {
+		fmt.Fprintf(&b, "\n本 PBC 最新 PRD 正文（版本 %s，详细聚合/字段/物理表/南北向接口与业务规则的核心真相源）：\n%s\n",
+			strings.TrimSpace(pctx.PRDVersion), adTruncatePromptRunes(pctx.PRDText, 18000))
+	} else {
+		b.WriteString("\n提示：本 PBC 本次以「跳过 PRD 快速生成」发起，请严格依据项目 BRD 事实与项目宏观 AD 边界推导，缺失细节记录在 openQuestions 中。\n")
+	}
+	if strings.TrimSpace(pctx.ATText) != "" {
+		atHint := "请确保接口、错误码、状态迁移与边界规则能完整支撑下列 AT 场景"
+		if stage == ADDesignStageE {
+			atHint = "阶段 E 必须精准吸收并覆盖下列已导入的 AT 验收场景（给出对应 useCases、acceptanceScenarios 与 traceLinks）"
+		}
+		fmt.Fprintf(&b, "\n本 PBC 最新 AT 验收场景（版本 %s；%s）：\n%s\n",
+			strings.TrimSpace(pctx.ATVersion), atHint, adTruncatePromptRunes(pctx.ATText, 12000))
+	}
+	if strings.TrimSpace(pctx.ProtoSummary) != "" {
+		protoHint := "供对齐界面展示字段、列表查询与表单操作"
+		if stage == ADDesignStageD && (subStage == "" || subStage == ADDesignStageD2) {
+			protoHint = "阶段 D2 请产出与该原型页面、表单、列表筛选项和按钮操作严格贴合的南北向 API 与请求/响应 DTO"
+		}
+		fmt.Fprintf(&b, "\n本 PBC 原型结构摘要（版本 %s；%s）：\n%s\n",
+			strings.TrimSpace(pctx.ProtoVersion), protoHint, adTruncatePromptRunes(pctx.ProtoSummary, 4000))
+	}
+	b.WriteString("【PBC 上游材料结束】\n")
+	return b.String()
+}
+
+func adTruncatePromptRunes(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	if maxRunes <= 0 {
+		return s
+	}
+	rs := []rune(s)
+	if len(rs) <= maxRunes {
+		return s
+	}
+	return strings.TrimSpace(string(rs[:maxRunes])) + "\n…（已按上下文预算截断）"
 }

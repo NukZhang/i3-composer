@@ -206,7 +206,7 @@ func TestADOverviewNotStartedAndBlockedRunVisible(t *testing.T) {
 		t.Fatalf("阻塞时应按服务端结论提供从 B 继续：%v", acts)
 	}
 
-	// BRD 变更（新版本）：提示重新校验，禁止直接续跑旧运行。
+	// BRD 变更（新版本未确认）：提示重新校验，禁止直接续跑旧运行，且在未确认新 BRD 前禁止直接发起。
 	brdText2(t, h, proj, "# 需求\n\n## 业务需求\n\n- 客户提交申请并上传材料\n")
 	resp, out = h.do(t, http.MethodGet, "/api/projects/"+proj+"/ad-overview", nil, RolePA)
 	if resp.StatusCode != http.StatusOK {
@@ -217,8 +217,18 @@ func TestADOverviewNotStartedAndBlockedRunVisible(t *testing.T) {
 		t.Fatalf("BRD 变更应提示重新校验：%v", dr)
 	}
 	acts = out["actions"].(map[string]any)
+	if acts["canResume"] != false || acts["canStart"] != false {
+		t.Fatalf("新 BRD 未确认前应禁止续跑旧运行且禁止直接发起：%v", acts)
+	}
+	// 确认新版本 BRD 后，允许按新版本发起。
+	aiDraftConfirmedBRD(t, h, proj, "# 需求\n\n## 业务需求\n\n- 客户提交申请并上传材料\n")
+	resp, out = h.do(t, http.MethodGet, "/api/projects/"+proj+"/ad-overview", nil, RolePA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("overview after confirm：%d %v", resp.StatusCode, out)
+	}
+	acts = out["actions"].(map[string]any)
 	if acts["canResume"] != false || acts["canStart"] != true {
-		t.Fatalf("BRD 变更后应禁止续跑旧运行、允许按新版本发起：%v", acts)
+		t.Fatalf("新 BRD 确认后应禁止续跑旧运行、允许按新版本发起：%v", acts)
 	}
 	if _, ok := out["runs"].([]any); !ok {
 		t.Fatalf("response 应提供 runs 摘要：%v", out)

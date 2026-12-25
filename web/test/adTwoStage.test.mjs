@@ -1,0 +1,127 @@
+// 两段式 AD 流程展示层与交互逻辑单测（Gitee #IL5UIB）。
+// 运行：node --test web/test/adTwoStage.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {
+  candidateBindText,
+  designRunDetailRows,
+  designRunModeMeta,
+  designRunStartBody,
+  pbcDesignInputChips,
+  pbcDesignStageSteps,
+  pbcDetailStartBody,
+  upstreamDriftBanner,
+} from '../src/adWorkbench.js';
+
+test('designRunModeMeta 与 designRunStartBody 支持 macro / full / pbc_detail 模式', () => {
+  assert.equal(designRunModeMeta({ mode: 'macro' }).shortLabel, '宏观战略 A–B');
+  assert.equal(designRunModeMeta({ mode: 'full' }).shortLabel, '全量 A–F');
+  assert.equal(designRunModeMeta({ mode: 'pbc_detail' }).shortLabel, 'PBC 详细 C–F');
+  assert.equal(designRunModeMeta(null).mode, '');
+
+  assert.deepEqual(
+    designRunStartBody({ currentBrdVersion: 'v0.1' }, { startBrdVersion: 'v0.1' }, { mode: 'macro' }),
+    { brdVersion: 'v0.1', scope: 'system', mode: 'macro' },
+  );
+  assert.deepEqual(
+    designRunStartBody({ currentBrdVersion: 'v0.1' }, { startBrdVersion: 'v0.1' }, { mode: 'full' }),
+    { brdVersion: 'v0.1', scope: 'system', mode: 'full' },
+  );
+  assert.deepEqual(
+    designRunStartBody(
+      { brdVersion: 'v0.1', scope: 'system', mode: 'macro', stage: 'B' },
+      { canResume: true, resumeStage: 'B' },
+      { resume: true },
+    ),
+    { brdVersion: 'v0.1', scope: 'system', resumeFrom: 'B', mode: 'macro' },
+  );
+
+  const rows = designRunDetailRows({ status: 'done', statusText: '完成', mode: 'macro', modeLabel: '项目宏观 AD（A–B 拆解 PBC）' });
+  const map = Object.fromEntries(rows.map((r) => [r.label, r.value]));
+  assert.equal(map['设计模式'], '项目宏观 AD（A–B 拆解 PBC）');
+});
+
+test('candidateBindText 区分宏观战略骨架绑定与全量草稿绑定', () => {
+  const macroText = candidateBindText({ unitName: '空间域', isMacroSkeleton: true, stageScope: 'macro_skeleton' });
+  assert.match(macroText, /战略骨架/);
+  assert.match(macroText, /空间域/);
+  assert.match(macroText, /PRD \/ AT/);
+});
+
+test('pbcDesignInputChips 准确展示上游宏观 AD / PRD / AT / 原型就绪状态', () => {
+  const chips = pbcDesignInputChips({
+    inputs: {
+      macroAd: { ready: true, version: 'adrun-m1', label: '项目宏观 AD', optional: true },
+      prd: { ready: false, label: '本 PBC PRD', optional: false },
+      at: { ready: true, version: '1.0.2', label: '本 PBC AT', optional: true },
+      proto: { ready: false, label: '本 PBC 原型', optional: true },
+    },
+  });
+  assert.equal(chips.length, 4);
+  const byKey = Object.fromEntries(chips.map((c) => [c.key, c]));
+  assert.equal(byKey.macroAd.tone, 't-ok');
+  assert.equal(byKey.prd.tone, 't-warn');
+  assert.equal(byKey.prd.stateText, '待补');
+  assert.equal(byKey.at.tone, 't-ok');
+  assert.equal(byKey.at.stateText, '✓ v1.0.2');
+  assert.equal(byKey.proto.tone, 't-gray');
+  assert.equal(byKey.proto.stateText, '可选');
+});
+
+test('pbcDesignStageSteps 与 pbcDetailStartBody 正确反映阶段进度与请求构造', () => {
+  const steps = pbcDesignStageSteps({
+    run: {
+      status: 'running',
+      stage: 'D',
+      stages: [{ stage: 'C', state: 'finished' }],
+    },
+  });
+  assert.equal(steps.length, 5);
+  assert.equal(steps[0].state, 'done');
+  assert.equal(steps[1].state, 'running');
+  assert.equal(steps[2].state, 'running');
+  assert.equal(steps[3].state, 'pending');
+  assert.equal(steps[4].state, 'pending');
+
+  const blockedSteps = pbcDesignStageSteps({
+    run: { status: 'blocked', stage: 'E', stages: [{ stage: 'C', state: 'finished' }, { stage: 'D', state: 'finished' }, { stage: 'E', state: 'failed' }] },
+  });
+  assert.equal(blockedSteps[3].state, 'failed');
+
+  assert.deepEqual(
+    pbcDetailStartBody({ unitId: 'pbc-space', canResume: false }, { allowSkipPrd: true }),
+    { scope: 'pbc:pbc-space', mode: 'pbc_detail', allowSkipPrd: true },
+  );
+  assert.deepEqual(
+    pbcDetailStartBody({ unitId: 'pbc-space', canResume: true, resumeStage: 'D', run: { brdVersion: 'v0.1' } }, { resume: true }),
+    { scope: 'pbc:pbc-space', mode: 'pbc_detail', resumeFrom: 'D', brdVersion: 'v0.1' },
+  );
+});
+
+test('upstreamDriftBanner 正确展示上游 PRD / AT 漂移提示', () => {
+  assert.equal(upstreamDriftBanner(null).stale, false);
+  assert.equal(upstreamDriftBanner({ stale: false }).stale, false);
+  const b = upstreamDriftBanner({
+    stale: true,
+    reasons: ['PRD 已更新至 1.0.3（当前 AD 基于 1.0.1 生成）', 'AT 已更新至 1.0.2（当前 AD 基于 1.0.1 生成）'],
+  });
+  assert.equal(b.stale, true);
+  assert.match(b.headline, /上游 PRD \/ AT 已更新/);
+  assert.equal(b.reasons.length, 2);
+});
+
+test('ADWorkbenchView 与 PBCADPanel 包含两段式 AD 关键交互入口', () => {
+  const ovSrc = fs.readFileSync(new URL('../src/views/ADWorkbenchView.vue', import.meta.url), 'utf8');
+  assert.match(ovSrc, /ad-design-brd-unconfirmed/);
+  assert.match(ovSrc, /生成项目宏观 AD（拆解 PBC）/);
+  assert.match(ovSrc, /ad-design-run-start-full/);
+  assert.match(ovSrc, /ad-macro-next-step/);
+
+  const pbcSrc = fs.readFileSync(new URL('../src/components/PBCADPanel.vue', import.meta.url), 'utf8');
+  assert.match(pbcSrc, /pbc-ad-upstream-drift/);
+  assert.match(pbcSrc, /pbc-ad-two-stage/);
+  assert.match(pbcSrc, /pbc-ad-inputs/);
+  assert.match(pbcSrc, /基于 PRD \/ AT 生成 PBC 详细 AD/);
+  assert.match(pbcSrc, /pbc-ad-stage-progress/);
+});
