@@ -100,39 +100,73 @@ func TestDetectADUpstreamDrift(t *testing.T) {
 }
 
 func TestBuildPBCProtoSummaryFromHTML(t *testing.T) {
-	raw := []byte(`<!doctype html><html><head><title>设备台账工作台</title></head><body>
+	raw := []byte(`<!doctype html><html><head><title>设备台账工作台</title>
+		<style>.hidden { color: red; } /* style-noise-marker */</style>
+		<script>console.log("script-noise-marker");</script>
+	</head><body>
+		<nav><a class="nav-item">台账总览</a><button role="tab">巡检记录</button></nav>
 		<h1>设备台账</h1><h2>筛选条件</h2>
-		<form><label>设备编号</label><input placeholder="输入编码" /><button>新增设备</button><button>导出</button></form>
-		<table><thead><tr><th>编码</th><th>状态</th><th>所属空间</th></tr></thead></table>
+		<form>
+			<input type="search" placeholder="搜索设备编号或名称" />
+			<select aria-label="运行状态"><option>运行中</option><option>维修中</option><option>已报废</option></select>
+			<label>设备编号</label><input placeholder="输入编码" />
+			<button>新增设备</button><button>批量导出</button>
+		</form>
+		<table><thead><tr><th>编码</th><th>状态</th><th>所属空间</th></tr></thead>
+		<tbody><tr><td>DEV-01</td><td><span class="status-badge">正常待检</span></td><td>A栋3层</td></tr></tbody></table>
 	</body></html>`)
-	sum := BuildPBCProtoSummaryFromHTML("device-list.html", raw, 1000)
-	for _, want := range []string{"device-list.html", "设备台账工作台", "设备台账", "编码", "状态", "新增设备", "设备编号"} {
+	sum := BuildPBCProtoSummaryFromHTML("device-list.html", raw, 2000)
+	for _, want := range []string{
+		"device-list.html", "设备台账工作台",
+		"导航与页签", "台账总览", "巡检记录",
+		"表格列/展示字段", "编码", "所属空间",
+		"表单字段与输入项", "设备编号",
+		"筛选条件与选项", "搜索设备编号或名称", "运行状态(运行中/维修中/已报废)",
+		"状态标签", "正常待检",
+		"主要操作按钮", "新增设备", "批量导出",
+	} {
 		if !strings.Contains(sum, want) {
 			t.Fatalf("原型摘要应提取 %q，实得：\n%s", want, sum)
+		}
+	}
+	for _, noise := range []string{"script-noise-marker", "style-noise-marker"} {
+		if strings.Contains(sum, noise) {
+			t.Fatalf("原型摘要必须剥离 script/style 噪音 %q：\n%s", noise, sum)
 		}
 	}
 }
 
 func TestADDesignPromptInjectsPBCContext(t *testing.T) {
-	_, user, ok := ADDesignPrompt(ADStageInput{
-		Run:   ADDesignRun{RunID: "adrun-pbc1", Scope: "pbc:unit-space", Mode: ADDesignModePBCDetail, BRDVersion: "0.1"},
-		Stage: ADDesignStageD, SubStage: ADDesignStageD2,
-		Base: StampADSchemaVersion(ADContract{PBCs: []ADPBC{{ID: "PBC-001", Name: "空间域"}}}),
-		PBCContext: &ADPBCDesignContext{
-			UnitID: "unit-space", UnitName: "空间域", PBCID: "PBC-001", PBCName: "空间域",
-			Responsibility: "管理园区楼宇房间",
-			MacroSummary:   "- 兄弟 PBC PBC-002《工单域》：工单调度",
-			PRDVersion:     "1.0.2", PRDText: "# 空间域 PRD\n支持楼宇与房间分级查询",
-			ATVersion:      "1.0.1", ATText: "Given 已有楼宇 When 创建房间 Then 成功返回房间ID",
-			ProtoVersion:   "1.0.1", ProtoSummary: "原型文件：space.html\n- 按钮：新建楼宇",
-		},
-	})
-	if !ok {
-		t.Fatal("阶段 D2 应产出提示词")
+	pctx := &ADPBCDesignContext{
+		UnitID: "unit-space", UnitName: "空间域", PBCID: "PBC-001", PBCName: "空间域",
+		Responsibility: "管理园区楼宇房间",
+		MacroSummary:   "- 兄弟 PBC PBC-002《工单域》：工单调度",
+		PRDVersion:     "1.0.2", PRDText: "# 空间域 PRD\n支持楼宇与房间分级查询",
+		ATVersion:      "1.0.1", ATText: "Given 已有楼宇 When 创建房间 Then 成功返回房间ID",
+		ProtoVersion:   "1.0.1", ProtoSummary: "原型文件：space.html\n- 状态标签：启用、停用\n- 主要操作按钮：新建楼宇",
 	}
-	for _, want := range []string{"PBC-001", "PBC-002", "空间域 PRD", "Given 已有楼宇", "新建楼宇", "南北向 API"} {
-		if !strings.Contains(user, want) {
-			t.Fatalf("提示词应注入 %q，实际：\n%s", want, user)
+	base := StampADSchemaVersion(ADContract{PBCs: []ADPBC{{ID: "PBC-001", Name: "空间域"}}})
+	run := ADDesignRun{RunID: "adrun-pbc1", Scope: "pbc:unit-space", Mode: ADDesignModePBCDetail, BRDVersion: "0.1"}
+
+	checks := []struct {
+		stage, sub, wantHint string
+	}{
+		{ADDesignStageC, "", "聚合命令（commands）"},
+		{ADDesignStageD, ADDesignStageD1, "核对物理表字段（columns）"},
+		{ADDesignStageD, ADDesignStageD2, "一一对应的南北向 API"},
+		{ADDesignStageE, "", "对齐用例（useCases）与验收场景"},
+	}
+	for _, tc := range checks {
+		_, user, ok := ADDesignPrompt(ADStageInput{
+			Run: run, Stage: tc.stage, SubStage: tc.sub, Base: base, PBCContext: pctx,
+		})
+		if !ok {
+			t.Fatalf("阶段 %s/%s 应产出提示词", tc.stage, tc.sub)
+		}
+		for _, want := range []string{"PBC-001", "PBC-002", "空间域 PRD", "Given 已有楼宇", "新建楼宇", "启用、停用", tc.wantHint} {
+			if !strings.Contains(user, want) {
+				t.Fatalf("阶段 %s/%s 提示词应注入 %q，实际：\n%s", tc.stage, tc.sub, want, user)
+			}
 		}
 	}
 }

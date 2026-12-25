@@ -111,11 +111,13 @@ func (a *Activities) loadPBCDesignContext(
 	// 2) AT 输入（可选强吸收）。
 	atVer, hasAT := pickPreferredArtifactDoc(uv.Versions[domain.AT])
 
-	// 3) 原型输入（可选吸收）。
+	// 3) 原型输入（可选吸收，与 BFF 口径保持一致）。
 	protoVersion := ""
 	protoDigest := ""
+	var deliveryProtoSeq int
 	if pv, ok := domain.LatestVersion(uv.Versions, domain.Proto); ok {
 		protoVersion = pv.V
+		deliveryProtoSeq = pv.PrototypeImportSeq
 		if pv.MD != "" {
 			protoDigest = domain.ADBRDDigest(pv.MD)
 		}
@@ -124,6 +126,8 @@ func (a *Activities) loadPBCDesignContext(
 		lastImp := uv.ProtoImports[len(uv.ProtoImports)-1]
 		if protoVersion == "" {
 			protoVersion = fmt.Sprintf("import#%d", lastImp.Seq)
+		} else if lastImp.Seq > 0 && lastImp.Seq != deliveryProtoSeq {
+			protoVersion = fmt.Sprintf("%s+import#%d", protoVersion, lastImp.Seq)
 		}
 		if lastImp.Digest != "" {
 			protoDigest = lastImp.Digest
@@ -378,7 +382,11 @@ func fallbackProtoSummary(uv *store.View) string {
 	if len(uv.ProtoImports) > 0 {
 		b.WriteString("已导入原型文件：\n")
 		for _, imp := range uv.ProtoImports {
-			fmt.Fprintf(&b, "- %s（%s，seq=%d）\n", imp.FileName, imp.MediaType, imp.Seq)
+			extra := imp.MediaType
+			if imp.Width > 0 && imp.Height > 0 {
+				extra += fmt.Sprintf(" · %dx%d", imp.Width, imp.Height)
+			}
+			fmt.Fprintf(&b, "- %s（%s，seq=%d）\n", imp.FileName, extra, imp.Seq)
 		}
 	}
 	if pv, ok := domain.LatestVersion(uv.Versions, domain.Proto); ok && strings.TrimSpace(pv.MD) != "" {
@@ -388,6 +396,15 @@ func fallbackProtoSummary(uv *store.View) string {
 			rs = rs[:1500]
 		}
 		b.WriteString(string(rs))
+		b.WriteString("\n")
+	}
+	if len(uv.Annos) > 0 {
+		b.WriteString("原型评审批注：\n")
+		for _, a := range uv.Annos {
+			if txt := strings.TrimSpace(a.Text); txt != "" {
+				fmt.Fprintf(&b, "- %s\n", txt)
+			}
+		}
 	}
 	return strings.TrimSpace(b.String())
 }

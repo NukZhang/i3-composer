@@ -298,12 +298,24 @@ func adRenderPBCContextPrompt(stage, subStage string, pctx *ADPBCDesignContext) 
 			strings.TrimSpace(pctx.ATVersion), atHint, adTruncatePromptRunes(pctx.ATText, 12000))
 	}
 	if strings.TrimSpace(pctx.ProtoSummary) != "" {
-		protoHint := "供对齐界面展示字段、列表查询与表单操作"
-		if stage == ADDesignStageD && (subStage == "" || subStage == ADDesignStageD2) {
-			protoHint = "阶段 D2 请产出与该原型页面、表单、列表筛选项和按钮操作严格贴合的南北向 API 与请求/响应 DTO"
+		protoHint := "请参考下方原型设计的页面交互、表单字段、状态标签与操作按钮"
+		switch stage {
+		case ADDesignStageC:
+			protoHint = "阶段 C 请结合原型中的角色操作按钮、状态标签与交互流程，对齐聚合命令（commands）、状态迁移（stateMachine）与实体核心属性"
+		case ADDesignStageD:
+			switch subStage {
+			case ADDesignStageD1:
+				protoHint = "阶段 D1 请对照原型中的表单输入项、表格展示列与状态标签，核对物理表字段（columns）与状态列的完整性，避免漏掉界面必备字段"
+			case ADDesignStageD2:
+				protoHint = "阶段 D2 请产出与原型页面导航、查询筛选、分页列表、新增/编辑表单、状态流转按钮及操作端点严格一一对应的南北向 API 与请求/响应 DTO"
+			default:
+				protoHint = "阶段 D 请同时对照原型表单与表格列核对物理表字段完整性，并产出与原型查询筛选、分页列表、表单提交及状态流转按钮一一对应的南北向 API 与 DTO"
+			}
+		case ADDesignStageE:
+			protoHint = "阶段 E 请结合原型中的角色页面操作路径、表单校验与状态流转按钮，对齐用例（useCases）与验收场景（acceptanceScenarios）"
 		}
-		fmt.Fprintf(&b, "\n本 PBC 原型结构摘要（版本 %s；%s）：\n%s\n",
-			strings.TrimSpace(pctx.ProtoVersion), protoHint, adTruncatePromptRunes(pctx.ProtoSummary, 4000))
+		fmt.Fprintf(&b, "\n本 PBC 原型设计语义摘要（版本 %s；%s）：\n%s\n",
+			strings.TrimSpace(pctx.ProtoVersion), protoHint, adTruncatePromptRunes(pctx.ProtoSummary, 4500))
 	}
 	b.WriteString("【PBC 上游材料结束】\n")
 	return b.String()

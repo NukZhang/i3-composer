@@ -121,9 +121,12 @@ func (s *Server) collectPBCUpstreamSnapshot(
 		snap.PRD = pickLatestNonEmptyDoc(uv.Versions[domain.PRD])
 		snap.AT = pickLatestNonEmptyDoc(uv.Versions[domain.AT])
 
-		// 原型：优先取最新交付原型版本与最新导入文件；必要时解析 HTML 结构摘要。
+		// 原型：综合交付原型版本（Versions[Proto]）与评审导入原件（ProtoImports），
+		// 若有更新的导入原件则合并其序号与摘要，确保每次新上传原型都会被纳入参考并触发漂移检测。
+		var deliveryProtoSeq int
 		if pv, ok := domain.LatestVersion(uv.Versions, domain.Proto); ok {
 			snap.ProtoVersion = pv.V
+			deliveryProtoSeq = pv.PrototypeImportSeq
 			if strings.TrimSpace(pv.MD) != "" {
 				snap.ProtoDigest = domain.ADBRDDigest(pv.MD)
 			}
@@ -132,6 +135,8 @@ func (s *Server) collectPBCUpstreamSnapshot(
 			lastImp := uv.ProtoImports[len(uv.ProtoImports)-1]
 			if snap.ProtoVersion == "" {
 				snap.ProtoVersion = fmt.Sprintf("import#%d", lastImp.Seq)
+			} else if lastImp.Seq > 0 && lastImp.Seq != deliveryProtoSeq {
+				snap.ProtoVersion = fmt.Sprintf("%s+import#%d", snap.ProtoVersion, lastImp.Seq)
 			}
 			if lastImp.Digest != "" {
 				snap.ProtoDigest = lastImp.Digest
@@ -220,38 +225,83 @@ func (s *Server) collectPBCUpstreamSnapshot(
 	return snap, nil
 }
 
-// extractPrototypeSummary 从原件仓库读取 HTML 原型并抽取精简结构摘要；无仓库或非 HTML 时降级为文件名清单。
+// extractPrototypeSummary 从原件仓库深度提取 HTML 原型的页面标题/导航页签/表格列/表单字段/筛选/状态标签/按钮，
+// 同时汇总图片/PDF 原型元数据、原型文档说明与原型评审批注，并控制总体积防止撑爆模型上下文（#IL5UIB）。
 func (s *Server) extractPrototypeSummary(uv *store.View) string {
 	if uv == nil {
 		return ""
 	}
 	parts := []string{}
+	seenDigest := map[string]bool{}
 	if len(uv.ProtoImports) > 0 {
-		// 最多读取最近 3 个导入原型（最新优先），控制总摘要体积。
-		start := len(uv.ProtoImports) - 3
-		if start < 0 {
-			start = 0
-		}
-		for i := len(uv.ProtoImports) - 1; i >= start; i-- {
+		// 最多读取最近 3 个不同摘要的导入原型（最新优先），控制总摘要体积。
+		count := 0
+		for i := len(uv.ProtoImports) - 1; i >= 0 && count < 3; i-- {
 			imp := uv.ProtoImports[i]
+			if imp.Digest != "" && seenDigest[imp.Digest] {
+				continue
+			}
+			if imp.Digest != "" {
+				seenDigest[imp.Digest] = true
+			}
+			count++
 			if s.Pipe != nil && s.Pipe.Store != nil && imp.Digest != "" &&
 				(strings.Contains(strings.ToLower(imp.MediaType), "html") || strings.HasSuffix(strings.ToLower(imp.FileName), ".html")) {
 				if raw, err := s.Pipe.Store.Get(imp.Digest); err == nil && len(raw) > 0 {
-					parts = append(parts, domain.BuildPBCProtoSummaryFromHTML(imp.FileName, raw, 2400))
+					parts = append(parts, domain.BuildPBCProtoSummaryFromHTML(imp.FileName, raw, 2200))
 					continue
 				}
 			}
-			parts = append(parts, fmt.Sprintf("原型文件：%s（%s）", imp.FileName, imp.MediaType))
+			metaParts := []string{imp.MediaType}
+			if imp.Width > 0 && imp.Height > 0 {
+				metaParts = append(metaParts, fmt.Sprintf("%dx%d", imp.Width, imp.Height))
+			}
+			if imp.DeliveryVersion != "" {
+				metaParts = append(metaParts, "交付版 "+imp.DeliveryVersion)
+			}
+			parts = append(parts, fmt.Sprintf("原型文件：%s（%s，seq=%d）", imp.FileName, strings.Join(metaParts, " · "), imp.Seq))
 		}
 	}
-	if pv, ok := domain.LatestVersion(uv.Versions, domain.Proto); ok && strings.TrimSpace(pv.MD) != "" {
-		rs := []rune(strings.TrimSpace(pv.MD))
-		if len(rs) > 1200 {
-			rs = rs[:1200]
+	if pv, ok := domain.LatestVersion(uv.Versions, domain.Proto); ok {
+		if strings.TrimSpace(pv.Note) != "" && len(uv.ProtoImports) == 0 {
+			parts = append(parts, fmt.Sprintf("交付原型版本 %s：%s", pv.V, strings.TrimSpace(pv.Note)))
 		}
-		parts = append(parts, "原型文档说明："+string(rs))
+		if strings.TrimSpace(pv.MD) != "" {
+			rs := []rune(strings.TrimSpace(pv.MD))
+			if len(rs) > 1200 {
+				rs = rs[:1200]
+			}
+			parts = append(parts, "原型文档说明："+string(rs))
+		}
 	}
-	return strings.TrimSpace(strings.Join(parts, "\n\n"))
+	if len(uv.Annos) > 0 {
+		annoLines := []string{}
+		start := len(uv.Annos) - 12
+		if start < 0 {
+			start = 0
+		}
+		for i := start; i < len(uv.Annos); i++ {
+			a := uv.Annos[i]
+			txt := strings.TrimSpace(a.Text)
+			if txt == "" {
+				continue
+			}
+			route := ""
+			if a.Preview != nil && strings.TrimSpace(a.Preview.Route) != "" {
+				route = "[" + strings.TrimSpace(a.Preview.Route) + "] "
+			}
+			annoLines = append(annoLines, "- "+route+txt)
+		}
+		if len(annoLines) > 0 {
+			parts = append(parts, "原型评审批注：\n"+strings.Join(annoLines, "\n"))
+		}
+	}
+	joined := strings.TrimSpace(strings.Join(parts, "\n\n"))
+	rs := []rune(joined)
+	if len(rs) > 4500 {
+		return strings.TrimSpace(string(rs[:4500])) + "\n…（原型摘要已按上限截断）"
+	}
+	return joined
 }
 
 // adFindLatestPBCRun 查找目标交付单元最近一次 pbc_detail 运行记录。
@@ -354,9 +404,13 @@ func (s *Server) buildPBCDesignStatusAndDrift(r *http.Request, c reqCtx, unit st
 			Label:    "本 PBC 原型",
 			Detail: func() string {
 				if snap.ProtoVersion == "" {
-					return "可选"
+					return "未上传（可选；上传 HTML/图片原型后将在生成详细 AD 时自动提取界面字段与操作作为参考）"
 				}
-				return "已上传（" + snap.ProtoVersion + "）"
+				if uv != nil && len(uv.ProtoImports) > 0 {
+					last := uv.ProtoImports[len(uv.ProtoImports)-1]
+					return fmt.Sprintf("已纳入参考（%s · %s）", last.FileName, snap.ProtoVersion)
+				}
+				return "已纳入参考（" + snap.ProtoVersion + "）"
 			}(),
 		},
 	}

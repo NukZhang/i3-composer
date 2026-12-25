@@ -746,6 +746,9 @@ export function pbcDesignInputChips(pbcDesign) {
     if (key === 'macroAd' && ready) stateText = '✓ 已就绪';
     if (key === 'prd' && ready && item.version) stateText = `✓ v${item.version}`;
     if (key === 'at' && ready && item.version) stateText = `✓ v${item.version}`;
+    if (key === 'proto') {
+      stateText = ready ? (item.version ? `✓ ${item.version}（已纳入参考）` : '✓ 已纳入参考') : '未上传（可选）';
+    }
     const tone = ready ? 't-ok' : (isOpt ? 't-gray' : 't-warn');
     return {
       key,
@@ -808,9 +811,19 @@ export function upstreamDriftBanner(drift) {
     return { stale: false, headline: '', reasons: [] };
   }
   const reasons = listOf(drift.reasons).filter(Boolean);
+  const changed = [];
+  if (drift.prdStale) changed.push('PRD');
+  if (drift.atStale) changed.push('AT');
+  if (drift.protoStale) changed.push('原型');
+  if (drift.brdStale) changed.push('BRD');
+  if (drift.macroAdStale) changed.push('宏观 AD');
+  const label = changed.length ? changed.join(' / ') : 'PRD / AT';
+  const headline = drift.protoStale && !drift.prdStale && !drift.atStale
+    ? '上游原型已更新，当前详细 AD 可能与最新原型设计不一致，建议重新生成或复核'
+    : `上游 ${label} 已更新，当前详细 AD 可能与最新需求或原型不一致，建议重新生成或复核`;
   return {
     stale: true,
-    headline: '上游 PRD / AT 已更新，当前详细 AD 可能与最新需求不一致，建议重新生成或复核',
+    headline,
     reasons,
   };
 }
