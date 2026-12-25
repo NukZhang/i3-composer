@@ -124,18 +124,20 @@ func TestDesignPBCDetailInjectsPRDATProtoAndWritesUnitDraft(t *testing.T) {
 		}
 	}
 
-	// 4. 校验模型收到的上下文包含 PRD / AT / 原型摘要。
-	lastD, ok := m.last(domain.ADDesignStageD)
-	if !ok || lastD.PBCContext == nil {
-		t.Fatalf("阶段 D 应注入 PBCContext")
-	}
-	if !strings.Contains(lastD.PBCContext.PRDText, "验收域 PRD") ||
-		!strings.Contains(lastD.PBCContext.ATText, "AT-PBC-01") ||
-		!strings.Contains(lastD.PBCContext.ProtoSummary, "acceptance-workbench.html") {
-		t.Fatalf("PBCContext 应完整注入 PRD / AT / 原型摘要：%+v", lastD.PBCContext)
+	// 4. 校验模型 C / D / E 阶段收到的上下文均真实注入 PRD / AT / 原型摘要。
+	for _, st := range []string{domain.ADDesignStageC, domain.ADDesignStageD, domain.ADDesignStageE} {
+		got, ok := m.last(st)
+		if !ok || got.PBCContext == nil {
+			t.Fatalf("阶段 %s 应注入 PBCContext", st)
+		}
+		if !strings.Contains(got.PBCContext.PRDText, "验收域 PRD") ||
+			!strings.Contains(got.PBCContext.ATText, "AT-PBC-01") ||
+			!strings.Contains(got.PBCContext.ProtoSummary, "acceptance-workbench.html") {
+			t.Fatalf("阶段 %s PBCContext 应完整注入 PRD / AT / 原型摘要：%+v", st, got.PBCContext)
+		}
 	}
 
-	// 5. 校验完成后已自动写入单元 AD 草稿，并记录 SourceVersions 与包含 PRD + AT 的 DF 引用。
+	// 5. 校验完成后已自动写入单元 AD 草稿，并记录 SourceVersions（含 Proto）与包含 PRD + AT 的 DF 引用。
 	unitFacts, err := log.Load(ctx, unitID)
 	if err != nil {
 		t.Fatal(err)
@@ -152,8 +154,8 @@ func TestDesignPBCDetailInjectsPRDATProtoAndWritesUnitDraft(t *testing.T) {
 		t.Fatalf("StageScope 应为 pbc_detail，实得 %q", adVer.Structured.StageScope)
 	}
 	sv := adVer.Structured.SourceVersions
-	if sv == nil || sv.PRD != "1.0.2" || sv.AT != "1.0.1" || sv.MacroRunID != "adrun-macro-base" {
-		t.Fatalf("SourceVersions 应记录上游版本号：%+v", sv)
+	if sv == nil || sv.PRD != "1.0.2" || sv.AT != "1.0.1" || sv.MacroRunID != "adrun-macro-base" || sv.Proto == "" || sv.ProtoDigest != "sha256:proto1" {
+		t.Fatalf("SourceVersions 应记录上游 PRD/AT/Macro/Proto 版本号与摘要：%+v", sv)
 	}
 	hasPRDRef, hasATRef := false, false
 	for _, r := range adVer.DF {

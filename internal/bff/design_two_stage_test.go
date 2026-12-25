@@ -144,7 +144,12 @@ func TestTwoStageADFlowEndToEndBFF(t *testing.T) {
 		t.Fatalf("sourceVersions 应完整记录上游版本：%v", sv)
 	}
 
-	// 6. 写入阶段二详细 AD 草稿，并升级 PRD 到 1.0.2 -> 检出 upstreamDrift.stale=true。
+	// 6. 写入阶段二详细 AD 草稿（记录当前原型版本/摘要），验证仅上传新版原型也能触发 upstreamDrift.protoStale=true。
+	protoV1, _ := sv["proto"].(string)
+	protoD1, _ := sv["protoDigest"].(string)
+	if protoV1 == "" || protoD1 == "" {
+		t.Fatalf("上传 HTML 原型后 sourceVersions 应记录 proto 与 protoDigest：%v", sv)
+	}
 	detailAD := macroDesign
 	detailAD.StageScope = domain.ADStageScopePBCDetail
 	detailAD.SourceVersions = &domain.ADSourceVersions{
@@ -152,6 +157,7 @@ func TestTwoStageADFlowEndToEndBFF(t *testing.T) {
 		MacroRunID: macroRunID, MacroAD: macroRunID,
 		PRD: "1.0.1", PRDDigest: domain.ADBRDDigest("# 空间域 PRD v1\n支持园区/楼宇/房间三级台账"),
 		AT: "1.0.1", ATDigest: domain.ADBRDDigest("# 空间域 AT v1\nGiven 已建园区 When 创建楼宇 Then 返回楼宇ID"),
+		Proto: protoV1, ProtoDigest: protoD1,
 	}
 	detailAD.Aggregates = []domain.ADAggregate{{
 		ID: "AGG-001", Name: "空间节点", Root: "空间节点", PBCID: "PBC-001",
@@ -164,7 +170,18 @@ func TestTwoStageADFlowEndToEndBFF(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 升级 PRD 到 1.0.2。
+	// 先仅上传一版新 HTML 原型，验证原型更新立即触发 upstreamDrift.protoStale=true。
+	rec2 := uploadPrototypeFixture(t, h.srv.Config.Handler, "?pbc="+unitID, "space-page-v2.html",
+		[]byte(`<!doctype html><html><head><title>空间台账 v2</title></head><body><h1>楼宇与租户</h1><select aria-label="出租状态"><option>已租</option><option>空置</option></select><button>批量调价</button></body></html>`), RolePA)
+	if rec2.Code != http.StatusCreated {
+		t.Fatalf("上传新版原型应成功：%d %s", rec2.Code, rec2.Body.String())
+	}
+	viewProtoDrift := adDesignViewOf(t, h, unitID, RolePA)
+	pDrift := viewProtoDrift["upstreamDrift"].(map[string]any)
+	if pDrift["stale"] != true || pDrift["protoStale"] != true {
+		t.Fatalf("原型更新后必须检出 upstreamDrift.protoStale=true：%v", pDrift)
+	}
+	// 再升级 PRD 到 1.0.2，验证 PRD 与原型漂移同时被检出。
 	if _, err := h.st.Append(ctx, unitID, store.FactArtifactDrafted, "BA", domain.Version{
 		T: domain.PRD, V: "1.0.2", St: domain.StAccepted, Source: domain.SourceManual,
 		MD: "# 空间域 PRD v2\n新增房间租金面积字段与禁用校验",
@@ -174,21 +191,21 @@ func TestTwoStageADFlowEndToEndBFF(t *testing.T) {
 
 	viewAfter := adDesignViewOf(t, h, unitID, RolePA)
 	drift := viewAfter["upstreamDrift"].(map[string]any)
-	if drift["stale"] != true || drift["prdStale"] != true {
-		t.Fatalf("PRD 升级后 ad-design 必须检出 upstreamDrift：%v", drift)
+	if drift["stale"] != true || drift["prdStale"] != true || drift["protoStale"] != true {
+		t.Fatalf("PRD 与原型升级后 ad-design 必须同时检出 prdStale 与 protoStale：%v", drift)
 	}
 	// /api/state 也应同步下发 upstreamDrift 与 pbcDesign。
 	resp, stOut := h.do(t, http.MethodGet, "/api/state?pbc="+unitID, nil, RolePA)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("/api/state 失败：%d %v", resp.StatusCode, stOut)
 	}
-	if stDrift, _ := stOut["upstreamDrift"].(map[string]any); stDrift == nil || stDrift["stale"] != true {
-		t.Fatalf("/api/state 应返回 upstreamDrift.stale=true：%v", stOut["upstreamDrift"])
+	if stDrift, _ := stOut["upstreamDrift"].(map[string]any); stDrift == nil || stDrift["stale"] != true || stDrift["protoStale"] != true {
+		t.Fatalf("/api/state 应返回 upstreamDrift.stale=true 与 protoStale=true：%v", stOut["upstreamDrift"])
 	}
-	// 再次发起 pbc_detail 应因 PRD 更新自动拿到新 runId 并受理（不撞旧运行）。
+	// 再次发起 pbc_detail 应因 PRD/原型更新自动拿到新 runId 并受理（不撞旧运行）。
 	resp, pbcOut2 := h.do(t, http.MethodPost, "/api/projects/"+proj+"/design/runs",
 		map[string]any{"scope": "pbc:" + unitID}, RolePA)
 	if resp.StatusCode != http.StatusAccepted || pbcOut2["runId"] == pbcOut["runId"] {
-		t.Fatalf("PRD 更新后重算详细 AD 应分配新 runId 并受理：%d %v", resp.StatusCode, pbcOut2)
+		t.Fatalf("PRD/原型更新后重算详细 AD 应分配新 runId 并受理：%d %v", resp.StatusCode, pbcOut2)
 	}
 }

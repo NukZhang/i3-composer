@@ -1352,7 +1352,7 @@ function onErResize() { nextTick(computeErEdges); }
         title="按当前最新 PRD / AT / 原型重新执行 C–F 生成 PBC 详细 AD"
         data-testid="pbc-ad-regenerate-btn"
         @click="startPbcDetailDesign({ forceRegenerate: true })"
-      >按最新 PRD/AT 重算</button>
+      >按最新 PRD/AT/原型重算</button>
       <span v-if="view" class="tag" :class="source.tone" data-testid="ad-pbc-source">{{ source.text }}</span>
       <span class="small muted" data-testid="ad-pbc-version">{{ view ? 'AD ' + view.version : '' }}</span>
     </div>
@@ -1370,7 +1370,7 @@ function onErResize() { nextTick(computeErEdges); }
         :disabled="pbcDetailBusy || pbcRunRunning || readonly"
         data-testid="pbc-ad-regenerate-drift"
         @click="startPbcDetailDesign({ forceRegenerate: true })"
-      >{{ pbcRunRunning ? '重新生成中…' : '按最新 PRD / AT 重新生成 PBC 详细 AD' }}</button>
+      >{{ pbcRunRunning ? '重新生成中…' : '按最新上游重新生成 PBC 详细 AD' }}</button>
     </div>
 
     <!-- 两段式 AD 阶段二入口：上游输入就绪状态条 + 生成 PBC 详细 AD + C→D1→D2→E→F 进度（#IL5UIB） -->

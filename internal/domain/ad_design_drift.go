@@ -130,11 +130,12 @@ func DetectADUpstreamDrift(isMacroSkeleton bool, recorded, current *ADSourceVers
 	return out
 }
 
-// BuildPBCProtoSummaryFromHTML 从上传的静态 HTML 原型中提取精简结构摘要（页面标题、标题层级、
-// 按钮操作、表单字段与表格列名），并严格控制字符数避免撑爆阶段 D2 提示词上下文。
+// BuildPBCProtoSummaryFromHTML 从上传的静态 HTML 原型中提取精简但高价值的界面语义摘要
+// （页面标题、导航与页签、表格展示列、表单输入项、筛选条件与下拉选项、状态标签、主要操作按钮），
+// 剥离 <script>/<style>/<svg>/<noscript> 噪音并严格控制字符数避免撑爆模型上下文（#IL5UIB）。
 func BuildPBCProtoSummaryFromHTML(fileName string, raw []byte, maxRunes int) string {
 	if maxRunes <= 0 {
-		maxRunes = 3000
+		maxRunes = 3500
 	}
 	doc, err := html.Parse(strings.NewReader(string(raw)))
 	if err != nil {
@@ -142,9 +143,12 @@ func BuildPBCProtoSummaryFromHTML(fileName string, raw []byte, maxRunes int) str
 	}
 	var title string
 	headings := []string{}
-	buttons := []string{}
-	inputs := []string{}
+	navTabs := []string{}
 	columns := []string{}
+	inputs := []string{}
+	filters := []string{}
+	statuses := []string{}
+	buttons := []string{}
 	seen := map[string]bool{}
 	addUniq := func(dst *[]string, kind, text string, limit int) {
 		text = strings.Join(strings.Fields(strings.TrimSpace(text)), " ")
@@ -169,8 +173,11 @@ func BuildPBCProtoSummaryFromHTML(fileName string, raw []byte, maxRunes int) str
 		if n.Type == html.TextNode {
 			return n.Data
 		}
-		if n.Type == html.ElementNode && (n.Data == "script" || n.Data == "style") {
-			return ""
+		if n.Type == html.ElementNode {
+			switch strings.ToLower(n.Data) {
+			case "script", "style", "svg", "noscript":
+				return ""
+			}
 		}
 		var sb strings.Builder
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
@@ -187,43 +194,109 @@ func BuildPBCProtoSummaryFromHTML(fileName string, raw []byte, maxRunes int) str
 		}
 		return ""
 	}
-	var walk func(*html.Node)
-	walk = func(n *html.Node) {
+	hasClassToken := func(cls string, needles ...string) bool {
+		low := strings.ToLower(cls)
+		for _, k := range needles {
+			if strings.Contains(low, k) {
+				return true
+			}
+		}
+		return false
+	}
+	var walk func(*html.Node, bool)
+	walk = func(n *html.Node, inNav bool) {
 		if n == nil {
 			return
 		}
+		nextNav := inNav
 		if n.Type == html.ElementNode {
-			switch strings.ToLower(n.Data) {
-			case "script", "style", "svg":
+			tag := strings.ToLower(n.Data)
+			cls := attrVal(n, "class")
+			role := strings.ToLower(attrVal(n, "role"))
+			switch tag {
+			case "script", "style", "svg", "noscript":
 				return
 			case "title":
 				if title == "" {
 					title = strings.Join(strings.Fields(textContent(n)), " ")
 				}
+			case "nav":
+				nextNav = true
 			case "h1", "h2", "h3", "h4":
 				addUniq(&headings, "h", textContent(n), 24)
-			case "button":
-				addUniq(&buttons, "btn", textContent(n), 24)
-			case "a":
-				if cls := strings.ToLower(attrVal(n, "class")); strings.Contains(cls, "btn") || strings.Contains(cls, "nav") || strings.Contains(cls, "tab") {
-					addUniq(&buttons, "btn", textContent(n), 24)
-				}
 			case "th":
-				addUniq(&columns, "th", textContent(n), 28)
+				addUniq(&columns, "th", textContent(n), 32)
 			case "label":
-				addUniq(&inputs, "in", textContent(n), 28)
-			case "input", "select", "textarea":
-				lbl := firstNonEmptyStr(attrVal(n, "placeholder"), attrVal(n, "aria-label"), attrVal(n, "name"))
-				if lbl != "" {
-					addUniq(&inputs, "in", lbl, 28)
+				addUniq(&inputs, "in", textContent(n), 32)
+			case "select":
+				lbl := firstNonEmptyStr(attrVal(n, "aria-label"), attrVal(n, "title"), attrVal(n, "name"))
+				opts := []string{}
+				for c := n.FirstChild; c != nil; c = c.NextSibling {
+					if c.Type == html.ElementNode && strings.EqualFold(c.Data, "option") {
+						ot := strings.Join(strings.Fields(textContent(c)), " ")
+						if ot != "" && len(opts) < 8 {
+							opts = append(opts, ot)
+						}
+					}
 				}
+				if lbl != "" || len(opts) > 0 {
+					entry := lbl
+					if len(opts) > 0 {
+						if entry != "" {
+							entry += "(" + strings.Join(opts, "/") + ")"
+						} else {
+							entry = strings.Join(opts, "/")
+						}
+					}
+					addUniq(&filters, "flt", entry, 20)
+				}
+			case "input", "textarea":
+				typ := strings.ToLower(attrVal(n, "type"))
+				if typ == "submit" || typ == "button" {
+					addUniq(&buttons, "btn", firstNonEmptyStr(attrVal(n, "value"), attrVal(n, "aria-label")), 28)
+					break
+				}
+				lbl := firstNonEmptyStr(attrVal(n, "placeholder"), attrVal(n, "aria-label"), attrVal(n, "title"), attrVal(n, "name"))
+				if lbl != "" {
+					if typ == "search" || hasClassToken(cls, "search", "filter", "query") {
+						addUniq(&filters, "flt", lbl, 20)
+					} else {
+						addUniq(&inputs, "in", lbl, 32)
+					}
+				}
+			case "button":
+				if role == "tab" || hasClassToken(cls, "tab", "nav-item", "menu-item") || inNav {
+					addUniq(&navTabs, "nav", textContent(n), 24)
+				} else {
+					addUniq(&buttons, "btn", textContent(n), 28)
+				}
+			case "a":
+				if role == "tab" || hasClassToken(cls, "tab", "nav", "menu") || inNav {
+					addUniq(&navTabs, "nav", textContent(n), 24)
+				} else if role == "button" || hasClassToken(cls, "btn", "action") {
+					addUniq(&buttons, "btn", textContent(n), 28)
+				}
+			case "span", "div", "li":
+				if role == "tab" || hasClassToken(cls, "tab-item", "nav-item", "menu-item") {
+					addUniq(&navTabs, "nav", textContent(n), 24)
+				} else if role == "button" {
+					addUniq(&buttons, "btn", textContent(n), 28)
+				} else if attrVal(n, "data-status") != "" || hasClassToken(cls, "status", "badge", "tag", "pill", "state") {
+					txt := strings.Join(strings.Fields(textContent(n)), " ")
+					if txt != "" && utf8.RuneCountInString(txt) <= 16 {
+						addUniq(&statuses, "st", txt, 24)
+					}
+				}
+			}
+			if role == "tablist" || hasClassToken(cls, "tabs", "tablist", "sidebar", "nav-list") {
+				nextNav = true
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
+			walk(c, nextNav)
 		}
 	}
-	walk(doc)
+	walk(doc, false)
 
 	var b strings.Builder
 	if strings.TrimSpace(fileName) != "" {
@@ -235,6 +308,9 @@ func BuildPBCProtoSummaryFromHTML(fileName string, raw []byte, maxRunes int) str
 	} else if title != "" {
 		fmt.Fprintf(&b, "页面标题：%s\n", title)
 	}
+	if len(navTabs) > 0 {
+		fmt.Fprintf(&b, "- 导航与页签：%s\n", strings.Join(navTabs, " / "))
+	}
 	if len(headings) > 0 {
 		fmt.Fprintf(&b, "- 页面与分区标题：%s\n", strings.Join(headings, " / "))
 	}
@@ -242,10 +318,16 @@ func BuildPBCProtoSummaryFromHTML(fileName string, raw []byte, maxRunes int) str
 		fmt.Fprintf(&b, "- 表格列/展示字段：%s\n", strings.Join(columns, "、"))
 	}
 	if len(inputs) > 0 {
-		fmt.Fprintf(&b, "- 表单与筛选字段：%s\n", strings.Join(inputs, "、"))
+		fmt.Fprintf(&b, "- 表单字段与输入项：%s\n", strings.Join(inputs, "、"))
+	}
+	if len(filters) > 0 {
+		fmt.Fprintf(&b, "- 筛选条件与选项：%s\n", strings.Join(filters, "、"))
+	}
+	if len(statuses) > 0 {
+		fmt.Fprintf(&b, "- 状态标签：%s\n", strings.Join(statuses, "、"))
 	}
 	if len(buttons) > 0 {
-		fmt.Fprintf(&b, "- 主要操作与导航：%s\n", strings.Join(buttons, "、"))
+		fmt.Fprintf(&b, "- 主要操作按钮：%s\n", strings.Join(buttons, "、"))
 	}
 	res := strings.TrimSpace(b.String())
 	if utf8.RuneCountInString(res) > maxRunes {

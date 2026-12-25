@@ -66,7 +66,14 @@ test('pbcDesignInputChips 准确展示上游宏观 AD / PRD / AT / 原型就绪�
   assert.equal(byKey.at.tone, 't-ok');
   assert.equal(byKey.at.stateText, '✓ v1.0.2');
   assert.equal(byKey.proto.tone, 't-gray');
-  assert.equal(byKey.proto.stateText, '可选');
+  assert.equal(byKey.proto.stateText, '未上传（可选）');
+
+  const chipsWithProto = pbcDesignInputChips({
+    inputs: { proto: { ready: true, version: 'import#2', label: '本 PBC 原型', optional: true } },
+  });
+  const protoReady = chipsWithProto.find((c) => c.key === 'proto');
+  assert.equal(protoReady.tone, 't-ok');
+  assert.match(protoReady.stateText, /已纳入参考/);
 });
 
 test('pbcDesignStageSteps 与 pbcDetailStartBody 正确反映阶段进度与请求构造', () => {
@@ -104,11 +111,21 @@ test('upstreamDriftBanner 正确展示上游 PRD / AT 漂移提示', () => {
   assert.equal(upstreamDriftBanner({ stale: false }).stale, false);
   const b = upstreamDriftBanner({
     stale: true,
+    prdStale: true,
+    atStale: true,
     reasons: ['PRD 已更新至 1.0.3（当前 AD 基于 1.0.1 生成）', 'AT 已更新至 1.0.2（当前 AD 基于 1.0.1 生成）'],
   });
   assert.equal(b.stale, true);
   assert.match(b.headline, /上游 PRD \/ AT 已更新/);
   assert.equal(b.reasons.length, 2);
+
+  const protoOnly = upstreamDriftBanner({
+    stale: true,
+    protoStale: true,
+    reasons: ['原型已更新至 import#3（当前 AD 基于 import#1 生成）'],
+  });
+  assert.equal(protoOnly.stale, true);
+  assert.match(protoOnly.headline, /上游原型已更新/);
 });
 
 test('ADWorkbenchView 与 PBCADPanel 包含两段式 AD 关键交互入口', () => {
