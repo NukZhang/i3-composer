@@ -303,3 +303,27 @@ func TestDecisionContractReplaysVerbatim(t *testing.T) {
 		t.Fatalf("重放后应带 decisions 块：%s", again)
 	}
 }
+
+func TestUnitADDesignBindingReturnsLatestInFactOrder(t *testing.T) {
+	facts := []Fact{
+		factOf(t, 1, FactADDesignPBCBound, ADDesignBinding{
+			ProjectID: "p1", RunID: "adrun-z-old", PBCID: "PBC-001", PBCName: "旧名", UnitID: "u1", UnitName: "单元1",
+		}),
+		factOf(t, 2, FactADDesignPBCBound, ADDesignBinding{
+			ProjectID: "p2", RunID: "adrun-other", PBCID: "PBC-999", UnitID: "u1",
+		}),
+		factOf(t, 3, FactADDesignPBCBound, ADDesignBinding{
+			ProjectID: "p1", RunID: "adrun-a-new", PBCID: "PBC-002", PBCName: "新名", UnitID: "u1", UnitName: "单元1",
+		}),
+	}
+	got, ok := UnitADDesignBinding(facts, "p1", "u1")
+	if !ok {
+		t.Fatal("应查到 u1 在 p1 下的绑定")
+	}
+	if got.RunID != "adrun-a-new" || got.PBCID != "PBC-002" || got.PBCName != "新名" {
+		t.Fatalf("应按账本事实顺序返回最后一条绑定（忽略 runId 字典序），实得 %+v", got)
+	}
+	if _, ok := UnitADDesignBinding(facts, "p1", "u-missing"); ok {
+		t.Fatal("未绑定单元不应命中")
+	}
+}

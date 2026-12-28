@@ -726,13 +726,20 @@ export function candidateBindBody(candidate, extra = {}) {
 export function candidateBindText(res) {
   if (!res) return '';
   const unit = res.unitName || res.unitId || '交付单元';
-  if (res.isMacroSkeleton || res.stageScope === 'macro_skeleton') {
-    const prefix = res.alreadyBound ? '已绑定 PBC 战略骨架：' : '已绑定 PBC 战略骨架：';
-    return `${prefix} ${unit}（待补齐 PRD / AT 后生成详细 AD）`;
+  if (res.macroBound) {
+    return res.alreadyBound
+      ? `已绑定交付单元：${unit}（待补齐 PRD / AT 后生成详细 AD）`
+      : `已绑定交付单元：${unit}（未生成 AD 草稿；请补齐 PRD / AT 后生成详细 AD）`;
   }
-  const ver = res.adVersion ? 'AD ' + res.adVersion : '';
+  if (res.isMacroSkeleton || res.stageScope === 'macro_skeleton') {
+    return `已绑定 PBC 战略骨架：${unit}（待补齐 PRD / AT 后生成详细 AD）`;
+  }
+  if (!res.adVersion) {
+    return `已绑定交付单元：${unit}（待补齐 PRD / AT 后生成详细 AD）`;
+  }
+  const ver = 'AD ' + res.adVersion;
   const prefix = res.alreadyBound ? '已绑定到' : '已绑定并写入草稿：';
-  return `${prefix} ${unit}${ver ? ' · ' + ver : ''}（未确认、未授权）`;
+  return `${prefix} ${unit} · ${ver}（未确认、未授权）`;
 }
 
 // ---------- 两段式 AD：PBC 级详细 AD 上游就绪、阶段进度与防脑裂漂移（Gitee #IL5UIB） ----------

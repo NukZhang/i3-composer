@@ -391,7 +391,7 @@ const adStructureJSON = computed(() => {
 });
 
 async function loadADStructure() {
-  if (!isAD.value || !S.pbcId) {
+  if (!isAD.value || !S.pbcId || !latestArt.value.v) {
     adStruct.value = null;
     adStructError.value = '';
     return;
@@ -671,8 +671,12 @@ onUnmounted(() => {
     </div>
     <div class="spacer" />
     <template v-if="editing">
-      <span class="small muted" style="margin-right: 8px">
-        {{ latestArt.v || '—' }} · {{ latestArt.st === 'draft' ? '草稿' : '已接受' }}
+      <span class="small muted" style="margin-right: 8px" data-testid="plan-latest-version">
+        <template v-if="latestArt.v">
+          {{ latestArt.v }} · {{ latestArt.st === 'draft' ? '草稿' : '已接受' }}
+        </template>
+        <template v-else-if="isAD">待生成详细 AD</template>
+        <template v-else>暂无版本</template>
       </span>
     </template>
   </div>

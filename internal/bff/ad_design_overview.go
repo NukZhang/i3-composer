@@ -201,27 +201,42 @@ func (s *Server) adOverviewCandidateView(w http.ResponseWriter, r *http.Request,
 
 	bindings := store.ProjectADDesignBindings(facts, proj)
 	bind := bindings[store.ADDesignBindingKey(run.Run.RunID, pbc.ID)]
-	bound := strings.TrimSpace(bind.UnitID) != ""
-	unitID := strings.TrimSpace(bind.UnitID)
-	unitName := bind.UnitName
+	uv, uerr := s.loadUnits(r.Context())
+	bound := false
+	unitID := ""
+	unitName := ""
+	if strings.TrimSpace(bind.UnitID) != "" {
+		if uerr == nil {
+			for _, u := range uv.Units {
+				if u.ID == strings.TrimSpace(bind.UnitID) && strings.TrimSpace(u.Proj) == proj && strings.TrimSpace(u.Kind) != "agent" {
+					bound = true
+					unitID = u.ID
+					unitName = nonEmptyOr(u.Name, bind.UnitName)
+					break
+				}
+			}
+		} else {
+			bound = true
+			unitID = strings.TrimSpace(bind.UnitID)
+			unitName = bind.UnitName
+		}
+	}
 	canBind := false
 	blocked := ""
 	// 未显式绑定过时，看是否已有同名/同 ID 的交付单元可关联（不自动建、不覆盖）。
-	if !bound {
-		if uv, uerr := s.loadUnits(r.Context()); uerr == nil {
-			for _, u := range uv.Units {
-				if strings.TrimSpace(u.Proj) != proj || strings.TrimSpace(u.Kind) == "agent" {
-					continue
-				}
-				if u.ID == pbc.ID || u.ID == pbcKey || strings.EqualFold(strings.TrimSpace(u.Name), strings.TrimSpace(pbc.Name)) {
-					unitID, unitName = u.ID, u.Name
-					if v, verr := s.load(r, u.ID); verr == nil {
-						if _, has := adLatestVersion(v); has {
-							blocked = fmt.Sprintf("交付单元「%s」已有 AD 版本，不覆盖已有单元", u.Name)
-						}
+	if !bound && uerr == nil {
+		for _, u := range uv.Units {
+			if strings.TrimSpace(u.Proj) != proj || strings.TrimSpace(u.Kind) == "agent" {
+				continue
+			}
+			if u.ID == pbc.ID || u.ID == pbcKey || strings.EqualFold(strings.TrimSpace(u.Name), strings.TrimSpace(pbc.Name)) {
+				unitID, unitName = u.ID, u.Name
+				if v, verr := s.load(r, u.ID); verr == nil {
+					if _, has := adLatestVersion(v); has {
+						blocked = fmt.Sprintf("交付单元「%s」已有 AD 版本，不覆盖已有单元", u.Name)
 					}
-					break
 				}
+				break
 			}
 		}
 	}
@@ -330,11 +345,14 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 		return fmt.Errorf("%w：快照 %s 里没有候选 PBC %s", errNotFound, run.Run.RunID, in.PBCID)
 	}
 	origin := adBindOrigin(run.Run.RunID, pbc.ID)
+	isMacroSnapshot := run.Run.Mode == domain.ADDesignModeMacro ||
+		(len(design.Aggregates) == 0 && len(design.Tables) == 0 && len(design.APIs) == 0 && len(design.Components) == 0)
 
 	s.unitRegistryMu.Lock()
 	defer s.unitRegistryMu.Unlock()
 
 	// 幂等：同一运行同一 PBC 已经绑定过且单元仍在，直接回执，不重复写事实。
+	// 宏观战略快照绑定不写入 AD 1.0.1 草稿，因此无论该单元当前是否已有 AD 版本，只要绑定事实与单元均有效即幂等回执。
 	bindings := store.ProjectADDesignBindings(facts, proj)
 	if prev, exists := bindings[store.ADDesignBindingKey(run.Run.RunID, pbc.ID)]; exists {
 		uv, uerr := s.loadUnits(ctx)
@@ -343,12 +361,19 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 				if u.ID != prev.UnitID {
 					continue
 				}
+				var (
+					adVer string
+					ver   domain.Version
+					view  *store.View
+				)
 				if v, verr := s.load(r, u.ID); verr == nil {
-					if ver, has := adLatestVersion(v); has {
-						writeJSON(w, http.StatusOK, adBindResponse(proj, run.Run.RunID, pbc, u, ver.V, ver, v, true))
-						return nil
+					view = v
+					if latestVer, has := adLatestVersion(v); has {
+						adVer, ver = latestVer.V, latestVer
 					}
 				}
+				writeJSON(w, http.StatusOK, adBindResponse(proj, run.Run.RunID, pbc, u, adVer, ver, view, isMacroSnapshot && adVer == "", true))
+				return nil
 			}
 		}
 	}
@@ -396,7 +421,7 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 				if err := s.appendADBindFact(ctx, c, proj, run.Run.RunID, *pbc, unit, ver.V); err != nil {
 					return err
 				}
-				writeJSON(w, http.StatusOK, adBindResponse(proj, run.Run.RunID, pbc, unit, ver.V, ver, v, true))
+				writeJSON(w, http.StatusOK, adBindResponse(proj, run.Run.RunID, pbc, unit, ver.V, ver, v, false, true))
 				return nil
 			}
 			writeJSON(w, http.StatusConflict, map[string]any{
@@ -428,6 +453,17 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 		}
 	}
 
+	// 宏观战略快照（仅 A+B）：只创建/关联交付单元并持久化绑定关系（FactADDesignPBCBound），
+	// 不向单元账本写入半截 AD 1.0.1 骨架草稿；等补齐 PRD / AT（及可选原型）后再生成首版完整详细 AD 1.0.1。
+	if isMacroSnapshot {
+		if err := s.appendADBindFact(ctx, c, proj, run.Run.RunID, *pbc, unit, ""); err != nil {
+			return err
+		}
+		out := adBindResponse(proj, run.Run.RunID, pbc, unit, "", domain.Version{}, nil, true, false)
+		writeJSON(w, http.StatusCreated, out)
+		return nil
+	}
+
 	scoped, ok := domain.ScopeADContractToPBC(design, pbc.ID)
 	if !ok {
 		return fmt.Errorf("%w：无法裁剪候选 PBC %s 的结构草稿", errBadRequest, pbc.ID)
@@ -437,19 +473,6 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 	scoped.ConfirmedBy, scoped.ConfirmedAt = "", ""
 	// 保留追溯来源：这份草稿来自哪个运行、哪个候选 PBC。
 	scoped.ExtractedFrom = origin
-	isMacroSnapshot := run.Run.Mode == domain.ADDesignModeMacro ||
-		(len(design.Aggregates) == 0 && len(design.Tables) == 0 && len(design.APIs) == 0 && len(design.Components) == 0)
-	if isMacroSnapshot {
-		// 宏观战略快照（仅 A+B）：写入战略边界骨架并标注 macro_skeleton，等待补齐 PRD/AT 后生成详细 AD，
-		// 防止空壳被误当作完整详细 AD 确认或授权（#IL5UIB）。
-		scoped.StageScope = domain.ADStageScopeMacroSkeleton
-		scoped.SourceVersions = &domain.ADSourceVersions{
-			BRD:        run.Run.BRDVersion,
-			BRDDigest:  run.Run.BRDDigest,
-			MacroRunID: run.Run.RunID,
-			MacroAD:    run.Run.RunID,
-		}
-	}
 	scoped = domain.StampADSchemaVersion(scoped)
 
 	v, err := s.load(r, unit.ID)
@@ -462,7 +485,7 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 			if err := s.appendADBindFact(ctx, c, proj, run.Run.RunID, *pbc, unit, latest.V); err != nil {
 				return err
 			}
-			writeJSON(w, http.StatusOK, adBindResponse(proj, run.Run.RunID, pbc, unit, latest.V, latest, v, true))
+			writeJSON(w, http.StatusOK, adBindResponse(proj, run.Run.RunID, pbc, unit, latest.V, latest, v, false, true))
 			return nil
 		}
 		writeJSON(w, http.StatusConflict, map[string]any{
@@ -478,9 +501,6 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 	}
 	latest := func(x domain.Artifact) string { return domain.Latest(v.Versions, x) }
 	bindNote := fmt.Sprintf("显式确认绑定自分阶段设计快照 %s 的候选 PBC %s（未确认、未授权）", run.Run.RunID, pbc.ID)
-	if isMacroSnapshot {
-		bindNote = fmt.Sprintf("由项目宏观 AD（%s）绑定候选 PBC %s 的战略骨架（待补齐 PRD / AT 后生成详细 AD）", run.Run.RunID, pbc.ID)
-	}
 	ver := domain.Version{
 		T: domain.AD, V: nv, At: nowStamp(), By: c.Role.String(),
 		Source: domain.SourceManual, DF: domain.DeriveRefs(domain.AD, latest), St: domain.StDraft,
@@ -501,13 +521,13 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 	if err := s.appendADBindFact(ctx, c, proj, run.Run.RunID, *pbc, unit, nv); err != nil {
 		return err
 	}
-	out := adBindResponse(proj, run.Run.RunID, pbc, unit, nv, ver, nil, false)
+	out := adBindResponse(proj, run.Run.RunID, pbc, unit, nv, ver, nil, false, false)
 	writeJSON(w, http.StatusCreated, out)
 	return nil
 }
 
 func adBindResponse(proj, runID string, pbc *domain.ADPBC, unit store.Unit, adVersion string,
-	ver domain.Version, view *store.View, already bool) map[string]any {
+	ver domain.Version, view *store.View, macroBound, already bool) map[string]any {
 	auths := 0
 	if view != nil {
 		auths = view.ADAuthorizations().Writes()
@@ -518,14 +538,18 @@ func adBindResponse(proj, runID string, pbc *domain.ADPBC, unit store.Unit, adVe
 		stageScope = strings.TrimSpace(ver.Structured.StageScope)
 		isMacro = ver.Structured.IsMacroSkeleton()
 	}
+	etag := ""
+	if strings.TrimSpace(adVersion) != "" {
+		etag = adStructureETag(ver, auths)
+	}
 	return map[string]any{
 		"proj": proj, "runId": runID, "pbcId": pbc.ID, "pbcName": pbc.Name,
 		"unitId": unit.ID, "unitName": unit.Name, "unitKind": unit.Kind,
 		"adVersion": adVersion, "version": adVersion,
 		"source": domain.ADProjectSourceDesignDraft, "origin": adBindOrigin(runID, pbc.ID),
-		"stageScope": stageScope, "isMacroSkeleton": isMacro,
+		"stageScope": stageScope, "isMacroSkeleton": isMacro, "macroBound": macroBound,
 		"confirmed": false, "authorized": false, "alreadyBound": already,
-		"etag": adStructureETag(ver, auths),
+		"etag": etag,
 	}
 }
 

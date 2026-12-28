@@ -25,38 +25,47 @@ type adPBCDesignInputState struct {
 
 // adPBCDesignStatus 是 GET /api/artifacts/ad-design 与 GET /api/state 下发的 PBC 两段式状态摘要。
 type adPBCDesignStatus struct {
-	ProjectID       string                           `json:"projectId,omitempty"`
-	UnitID          string                           `json:"unitId"`
-	PBCID           string                           `json:"pbcId,omitempty"`
-	PBCName         string                           `json:"pbcName,omitempty"`
-	StageScope      string                           `json:"stageScope,omitempty"`
-	IsMacroSkeleton bool                             `json:"isMacroSkeleton,omitempty"`
-	Inputs          map[string]adPBCDesignInputState `json:"inputs"`
-	Run             *domain.ADDesignRunSummary       `json:"run,omitempty"`
-	CanGenerate     bool                             `json:"canGenerate"`
-	CanSkipPRD      bool                             `json:"canSkipPrd"`
-	NeedsPRD        bool                             `json:"needsPrd,omitempty"`
-	BlockedReason   string                           `json:"blockedReason,omitempty"`
-	CanResume       bool                             `json:"canResume,omitempty"`
-	ResumeStage     string                           `json:"resumeStage,omitempty"`
-	CanCancel       bool                             `json:"canCancel,omitempty"`
+	ProjectID         string                           `json:"projectId,omitempty"`
+	UnitID            string                           `json:"unitId"`
+	PBCID             string                           `json:"pbcId,omitempty"`
+	PBCName           string                           `json:"pbcName,omitempty"`
+	MacroBound        bool                             `json:"macroBound,omitempty"`
+	MacroRunID        string                           `json:"macroRunId,omitempty"`
+	PBCResponsibility string                           `json:"pbcResponsibility,omitempty"`
+	PBCBoundary       string                           `json:"pbcBoundary,omitempty"`
+	ContextNames      []string                         `json:"contextNames,omitempty"`
+	StageScope        string                           `json:"stageScope,omitempty"`
+	IsMacroSkeleton   bool                             `json:"isMacroSkeleton,omitempty"`
+	Inputs            map[string]adPBCDesignInputState `json:"inputs"`
+	Run               *domain.ADDesignRunSummary       `json:"run,omitempty"`
+	CanGenerate       bool                             `json:"canGenerate"`
+	CanSkipPRD        bool                             `json:"canSkipPrd"`
+	NeedsPRD          bool                             `json:"needsPrd,omitempty"`
+	BlockedReason     string                           `json:"blockedReason,omitempty"`
+	CanResume         bool                             `json:"canResume,omitempty"`
+	ResumeStage       string                           `json:"resumeStage,omitempty"`
+	CanCancel         bool                             `json:"canCancel,omitempty"`
 }
 
 type pbcUpstreamSnapshot struct {
-	ProjectID    string
-	Unit         store.Unit
-	PBCID        string
-	PBCName      string
-	BRD          *store.BRDVersion
-	BRDConfirmed bool
-	MacroRun     *store.ADDesignRunView
-	PRD          *domain.Version
-	AT           *domain.Version
-	ProtoVersion string
-	ProtoDigest  string
-	ProtoSummary string
-	SourceVers   *domain.ADSourceVersions
-	LatestPBCRun *store.ADDesignRunView
+	ProjectID         string
+	Unit              store.Unit
+	PBCID             string
+	PBCName           string
+	MacroBound        bool
+	PBCResponsibility string
+	PBCBoundary       string
+	ContextNames      []string
+	BRD               *store.BRDVersion
+	BRDConfirmed      bool
+	MacroRun          *store.ADDesignRunView
+	PRD               *domain.Version
+	AT                *domain.Version
+	ProtoVersion      string
+	ProtoDigest       string
+	ProtoSummary      string
+	SourceVers        *domain.ADSourceVersions
+	LatestPBCRun      *store.ADDesignRunView
 }
 
 func pickLatestNonEmptyDoc(versions []domain.Version) *domain.Version {
@@ -91,9 +100,10 @@ func (s *Server) collectPBCUpstreamSnapshot(
 		proj = strings.TrimSpace(unit.Proj)
 	}
 	snap := &pbcUpstreamSnapshot{
-		ProjectID: proj,
-		Unit:      unit,
-		PBCName:   strings.TrimSpace(unit.Name),
+		ProjectID:         proj,
+		Unit:              unit,
+		PBCName:           strings.TrimSpace(unit.Name),
+		PBCResponsibility: strings.TrimSpace(unit.Responsibility),
 	}
 	if proj != "" {
 		if brd, err := s.loadBRD(ctx, proj); err == nil && brd != nil {
@@ -153,6 +163,16 @@ func (s *Server) collectPBCUpstreamSnapshot(
 	if proj != "" {
 		if facts, err := s.sharedLog().Load(ctx, store.ADDesignLedger); err == nil {
 			if runs, rerr := store.ProjectADDesignRuns(facts, proj); rerr == nil {
+				unitBinding, hasBinding := store.UnitADDesignBinding(facts, proj, unit.ID)
+				if hasBinding {
+					snap.MacroBound = true
+					if snap.PBCID == "" {
+						snap.PBCID = strings.TrimSpace(unitBinding.PBCID)
+					}
+					if strings.TrimSpace(unitBinding.PBCName) != "" && existingAD == nil {
+						snap.PBCName = strings.TrimSpace(unitBinding.PBCName)
+					}
+				}
 				macroID := strings.TrimSpace(requestedMacroRunID)
 				if macroID == "" && existingAD != nil {
 					if existingAD.SourceVersions != nil && strings.TrimSpace(existingAD.SourceVersions.MacroRunID) != "" {
@@ -167,29 +187,14 @@ func (s *Server) collectPBCUpstreamSnapshot(
 						}
 					}
 				}
+				if macroID == "" && hasBinding {
+					macroID = strings.TrimSpace(unitBinding.RunID)
+				}
 				if macroID != "" {
 					snap.MacroRun = adFindDoneSnapshotRun(runs, macroID)
 				}
 				if snap.MacroRun == nil {
 					snap.MacroRun = adFindDoneSnapshotRun(runs, "")
-				}
-				if snap.PBCID == "" {
-					bindings := store.ProjectADDesignBindings(facts, proj)
-					bKeys := make([]string, 0, len(bindings))
-					for k := range bindings {
-						bKeys = append(bKeys, k)
-					}
-					sort.Strings(bKeys)
-					for _, k := range bKeys {
-						b := bindings[k]
-						if strings.TrimSpace(b.UnitID) == unit.ID && strings.TrimSpace(b.PBCID) != "" {
-							snap.PBCID = strings.TrimSpace(b.PBCID)
-							if strings.TrimSpace(b.PBCName) != "" {
-								snap.PBCName = strings.TrimSpace(b.PBCName)
-							}
-							break
-						}
-					}
 				}
 				if snap.PBCID == "" && snap.MacroRun != nil && snap.MacroRun.Design != nil {
 					for _, p := range snap.MacroRun.Design.PBCs {
@@ -201,6 +206,12 @@ func (s *Server) collectPBCUpstreamSnapshot(
 							break
 						}
 					}
+				}
+				// 从绑定的宏观快照（或已有结构化 AD）提取本 PBC 职责、边界与限界上下文标签，供无 AD 阶段二引导卡直接展示。
+				if snap.MacroRun != nil && snap.MacroRun.Design != nil && snap.PBCID != "" {
+					fillPBCMacroBoundaryMeta(snap, *snap.MacroRun.Design)
+				} else if existingAD != nil && snap.PBCID != "" {
+					fillPBCMacroBoundaryMeta(snap, *existingAD)
 				}
 				snap.LatestPBCRun = adFindLatestPBCRun(runs, unit.ID, snap.PBCID)
 			}
@@ -230,6 +241,87 @@ func (s *Server) collectPBCUpstreamSnapshot(
 	}
 	snap.SourceVers = sv
 	return snap, nil
+}
+
+// fillPBCMacroBoundaryMeta 从宏观设计契约中提取目标 PBC 的职责、边界与限界上下文名称，
+// 与 BuildADProjectOverview 同口径归集同子域未归属其他 PBC 的辅助上下文。
+func fillPBCMacroBoundaryMeta(snap *pbcUpstreamSnapshot, design domain.ADContract) {
+	if snap == nil || strings.TrimSpace(snap.PBCID) == "" {
+		return
+	}
+	targetID := strings.TrimSpace(snap.PBCID)
+	var target *domain.ADPBC
+	otherPBCContexts := map[string]bool{}
+	for i := range design.PBCs {
+		pid := strings.TrimSpace(design.PBCs[i].ID)
+		cid := strings.TrimSpace(design.PBCs[i].ContextID)
+		if pid == targetID {
+			p := design.PBCs[i]
+			target = &p
+		} else if cid != "" && pid != "" {
+			otherPBCContexts[cid] = true
+		}
+	}
+	if target == nil {
+		return
+	}
+	if strings.TrimSpace(target.Name) != "" {
+		snap.PBCName = strings.TrimSpace(target.Name)
+	}
+	if strings.TrimSpace(target.Responsibility) != "" {
+		snap.PBCResponsibility = strings.TrimSpace(target.Responsibility)
+	}
+	if strings.TrimSpace(target.Boundary) != "" {
+		snap.PBCBoundary = strings.TrimSpace(target.Boundary)
+	}
+	bcNameByID := map[string]string{}
+	bcSubByID := map[string]string{}
+	for _, bc := range design.BoundedContexts {
+		bid := strings.TrimSpace(bc.ID)
+		if bid == "" {
+			continue
+		}
+		bcNameByID[bid] = strings.TrimSpace(bc.Name)
+		bcSubByID[bid] = strings.TrimSpace(bc.SubdomainID)
+	}
+	ctxSeen := map[string]bool{}
+	ctxNames := []string{}
+	addCtx := func(cid string) {
+		cid = strings.TrimSpace(cid)
+		if cid == "" {
+			return
+		}
+		label := bcNameByID[cid]
+		if label == "" {
+			label = cid
+		}
+		if ctxSeen[label] {
+			return
+		}
+		ctxSeen[label] = true
+		ctxNames = append(ctxNames, label)
+	}
+	primaryCID := strings.TrimSpace(target.ContextID)
+	addCtx(primaryCID)
+	if primarySub := bcSubByID[primaryCID]; primarySub != "" {
+		extra := []string{}
+		for _, bc := range design.BoundedContexts {
+			bid := strings.TrimSpace(bc.ID)
+			if bid == "" || bid == primaryCID || otherPBCContexts[bid] {
+				continue
+			}
+			if strings.TrimSpace(bc.SubdomainID) == primarySub {
+				extra = append(extra, bid)
+			}
+		}
+		sort.Strings(extra)
+		for _, bid := range extra {
+			addCtx(bid)
+		}
+	}
+	if len(ctxNames) > 0 {
+		snap.ContextNames = ctxNames
+	}
 }
 
 // extractPrototypeSummary 从原件仓库深度提取 HTML 原型的页面标题/导航页签/表格列/表单字段/筛选/状态标签/按钮，
@@ -366,6 +458,9 @@ func (s *Server) buildPBCDesignStatusAndDrift(r *http.Request, c reqCtx, unit st
 			Label:    "项目宏观 AD",
 			Detail: func() string {
 				if snap.MacroRun != nil {
+					if snap.MacroBound && snap.PBCID != "" {
+						return fmt.Sprintf("已绑定 %s（%s）", snap.PBCID, snap.MacroRun.Run.RunID)
+					}
 					return "已就绪（" + snap.MacroRun.Run.RunID + "）"
 				}
 				return "未生成（将直接从 BRD 起步）"
@@ -453,16 +548,25 @@ func (s *Server) buildPBCDesignStatusAndDrift(r *http.Request, c reqCtx, unit st
 			workerEnabled = rt.Enabled
 		}
 	}
+	macroRunID := ""
+	if snap.MacroRun != nil {
+		macroRunID = snap.MacroRun.Run.RunID
+	}
 	status := &adPBCDesignStatus{
-		ProjectID:       snap.ProjectID,
-		UnitID:          unit.ID,
-		PBCID:           snap.PBCID,
-		PBCName:         snap.PBCName,
-		StageScope:      stageScope,
-		IsMacroSkeleton: isMacroSkeleton,
-		Inputs:          inputs,
-		Run:             runSum,
-		NeedsPRD:        snap.PRD == nil,
+		ProjectID:         snap.ProjectID,
+		UnitID:            unit.ID,
+		PBCID:             snap.PBCID,
+		PBCName:           snap.PBCName,
+		MacroBound:        snap.MacroBound,
+		MacroRunID:        macroRunID,
+		PBCResponsibility: snap.PBCResponsibility,
+		PBCBoundary:       snap.PBCBoundary,
+		ContextNames:      snap.ContextNames,
+		StageScope:        stageScope,
+		IsMacroSkeleton:   isMacroSkeleton,
+		Inputs:            inputs,
+		Run:               runSum,
+		NeedsPRD:          snap.PRD == nil,
 	}
 
 	running := runSum != nil && runSum.Status == domain.ADDesignStateRunning

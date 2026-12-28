@@ -72,6 +72,13 @@ func (s *Server) adProjectOverview(w http.ResponseWriter, r *http.Request, c req
 	bindings := store.ProjectADDesignBindings(facts, proj)
 	designRun, runList := adDesignRunSummaries(runs, proj, curVersion, curDigest)
 
+	activeUnits := map[string]store.Unit{}
+	for _, u := range units {
+		if strings.TrimSpace(u.Proj) == proj && strings.TrimSpace(u.Kind) != "agent" {
+			activeUnits[u.ID] = u
+		}
+	}
+
 	// 候选 PBC：只要最近一次 done 且未作废的设计快照里仍有未绑定的候选 PBC，
 	// 就继续列出快照中的候选（已绑定的标「已绑定」，未绑定的保持可预览/可显式绑定）；
 	// 全部候选 PBC 均已完成绑定后返回空列表，避免总览残留只读草案卡片（#IL53N2）。
@@ -104,13 +111,16 @@ func (s *Server) adProjectOverview(w http.ResponseWriter, r *http.Request, c req
 				Key: key, PBCID: pbcID, PBCName: p.Name, RunID: runID,
 				Source: domain.ADProjectSourceDesignDraft, ReadOnly: true, CanPreview: true,
 			}
-			if b, ok := bindings[store.ADDesignBindingKey(runID, pbcID)]; ok {
+			b, boundOK := bindings[store.ADDesignBindingKey(runID, pbcID)]
+			boundUnit, boundActive := activeUnits[strings.TrimSpace(b.UnitID)]
+			if boundOK && boundActive {
 				cand.Bound = true
-				cand.UnitID, cand.UnitName = b.UnitID, b.UnitName
+				cand.UnitID = boundUnit.ID
+				cand.UnitName = nonEmptyOr(boundUnit.Name, b.UnitName)
 				if card != nil && card.Unit == "" {
-					card.Unit, card.UnitName = b.UnitID, b.UnitName
+					card.Unit, card.UnitName = cand.UnitID, cand.UnitName
 				}
-				cand.BindBlocked = fmt.Sprintf("已绑定到交付单元「%s」", nonEmptyOr(b.UnitName, b.UnitID))
+				cand.BindBlocked = fmt.Sprintf("已绑定到交付单元「%s」", nonEmptyOr(cand.UnitName, cand.UnitID))
 			} else {
 				hasUnbound = true
 				// 对已有同名/同 ID 的交付单元：只关联，不覆盖已有 AD。
@@ -180,13 +190,17 @@ func (s *Server) adProjectOverview(w http.ResponseWriter, r *http.Request, c req
 
 // adProjectUnitInput 把一个单元的最新 AD 读成整体 AD 的输入。
 // 只收结构化契约（已确认结构或落账草稿）；纯 Markdown 预填不算「单元结构」。
-func (s *Server) adProjectUnitInput(r *http.Request, u store.Unit) (domain.ADProjectUnitInput, bool, error) {
+// skipMacroSkeleton=true 时跳过存量纯 macro_skeleton 骨架草稿，由项目宏观快照统一承载并去噪。
+func (s *Server) adProjectUnitInput(r *http.Request, u store.Unit, skipMacroSkeleton bool) (domain.ADProjectUnitInput, bool, error) {
 	v, err := s.load(r, u.ID)
 	if err != nil {
 		return domain.ADProjectUnitInput{}, false, err
 	}
 	ver, ok := adLatestVersion(v)
 	if !ok {
+		return domain.ADProjectUnitInput{}, false, nil
+	}
+	if skipMacroSkeleton && ver.Structured != nil && ver.Structured.IsMacroSkeleton() {
 		return domain.ADProjectUnitInput{}, false, nil
 	}
 	res := domain.ResolveADStructure(u.ID, ver)

@@ -170,7 +170,7 @@ function pbcSourceText(record) {
   const source = record && record.source;
   if (source === 'structure') return '已确认结构';
   if (source === 'draft') return '结构草稿';
-  if (source === 'design_draft') return '设计快照';
+  if (source === 'design_draft') return record && record.unit ? '已绑定 · 宏观边界' : '设计快照';
   return '限界上下文';
 }
 function entryItemsOfEndpoint(name, direction = '') {
@@ -500,7 +500,7 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
         <template v-else-if="selectedNodeData && selectedNodeData.type === 'pbc'">
           <div class="row wrap" style="gap: 6px">
             <b class="small">{{ selectedNodeData.name }}</b>
-            <span class="tag t-gray" style="font-size: 9px">{{ selectedNodeData.record.source === 'structure' ? '已确认结构' : selectedNodeData.record.source === 'draft' ? '结构草稿' : '设计快照' }}</span>
+            <span class="tag t-gray" style="font-size: 9px">{{ pbcSourceText(selectedNodeData.record) }}</span>
             <span class="small muted">聚合 {{ selectedNodeData.record.aggregateCount || 0 }} · 表 {{ selectedNodeData.record.tableCount || 0 }} · 接口 {{ selectedNodeData.record.apiCount || 0 }} · 事件 {{ selectedNodeData.record.eventCount || 0 }}</span>
           </div>
           <div class="small muted">{{ selectedNodeData.record.responsibility || '未登记职责' }}</div>

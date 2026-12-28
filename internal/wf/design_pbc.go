@@ -3,7 +3,6 @@ package wf
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -140,6 +139,9 @@ func (a *Activities) loadPBCDesignContext(
 	}
 
 	// 4) 查找项目宏观 AD 快照与目标 PBC ID。
+	// 优先读取独立持久化的 FactADDesignPBCBound 绑定记录（按账本时间顺序取最新），
+	// 使宏观绑定不写 AD 1.0.1 草稿时也能精准锁定绑定的 MacroRunID 与 PBCID。
+	unitBinding, hasBinding := store.UnitADDesignBinding(facts, in.ProjectID, unitID)
 	macroRunID := strings.TrimSpace(in.MacroRunID)
 	if macroRunID == "" && run != nil {
 		macroRunID = strings.TrimSpace(run.Run.MacroRunID)
@@ -157,6 +159,9 @@ func (a *Activities) loadPBCDesignContext(
 				macroRunID = strings.TrimSpace(rid)
 			}
 		}
+	}
+	if macroRunID == "" && hasBinding {
+		macroRunID = strings.TrimSpace(unitBinding.RunID)
 	}
 	var macroRun *store.ADDesignRunView
 	if macroRunID != "" {
@@ -184,23 +189,8 @@ func (a *Activities) loadPBCDesignContext(
 	if targetPBCID == "" && existingUnitAD != nil && len(existingUnitAD.PBCs) > 0 {
 		targetPBCID = strings.TrimSpace(existingUnitAD.PBCs[0].ID)
 	}
-	if targetPBCID == "" {
-		bindings := store.ProjectADDesignBindings(facts, in.ProjectID)
-		bKeys := make([]string, 0, len(bindings))
-		for k := range bindings {
-			bKeys = append(bKeys, k)
-		}
-		sort.Strings(bKeys)
-		for _, k := range bKeys {
-			b := bindings[k]
-			if strings.TrimSpace(b.UnitID) == unitID && strings.TrimSpace(b.PBCID) != "" {
-				targetPBCID = strings.TrimSpace(b.PBCID)
-				if macroRunID == "" {
-					macroRunID = strings.TrimSpace(b.RunID)
-				}
-				break
-			}
-		}
+	if targetPBCID == "" && hasBinding {
+		targetPBCID = strings.TrimSpace(unitBinding.PBCID)
 	}
 
 	var macroSummary string

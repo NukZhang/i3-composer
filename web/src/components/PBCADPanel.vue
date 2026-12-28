@@ -118,6 +118,33 @@ const isMacroSkeleton = computed(() => (
   !!(pbcDesign.value && pbcDesign.value.isMacroSkeleton)
   || !!(view.value && view.value.stageScope === 'macro_skeleton')
 ));
+const hasUnitAD = computed(() => {
+  if (props.previewSource || !props.unit) return null;
+  const st = S.state;
+  if (!st || st.pbc !== props.unit) return null;
+  return Array.isArray(st.versions && st.versions.ad) && st.versions.ad.length > 0;
+});
+const isLegacyMacroSkeleton = computed(() => !props.previewSource && isMacroSkeleton.value);
+// 无 AD 版本或存量 macro_skeleton 骨架态时隐藏半截 coverage/未授权/设计检查与 8 个空白页签，
+// 统一呈现清爽的阶段二引导卡；只读候选预览（previewSource）与真实详细 AD 正常展示完整视图。
+const showDetailedView = computed(() => !!view.value && !isLegacyMacroSkeleton.value);
+const macroBound = computed(() => !!(pbcDesign.value && pbcDesign.value.macroBound));
+const macroBoundarySummary = computed(() => {
+  const pd = pbcDesign.value;
+  if (!pd) return null;
+  const resp = String(pd.pbcResponsibility || '').trim();
+  const boundary = String(pd.pbcBoundary || '').trim();
+  const contextNames = listOf(pd.contextNames).filter(Boolean);
+  if (!pd.macroBound && !resp && !boundary && !contextNames.length) return null;
+  return {
+    pbcId: pd.pbcId || '',
+    pbcName: pd.pbcName || '',
+    macroRunId: pd.macroRunId || '',
+    responsibility: resp,
+    boundary,
+    contextNames,
+  };
+});
 const pbcInputChips = computed(() => pbcDesignInputChips(pbcDesign.value));
 const pbcStageSteps = computed(() => pbcDesignStageSteps(pbcDesign.value));
 const driftBanner = computed(() => upstreamDriftBanner(upstreamDrift.value));
@@ -125,7 +152,7 @@ const pbcRun = computed(() => (pbcDesign.value && pbcDesign.value.run) || null);
 const pbcRunRunning = computed(() => !!(pbcRun.value && pbcRun.value.status === 'running'));
 const showPbcStage2Card = computed(() => {
   if (props.previewSource || !pbcDesign.value) return false;
-  return !view.value || isMacroSkeleton.value || pbcRunRunning.value || (pbcRun.value && pbcRun.value.status === 'blocked');
+  return !showDetailedView.value || pbcRunRunning.value || (pbcRun.value && pbcRun.value.status === 'blocked');
 });
 const canTriggerPbcDetail = computed(() => {
   const pd = pbcDesign.value;
@@ -393,6 +420,12 @@ async function load() {
     error.value = '';
     return;
   }
+  // /api/state 已明确该单元尚未生成任何 AD 版本时，直接展示阶段二引导态，避免发出必然 404 的 ad-design 请求。
+  if (hasUnitAD.value === false) {
+    view.value = null;
+    error.value = '';
+    return;
+  }
   try {
     const out = await api.adDesign(props.unit);
     view.value = out;
@@ -417,7 +450,7 @@ async function load() {
   }
 }
 
-watch(() => [props.unit, S.tick, props.previewSource && props.previewSource.project, props.previewSource && props.previewSource.pbcId, props.previewSource && props.previewSource.runId], () => { load(); }, { immediate: true });
+watch(() => [props.unit, S.tick, hasUnitAD.value, props.previewSource && props.previewSource.project, props.previewSource && props.previewSource.pbcId, props.previewSource && props.previewSource.runId], () => { load(); }, { immediate: true });
 watch(selApiId, () => {});
 watch(() => [tab.value, nsApis.value.items.length, ewApis.value.items.length], () => {
   const list = tab.value === 'api-ew' ? ewApis.value.items : nsApis.value.items;
@@ -1342,10 +1375,15 @@ function onErResize() { nextTick(computeErEdges); }
       >← 返回项目 AD</button>
       <span v-html="icon('layers')" />
       <h3>PBC AD · {{ currentPBC.name || (pbcDesign && pbcDesign.pbcName) || '本单元' }}</h3>
-      <span v-if="isMacroSkeleton" class="tag t-warn" data-testid="ad-pbc-macro-skeleton-tag">战略骨架 · 待生成详细 AD</span>
+      <span
+        v-if="!previewSource && !showDetailedView && (macroBound || isMacroSkeleton)"
+        class="tag"
+        :class="isMacroSkeleton ? 't-warn' : 't-info'"
+        data-testid="ad-pbc-macro-skeleton-tag"
+      >{{ isMacroSkeleton ? '战略骨架 · 待生成详细 AD' : '已绑定宏观边界 · 待生成详细 AD' }}</span>
       <span class="spacer" />
       <button
-        v-if="!previewSource && view && !isMacroSkeleton && !readonly && pbcDesign && (pbcDesign.canGenerate || pbcDesign.canSkipPrd) && !pbcRunRunning"
+        v-if="!previewSource && showDetailedView && !readonly && pbcDesign && (pbcDesign.canGenerate || pbcDesign.canSkipPrd) && !pbcRunRunning"
         type="button"
         class="btn tiny"
         :disabled="pbcDetailBusy"
@@ -1353,8 +1391,8 @@ function onErResize() { nextTick(computeErEdges); }
         data-testid="pbc-ad-regenerate-btn"
         @click="startPbcDetailDesign({ forceRegenerate: true })"
       >按最新 PRD/AT/原型重算</button>
-      <span v-if="view" class="tag" :class="source.tone" data-testid="ad-pbc-source">{{ source.text }}</span>
-      <span class="small muted" data-testid="ad-pbc-version">{{ view ? 'AD ' + view.version : '' }}</span>
+      <span v-if="showDetailedView" class="tag" :class="source.tone" data-testid="ad-pbc-source">{{ source.text }}</span>
+      <span v-if="showDetailedView" class="small muted" data-testid="ad-pbc-version">AD {{ view.version }}</span>
     </div>
 
     <!-- 上游 PRD / AT 漂移防脑裂提示条（#IL5UIB） -->
@@ -1379,11 +1417,28 @@ function onErResize() { nextTick(computeErEdges); }
         <div>
           <b class="small">
             <template v-if="pbcRunRunning">正在生成 PBC 详细 AD（C → D1 → D2 → E → F）</template>
-            <template v-else-if="isMacroSkeleton">当前为项目宏观 AD 绑定的战略骨架 · 待生成 PBC 详细 AD</template>
+            <template v-else-if="macroBound && !showDetailedView">已绑定项目宏观 AD 边界 · 尚未生成 PBC 详细 AD</template>
+            <template v-else-if="isMacroSkeleton">当前为项目宏观 AD 绑定的战略骨架 · 尚未生成 PBC 详细 AD</template>
             <template v-else>阶段二 · 基于本 PBC 的 PRD / AT 生成详细 AD</template>
           </b>
           <div class="small muted" style="margin-top: 2px">
             消费项目宏观 AD 边界与本 PBC 最新 PRD / AT（及可选原型），仅在本 PBC 边界内推导领域聚合、物理表、南北/东西向接口、事件时序与 ADR。
+          </div>
+          <div v-if="macroBoundarySummary && !showDetailedView" class="pbc-macro-summary" data-testid="pbc-ad-macro-boundary">
+            <div class="pbc-macro-summary-head">
+              <span v-if="macroBoundarySummary.pbcId" class="tag t-gray mono">{{ macroBoundarySummary.pbcId }}</span>
+              <b class="small">{{ macroBoundarySummary.pbcName || '本 PBC' }}</b>
+              <span v-if="macroBoundarySummary.macroRunId" class="small muted mono">来源 {{ macroBoundarySummary.macroRunId }}</span>
+            </div>
+            <div v-if="macroBoundarySummary.responsibility" class="small pbc-macro-summary-text" data-testid="pbc-ad-macro-responsibility">
+              <span class="muted">职责边界：</span>{{ macroBoundarySummary.responsibility }}
+            </div>
+            <div v-if="macroBoundarySummary.boundary" class="small muted">
+              <span>非职责边界：</span>{{ macroBoundarySummary.boundary }}
+            </div>
+            <div v-if="macroBoundarySummary.contextNames.length" class="pbc-macro-summary-ctxs" data-testid="pbc-ad-macro-contexts">
+              <span v-for="ctx in macroBoundarySummary.contextNames" :key="ctx" class="pbc-macro-ctx-chip">{{ ctx }}</span>
+            </div>
           </div>
         </div>
         <div class="row wrap" style="gap: 6px; align-items: center">
@@ -1463,7 +1518,7 @@ function onErResize() { nextTick(computeErEdges); }
     <div v-if="error && !showPbcStage2Card" class="small ad-warn" data-testid="ad-pbc-error">
       判不了：{{ error }}
     </div>
-    <template v-else-if="view">
+    <template v-else-if="showDetailedView">
       <div class="row wrap ad-pbc-strip" data-testid="ad-pbc-coverage">
         <span class="tag" :class="coverage.known ? 't-gray' : 't-warn'">{{ coverage.text }}</span>
         <span class="tag" :class="authInfo.tone" data-testid="ad-pbc-auth-state">{{ authInfo.state }}</span>
@@ -3269,6 +3324,42 @@ function onErResize() { nextTick(computeErEdges); }
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+.pbc-macro-summary {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ad-line, var(--line-e));
+  background: var(--ad-paper, var(--bg-card));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pbc-macro-summary-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pbc-macro-summary-text {
+  color: var(--ad-ink, var(--tx-2));
+  line-height: 1.5;
+}
+.pbc-macro-summary-ctxs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+.pbc-macro-ctx-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  border: 1px solid var(--ad-line, var(--line-e));
+  background: var(--ad-wash, var(--bg-inset));
+  color: var(--ad-ink, var(--tx-3));
 }
 .pbc-stage2-inputs {
   display: flex;
