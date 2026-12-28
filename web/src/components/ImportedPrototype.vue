@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import PrototypeImportPreview from './PrototypeImportPreview.vue';
 import { api, MAX_PROTOTYPE_IMPORT_BYTES } from '../api.js';
 import { S, currentUnit, refresh, refreshUnit, toast } from '../store.js';
+import { resolvePrototypeViewState, shouldShowNativeFrameMask } from '../prototypeView.js';
 
 const props = defineProps({
   unit: { type: String, required: true },
@@ -11,7 +12,10 @@ const props = defineProps({
   canWrite: { type: Boolean, required: true },
   canUploadDelivery: { type: Boolean, default: false },
   preferredSeq: { type: Number, default: null },
+  loading: { type: Boolean, default: false },
+  loadError: { type: Boolean, default: false },
 });
+const emit = defineEmits(['retry']);
 
 const history = computed(() => props.imports.slice().sort((a, b) => b.seq - a.seq));
 const requestedSeq = ref(null);
@@ -40,6 +44,32 @@ const nativeFullscreen = ref(false);
 const nativeRoute = ref(null);
 const previewReady = ref(false);
 const interactive = computed(() => selected.value?.mediaType === 'text/html');
+const viewState = computed(() => resolvePrototypeViewState({
+  loading: props.loading,
+  loadError: props.loadError,
+  selected: selected.value,
+}));
+const nativeFrameLoadedSeq = ref(null);
+const showNativeFrameMask = computed(() => shouldShowNativeFrameMask({
+  interactive: interactive.value,
+  selectedSeq: selected.value?.seq ?? null,
+  loadedSeq: nativeFrameLoadedSeq.value,
+}));
+let nativeFrameFallbackTimer = null;
+function clearNativeFrameTimer() {
+  if (nativeFrameFallbackTimer) {
+    clearTimeout(nativeFrameFallbackTimer);
+    nativeFrameFallbackTimer = null;
+  }
+}
+function markNativeFrameReady(seq) {
+  if (seq == null || selected.value?.seq !== seq) return;
+  clearNativeFrameTimer();
+  nativeFrameLoadedSeq.value = seq;
+}
+function onNativeFrameLoad(seq) {
+  markNativeFrameReady(seq);
+}
 // 工作台三栏中间区域较窄，默认以 1280px 桌面视口 1:1 渲染（可横向滚动或一键全屏），
 // 避免桌面原型误触发窄屏/移动端断点；也可切到“缩放适配”整屏查看。
 const nativePreset = computed(() =>
@@ -127,6 +157,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleGlobalKeydown);
   lifetime.abort();
   clearLocation();
+  clearNativeFrameTimer();
 });
 
 function handleGlobalKeydown(event) {
@@ -186,6 +217,14 @@ watch(() => selected.value?.seq, (seq) => {
   nativeRoute.value = null;
   openEvidence.value = null;
   clearLocation();
+  clearNativeFrameTimer();
+  nativeFrameLoadedSeq.value = null;
+  if (seq != null && interactive.value) {
+    // 兜底定时释放遮罩，避免慢网络或异常脚本导致加载遮罩永悬。
+    nativeFrameFallbackTimer = setTimeout(() => {
+      markNativeFrameReady(seq);
+    }, 8000);
+  }
 }, { immediate: true, flush: 'sync' });
 watch(() => props.canWrite, (allowed) => {
   if (allowed) return;
@@ -306,6 +345,9 @@ function receiveNativeMessage(event) {
   if (data?.channel !== ANNOTATION_CHANNEL) return;
 
   if (data.type === 'ready' || data.type === 'route') {
+    if (data.type === 'ready' && selected.value?.seq != null) {
+      markNativeFrameReady(selected.value.seq);
+    }
     const route = normalizeRoute(data.route);
     if (route === null) return;
     if (route !== nativeRoute.value) {
@@ -546,13 +588,13 @@ async function save() {
 <template>
   <slot name="header" :show-draw="canWrite && !!selected" :can-draw="readyToDraw && !saving"
     :drawing="drawing" :toggle-drawing="toggleDrawing" />
-  <section v-if="canWrite || selected" aria-labelledby="prototype-import-heading" class="card imported-prototype">
+  <section v-if="canWrite || selected || loading || loadError" aria-labelledby="prototype-import-heading" class="card imported-prototype">
     <div class="ch import-toolbar">
       <h3 id="prototype-import-heading">{{ canUploadDelivery ? '原型上传与预览' : '导入原型评审' }}</h3>
       <span v-if="selected" class="tag">{{ interactive ? '交互预览' : '只读预览' }}</span>
       <span v-if="selected?.deliveryVersion" class="tag">交付上传 {{ selected.deliveryVersion }}</span>
       <span class="spacer" />
-      <template v-if="canWrite">
+      <template v-if="canWrite && viewState !== 'loading'">
         <span class="small muted import-formats-hint" data-testid="prototype-upload-formats">支持 .html / .zip / 图片 / PDF</span>
         <template v-if="canUploadDelivery">
           <input ref="deliveryInput" data-testid="prototype-delivery-input" type="file" hidden
@@ -573,7 +615,31 @@ async function save() {
         （{{ activeMissingAssets.join('、') }}）
       </span>
     </div>
-    <p v-if="!selected" class="small muted import-message">
+    <div v-if="viewState === 'loading'" class="import-skeleton" role="status" aria-busy="true" data-testid="prototype-loading-skeleton">
+      <div class="import-skeleton-head">
+        <span class="proto-spinner" aria-hidden="true" />
+        <span class="small muted">正在加载原型与版本信息…</span>
+      </div>
+      <div class="import-skeleton-controls">
+        <span class="import-skel-bar" style="width: 220px; height: 28px" />
+        <span class="import-skel-bar" style="width: 140px; height: 28px" />
+      </div>
+      <div class="import-skeleton-stage">
+        <span class="import-skel-bar" style="width: 34%; height: 18px" />
+        <span class="import-skel-bar" style="width: 82%; height: 14px" />
+        <span class="import-skel-bar" style="width: 68%; height: 14px" />
+        <div class="import-skeleton-cards">
+          <span class="import-skel-block" />
+          <span class="import-skel-block" />
+          <span class="import-skel-block" />
+        </div>
+      </div>
+    </div>
+    <div v-else-if="viewState === 'error'" class="row wrap import-message" role="alert" style="gap: 8px; align-items: center" data-testid="prototype-load-error">
+      <span class="small import-error">单元原型状态读取失败，请重试。</span>
+      <button type="button" class="btn small" data-testid="prototype-load-retry" @click="emit('retry')">重新加载</button>
+    </div>
+    <p v-else-if="viewState === 'empty'" class="small muted import-message" data-testid="prototype-empty-guide">
       <template v-if="canUploadDelivery">交付原型支持单文件 .html 或含相对静态资源的 .zip 包（自动安全内联）。</template>
       评审可导入 .html、.zip、PNG、JPEG 和 PDF，单文件上限 20 MiB。
     </p>
@@ -638,10 +704,15 @@ async function save() {
         </p>
         <div ref="nativeViewport" class="native-preview-viewport" :class="{ 'is-scaled': nativeScale < 1 }"
           data-testid="prototype-native-viewport-box">
+          <div v-if="showNativeFrameMask" class="native-loading-mask" role="status" aria-live="polite" data-testid="prototype-native-loading">
+            <span class="proto-spinner" aria-hidden="true" />
+            <span class="small">正在渲染交互原型…</span>
+          </div>
           <iframe :key="selected.seq" ref="nativeFrame" :title="selected.fileName + ' 的交互预览'"
             :src="api.nativePrototypeURL(unit, selected.seq)" :style="nativeFrameStyle"
-            class="native-preview" data-testid="prototype-native-frame"
-            sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" />
+            class="native-preview" :class="{ 'is-loaded': !showNativeFrameMask }" data-testid="prototype-native-frame"
+            sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"
+            @load="onNativeFrameLoad(selected.seq)" />
         </div>
         <form v-if="canWrite && nativeReview.box && !drawing" class="import-form" @submit.prevent="save">
           <div class="field">
@@ -791,6 +862,84 @@ async function save() {
   border: 0;
   background: #fff;
   transform-origin: top left;
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+.native-preview.is-loaded {
+  opacity: 1;
+}
+.native-loading-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  backdrop-filter: blur(2px);
+  color: var(--tx-2);
+}
+.import-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 6px 2px 4px;
+}
+.import-skeleton-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.import-skeleton-controls {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.import-skeleton-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  min-height: 300px;
+  border: 1px solid var(--line-e);
+  border-radius: 8px;
+  background: var(--bg-inset);
+}
+.import-skeleton-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+  flex: 1;
+}
+.import-skel-bar,
+.import-skel-block {
+  display: block;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--bg-card) 25%, var(--bg-el) 50%, var(--bg-card) 75%);
+  background-size: 200% 100%;
+  animation: import-proto-shimmer 1.4s ease-in-out infinite;
+}
+.import-skel-block {
+  min-height: 140px;
+}
+.proto-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, var(--line-c));
+  border-top-color: var(--accent);
+  animation: import-proto-spin 0.75s linear infinite;
+}
+@keyframes import-proto-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@keyframes import-proto-spin {
+  to { transform: rotate(360deg); }
 }
 .native-preview-viewport.is-scaled .native-preview {
   position: absolute;

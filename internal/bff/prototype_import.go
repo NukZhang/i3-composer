@@ -2,7 +2,10 @@ package bff
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,7 +43,14 @@ const (
 	// 预览允许页面内联脚本和表单事件，嵌入文档使用独立源权限。
 	prototypeNativeCSP = "sandbox allow-scripts allow-forms; default-src 'none'; base-uri 'none'; script-src 'unsafe-inline' data: blob:; " +
 		"style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; media-src data: blob:; form-action 'none'; frame-ancestors 'self'"
+	// 原型原件按不可变 seq + digest 寻址，采用 private 缓存与 ETag 条件校验（304）提速二次回看。
+	prototypeCacheControl = "private, max-age=300, must-revalidate"
 )
+
+var nativeAnnotationScriptDigest = func() string {
+	sum := sha256.Sum256(nativeAnnotationScript)
+	return hex.EncodeToString(sum[:4])
+}()
 
 var errUnitRegistrationChanged = errors.New("单元登记已变化，请刷新后重新上传")
 
@@ -454,9 +464,10 @@ func (s *Server) servePrototypeImport(w http.ResponseWriter, r *http.Request, c 
 
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", "no-store")
+	h.Set("Cache-Control", prototypeCacheControl)
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	mediaType, disposition := meta.MediaType, "attachment"
+	injectedNative := false
 	switch mediaType {
 	case "image/png", "image/jpeg":
 		disposition = "inline"
@@ -471,6 +482,7 @@ func (s *Server) servePrototypeImport(w http.ResponseWriter, r *http.Request, c 
 		h.Set("X-DNS-Prefetch-Control", "off")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Add("Vary", "Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site")
+		h.Add("Vary", "Accept-Encoding")
 		dest := r.Header.Get("Sec-Fetch-Dest")
 		mode := r.Header.Get("Sec-Fetch-Mode")
 		site := r.Header.Get("Sec-Fetch-Site")
@@ -480,6 +492,7 @@ func (s *Server) servePrototypeImport(w http.ResponseWriter, r *http.Request, c 
 			disposition = "inline"
 			if nativeHTML {
 				data = nativeHTMLWithAnnotations(data)
+				injectedNative = true
 			}
 		}
 	case "application/pdf":
@@ -487,10 +500,93 @@ func (s *Server) servePrototypeImport(w http.ResponseWriter, r *http.Request, c 
 	default:
 		return errors.New("账本中的原型媒体类型不受支持")
 	}
+
+	etag := prototypeETag(meta.Digest, disposition, injectedNative)
+	if etag != "" {
+		h.Set("ETag", etag)
+		if prototypeETagMatches(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return nil
+		}
+	}
+
 	h.Set("Content-Type", mediaType)
 	h.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": meta.FileName}))
+
+	// 对 HTML/文本响应按 Accept-Encoding 启用 gzip 压缩（Range 请求保留原字节切片路径），显著降低公网传输体积。
+	if strings.HasPrefix(meta.MediaType, "text/") && r.Header.Get("Range") == "" && acceptsGzipEncoding(r.Header.Get("Accept-Encoding")) {
+		var gzBuf bytes.Buffer
+		gz, gerr := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed)
+		if gerr == nil {
+			if _, werr := gz.Write(data); werr == nil && gz.Close() == nil {
+				h.Set("Content-Encoding", "gzip")
+				h.Set("Content-Length", strconv.Itoa(gzBuf.Len()))
+				w.WriteHeader(http.StatusOK)
+				if r.Method != http.MethodHead {
+					_, _ = w.Write(gzBuf.Bytes())
+				}
+				return nil
+			}
+		}
+	}
+
 	http.ServeContent(w, r, meta.FileName, time.Time{}, bytes.NewReader(data))
 	return nil
+}
+
+func prototypeETag(digest, disposition string, injectedNative bool) string {
+	clean := strings.TrimPrefix(strings.TrimSpace(digest), "sha256:")
+	if clean == "" {
+		return ""
+	}
+	if len(clean) > 24 {
+		clean = clean[:24]
+	}
+	mode := "raw-" + disposition
+	if injectedNative {
+		mode = "native-" + disposition + "-" + nativeAnnotationScriptDigest
+	}
+	return fmt.Sprintf(`"proto-%s-%s"`, clean, mode)
+}
+
+func prototypeETagMatches(headerVal, etag string) bool {
+	headerVal = strings.TrimSpace(headerVal)
+	if headerVal == "" || etag == "" {
+		return false
+	}
+	if headerVal == "*" {
+		return true
+	}
+	normTarget := strings.TrimPrefix(etag, "W/")
+	for _, part := range strings.Split(headerVal, ",") {
+		cand := strings.TrimSpace(part)
+		if cand == "" {
+			continue
+		}
+		if cand == etag || strings.TrimPrefix(cand, "W/") == normTarget {
+			return true
+		}
+	}
+	return false
+}
+
+func acceptsGzipEncoding(headerVal string) bool {
+	for _, part := range strings.Split(strings.ToLower(headerVal), ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		enc, params, _ := strings.Cut(part, ";")
+		if strings.TrimSpace(enc) != "gzip" {
+			continue
+		}
+		if strings.Contains(strings.ReplaceAll(params, " ", ""), "q=0") &&
+			!strings.Contains(strings.ReplaceAll(params, " ", ""), "q=0.") {
+			return false
+		}
+		return true
+	}
+	return false
 }
 
 func decodePrototypeLine(raw json.RawMessage) (*store.AnnoLine, error) {
