@@ -537,19 +537,35 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 		return out
 	}
 
-	// 全局参与者名称：跨单元汇总，北向接口里的 actor ID 不再只查本单元。
+	// 全局参与者名称与已登记外部参与方索引：跨单元汇总，北向接口与事件消费方里的 actor ID 不再只查本单元。
+	knownActorIDs := map[string]bool{}
+	knownActorNames := map[string]bool{}
 	for _, in := range inputs {
 		if in.View.Design == nil {
 			continue
 		}
 		for _, a := range in.View.Design.Actors {
 			id, name := strings.TrimSpace(a.ID), strings.TrimSpace(a.Name)
+			if id != "" {
+				knownActorIDs[id] = true
+				knownActorIDs[strings.ToUpper(id)] = true
+			}
+			if name != "" {
+				knownActorNames[name] = true
+			}
 			if id != "" && name != "" {
 				if _, exists := out.ActorNames[id]; !exists {
 					out.ActorNames[id] = name
 				}
 			}
 		}
+	}
+	isRegisteredActor := func(ref string) bool {
+		ref = strings.TrimSpace(ref)
+		if ref == "" {
+			return false
+		}
+		return knownActorIDs[ref] || knownActorIDs[strings.ToUpper(ref)] || knownActorNames[ref]
 	}
 
 	// 卡片索引：key → 卡片；同一作用域内可能缺 PBC 声明，用单元本身合成一张，
@@ -777,8 +793,8 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 		addCard(in, key, displayID, name, "", "", "", nil, true)
 	}
 
-	// resolveKey 先按本单元作用域解析；找不到时按原始 PBC ID / 名称在其它单元里
-	// 唯一匹配（跨单元依赖常见写法），有歧义就判不了、不猜。
+	// resolveKey 先按本单元作用域解析；找不到时依次按 PBC ID、已绑定 unit ID、
+	// PBC 规范名 / 绑定单元名在项目内唯一匹配，有歧义就判不了、不猜。
 	resolveKey := func(unit, local string) string {
 		local = strings.TrimSpace(local)
 		if local == "" {
@@ -788,16 +804,40 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 		if _, ok := cards[k]; ok {
 			return k
 		}
-		match, n := "", 0
-		for _, ck := range cardKeys {
-			c := cards[ck]
-			if c != nil && (c.ID == local || c.Name == local) {
-				match = ck
-				n++
+		uniqueMatch := func(pred func(*ADOverviewPBC) bool) string {
+			match, n := "", 0
+			for _, ck := range cardKeys {
+				c := cards[ck]
+				if c != nil && pred(c) {
+					match = ck
+					n++
+				}
 			}
+			if n == 1 {
+				return match
+			}
+			return ""
 		}
-		if n == 1 {
-			return match
+		if hit := uniqueMatch(func(c *ADOverviewPBC) bool {
+			return strings.EqualFold(strings.TrimSpace(c.ID), local) || strings.TrimSpace(c.Unit) == local
+		}); hit != "" {
+			return hit
+		}
+		if hit := uniqueMatch(func(c *ADOverviewPBC) bool {
+			return strings.TrimSpace(c.Name) == local || strings.TrimSpace(c.UnitName) == local
+		}); hit != "" {
+			return hit
+		}
+		// 兼容带名称的「PBC-002 告警工单域」或「PBC-002《告警工单域》」写法。
+		if hit := uniqueMatch(func(c *ADOverviewPBC) bool {
+			cid := strings.TrimSpace(c.ID)
+			if cid == "" {
+				return false
+			}
+			return strings.HasPrefix(strings.ToUpper(local), strings.ToUpper(cid)+" ") ||
+				strings.HasPrefix(strings.ToUpper(local), strings.ToUpper(cid)+"《")
+		}); hit != "" {
+			return hit
 		}
 		return ""
 	}
@@ -1022,10 +1062,15 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 				}
 				consumerKey := resolveKey(unit, cID)
 				if _, ok := cards[consumerKey]; !ok {
+					// 已在宏观 AD / BRD 中登记的外部参与方/外部系统（如 ACT-018）属于合法外部通知/集成消费方，
+					// 不误报为 EVENT_CONSUMER_UNKNOWN；仅对既非已知 PBC 又非已登记 Actor 的未知消费方报诊断。
+					if isRegisteredActor(cID) {
+						continue
+					}
 					addDiag(ADOverviewDiagnostic{
 						Code: "EVENT_CONSUMER_UNKNOWN", Topic: topic, Version: version,
 						Severity: ADSeverityWarn, Unit: unit,
-						Text: "事件 " + topic + " 的消费方 " + cID + " 无法解析为项目内 PBC",
+						Text: "事件 " + topic + " 的消费方 " + cID + " 无法解析为项目内 PBC 或已登记外部参与方",
 					})
 					continue
 				}
@@ -1058,6 +1103,12 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 					consumers = append(consumers, cID)
 				}
 			}
+			// 单 PBC 单元的订阅条目若未重复填 consumers，默认归属本单元唯一 PBC，确保跨 PBC 发布/订阅双向可连线。
+			if len(consumers) == 0 && len(unitCards[unit]) == 1 {
+				if c := cards[unitCards[unit][0]]; c != nil && strings.TrimSpace(c.ID) != "" {
+					consumers = append(consumers, strings.TrimSpace(c.ID))
+				}
+			}
 			if len(consumers) == 0 {
 				addDiag(ADOverviewDiagnostic{
 					Code: "EVENT_CONSUMER_UNKNOWN", Topic: topic, Version: version,
@@ -1069,10 +1120,13 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 			for _, cID := range consumers {
 				consumerKey := resolveKey(unit, cID)
 				if _, ok := cards[consumerKey]; !ok {
+					if isRegisteredActor(cID) {
+						continue
+					}
 					addDiag(ADOverviewDiagnostic{
 						Code: "EVENT_CONSUMER_UNKNOWN", Topic: topic, Version: version,
 						Severity: ADSeverityWarn, Unit: unit,
-						Text: "订阅事件 " + topic + " 的消费方 " + cID + " 无法解析为项目内 PBC",
+						Text: "订阅事件 " + topic + " 的消费方 " + cID + " 无法解析为项目内 PBC 或已登记外部参与方",
 					})
 					continue
 				}

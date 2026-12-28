@@ -113,6 +113,8 @@ type ADRequirement struct {
 	Title  string `json:"title,omitempty"`
 	Text   string `json:"text,omitempty"`
 	Status string `json:"status,omitempty"`
+	// PBCID 标识该需求归属的 PBC ID（可选；omitempty 保证旧账本字节不变）。
+	PBCID string `json:"pbcId,omitempty"`
 	ADMeta
 }
 
@@ -198,6 +200,8 @@ type ADPBC struct {
 	ContextID       string   `json:"contextId,omitempty"`
 	DeploymentID    string   `json:"deploymentId,omitempty"`
 	DependsOnPBCIDs []string `json:"dependsOnPbcIds,omitempty"`
+	// CapabilityRefs 记录归属本 PBC 的需求/能力 ID 清单（可选；omitempty 保证旧账本字节不变）。
+	CapabilityRefs []string `json:"capabilityRefs,omitempty"`
 	ADMeta
 }
 

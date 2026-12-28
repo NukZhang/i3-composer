@@ -273,8 +273,15 @@ test('PBCADPanel 切换到 api-ns 与 api-ew 正确渲染 apiDetailRows 且无�
 
   const PBCADPanel = compileSFC('PBCADPanel.vue', pbcAdPanelSource, {
     '../store.js': {
-      S: Vue.reactive({ projId: 'proj-iot', pbcId: 'iot-unit', tick: 0 }),
+      S: Vue.reactive({
+        projId: 'proj-iot',
+        pbcId: 'iot-unit',
+        tick: 0,
+        stateStatus: 'ready',
+        state: { pbc: 'iot-unit', versions: { ad: [{ v: '1.0.1' }] } },
+      }),
       refresh: async () => {},
+      refreshUnit: async () => {},
       toast: () => {},
     },
     '../api.js': {

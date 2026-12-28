@@ -7,7 +7,7 @@
 // 的 action=update（块级补丁 / 条目级 $delete），每次保存落一版未确认草稿，
 // 授权清除与确认保护由服务端处理。
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
-import { S, refresh, toast } from '../store.js';
+import { S, refresh, refreshUnit, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import ADSequenceDiagram from './ADSequenceDiagram.vue';
@@ -43,7 +43,9 @@ import {
   pbcDesignStageSteps,
   pbcDetailStartBody,
   pbcGroupsOf,
+  pbcRunBannerState,
   physicalModel,
+  resolveUnitADLoadAction,
   sequenceList,
   upstreamDriftBanner,
 } from '../adWorkbench.js';
@@ -106,23 +108,30 @@ const editJSON = reactive({});
 // 两段式 AD 阶段二（PBC 级详细 AD）触发、轮询与跳过 PRD 开关（#IL5UIB）。
 const pbcDetailBusy = ref(false);
 const allowSkipPrd = ref(false);
+const unitStateMatches = computed(() => !!(S.state && S.state.pbc === props.unit));
 const pbcDesign = computed(() => {
   if (props.previewSource) return null;
-  return (view.value && view.value.pbcDesign) || (S.state && S.state.pbcDesign) || null;
+  return (view.value && view.value.pbcDesign) || (unitStateMatches.value && S.state.pbcDesign) || null;
 });
 const upstreamDrift = computed(() => {
   if (props.previewSource) return null;
-  return (view.value && view.value.upstreamDrift) || (S.state && S.state.upstreamDrift) || null;
+  return (view.value && view.value.upstreamDrift) || (unitStateMatches.value && S.state.upstreamDrift) || null;
 });
 const isMacroSkeleton = computed(() => (
   !!(pbcDesign.value && pbcDesign.value.isMacroSkeleton)
   || !!(view.value && view.value.stageScope === 'macro_skeleton')
 ));
+const unitLoadAction = computed(() => resolveUnitADLoadAction({
+  previewSource: props.previewSource,
+  unit: props.unit,
+  state: S.state,
+  stateStatus: S.stateStatus,
+}));
+const unitStateLoading = computed(() => unitLoadAction.value === 'wait');
 const hasUnitAD = computed(() => {
   if (props.previewSource || !props.unit) return null;
-  const st = S.state;
-  if (!st || st.pbc !== props.unit) return null;
-  return Array.isArray(st.versions && st.versions.ad) && st.versions.ad.length > 0;
+  if (!unitStateMatches.value) return null;
+  return Array.isArray(S.state.versions && S.state.versions.ad) && S.state.versions.ad.length > 0;
 });
 const isLegacyMacroSkeleton = computed(() => !props.previewSource && isMacroSkeleton.value);
 // 无 AD 版本或存量 macro_skeleton 骨架态时隐藏半截 coverage/未授权/设计检查与 8 个空白页签，
@@ -149,10 +158,14 @@ const pbcInputChips = computed(() => pbcDesignInputChips(pbcDesign.value));
 const pbcStageSteps = computed(() => pbcDesignStageSteps(pbcDesign.value));
 const driftBanner = computed(() => upstreamDriftBanner(upstreamDrift.value));
 const pbcRun = computed(() => (pbcDesign.value && pbcDesign.value.run) || null);
-const pbcRunRunning = computed(() => !!(pbcRun.value && pbcRun.value.status === 'running'));
+const pbcRunRunning = computed(() => {
+  const st = String((pbcRun.value && pbcRun.value.status) || '').trim().toLowerCase();
+  return st === 'running' || st === 'queued' || st === 'pending';
+});
+const pbcRunBanner = computed(() => pbcRunBannerState(pbcRun.value));
 const showPbcStage2Card = computed(() => {
   if (props.previewSource || !pbcDesign.value) return false;
-  return !showDetailedView.value || pbcRunRunning.value || (pbcRun.value && pbcRun.value.status === 'blocked');
+  return !showDetailedView.value || pbcRunRunning.value || (pbcRun.value && (pbcRun.value.status === 'blocked' || pbcRun.value.status === 'failed'));
 });
 const canTriggerPbcDetail = computed(() => {
   const pd = pbcDesign.value;
@@ -396,11 +409,16 @@ function itemKey(o, i) {
   return (o && (o.id || o.name)) || `item-${i}`;
 }
 
+let loadSeq = 0;
+
 async function load() {
+  const seq = ++loadSeq;
+  const action = unitLoadAction.value;
   const preview = props.previewSource;
-  if (preview && preview.project && preview.pbcId) {
+  if (action === 'preview' && preview && preview.project && preview.pbcId) {
     try {
       const out = await api.adOverviewCandidate(preview.project, preview.pbcId, preview.runId);
+      if (seq !== loadSeq) return;
       view.value = out;
       error.value = '';
       const gs = pbcGroupsOf(out);
@@ -410,24 +428,27 @@ async function load() {
       if (!Object.keys(openPhysical.value).length) openPhysical.value = open;
       if (!selSeqId.value && (out.sequences && out.sequences.pbc || []).length) selSeqId.value = out.sequences.pbc[0].id || '';
     } catch (e) {
+      if (seq !== loadSeq) return;
       view.value = null;
       error.value = e.message;
     }
     return;
   }
-  if (!props.unit) {
+  if (action === 'clear' || action === 'wait' || action === 'no-ad') {
+    // 单元未就绪（等待 /api/state）或已确认尚无 AD 版本时，严禁抢跑发起 GET /api/artifacts/ad-design。
     view.value = null;
     error.value = '';
     return;
   }
-  // /api/state 已明确该单元尚未生成任何 AD 版本时，直接展示阶段二引导态，避免发出必然 404 的 ad-design 请求。
-  if (hasUnitAD.value === false) {
+  if (action === 'state-error') {
     view.value = null;
-    error.value = '';
+    error.value = '单元状态加载失败，请刷新重试';
     return;
   }
+  const targetUnit = props.unit;
   try {
-    const out = await api.adDesign(props.unit);
+    const out = await api.adDesign(targetUnit);
+    if (seq !== loadSeq || props.unit !== targetUnit) return;
     view.value = out;
     error.value = '';
     const gs = pbcGroupsOf(out);
@@ -445,12 +466,17 @@ async function load() {
       selSeqId.value = out.sequences.pbc[0].id || '';
     }
   } catch (e) {
+    if (seq !== loadSeq || props.unit !== targetUnit) return;
     view.value = null;
     error.value = e.message;
   }
 }
 
-watch(() => [props.unit, S.tick, hasUnitAD.value, props.previewSource && props.previewSource.project, props.previewSource && props.previewSource.pbcId, props.previewSource && props.previewSource.runId], () => { load(); }, { immediate: true });
+watch(
+  () => [props.unit, S.tick, unitLoadAction.value, props.previewSource && props.previewSource.project, props.previewSource && props.previewSource.pbcId, props.previewSource && props.previewSource.runId],
+  () => { load(); },
+  { immediate: true },
+);
 watch(selApiId, () => {});
 watch(() => [tab.value, nsApis.value.items.length, ewApis.value.items.length], () => {
   const list = tab.value === 'api-ew' ? ewApis.value.items : nsApis.value.items;
@@ -497,13 +523,11 @@ watch(pbcRunRunning, (running, prev) => {
   if (running) {
     pbcDetailPollTimer = setInterval(() => {
       if (!pbcDetailBusy.value) {
-        refresh();
-        load();
+        (typeof refreshUnit === 'function' ? refreshUnit() : refresh());
       }
     }, 2000);
   } else if (prev && !running) {
-    refresh();
-    load();
+    (typeof refreshUnit === 'function' ? refreshUnit({ syncGlobalBg: true }) : refresh());
   }
 }, { immediate: true });
 onBeforeUnmount(stopPbcDetailPoll);
@@ -531,7 +555,7 @@ async function startPbcDetailDesign(opts = {}) {
     } else if (res && res.detail) {
       toast(res.detail, '');
     }
-    await refresh();
+    await (typeof refreshUnit === 'function' ? refreshUnit({ syncGlobalBg: true }) : refresh());
     await load();
   } catch (e) {
     toast(e.message || '发起 PBC 详细 AD 失败', 'err');
@@ -549,7 +573,7 @@ async function cancelPbcDetailDesign() {
   try {
     await api.cancelDesignRun(proj, runId, '在 PBC AD 页取消详细设计');
     toast('已取消 PBC 详细 AD 生成', 'ok');
-    await refresh();
+    await (typeof refreshUnit === 'function' ? refreshUnit({ syncGlobalBg: true }) : refresh());
     await load();
   } catch (e) {
     toast(e.message || '取消失败', 'err');
@@ -1507,15 +1531,25 @@ function onErResize() { nextTick(computeErEdges); }
           <span>{{ st.label }}</span>
         </span>
       </div>
-      <div v-if="pbcRun && pbcRun.errorSummary && pbcRun.status !== 'done'" class="small ad-warn" style="margin-top: 6px" data-testid="pbc-ad-run-error">
-        <b>生成阻塞：</b>{{ pbcRun.errorSummary }}
+      <div v-if="pbcRunBanner.kind === 'recovering'" class="small pbc-run-recovering" style="margin-top: 6px" data-testid="pbc-ad-run-recovering">
+        <div>{{ pbcRunBanner.headline }}</div>
+        <details v-if="pbcRunBanner.detail" class="pbc-run-recovering-details">
+          <summary class="muted">查看当前自动修复详情</summary>
+          <div class="muted">{{ pbcRunBanner.detail }}</div>
+        </details>
+      </div>
+      <div v-else-if="pbcRunBanner.kind === 'blocked'" class="small ad-warn" style="margin-top: 6px" data-testid="pbc-ad-run-error">
+        <b>{{ pbcRunBanner.headline }}</b>{{ pbcRunBanner.detail }}
       </div>
     </div>
 
     <div v-if="view && (view.candidate || view.source === 'design_draft')" class="small ad-candidate-note" data-testid="ad-pbc-candidate-note">
       候选 PBC · 设计草案（只读）：来自完成的设计快照；尚未绑定交付单元，绑定不会自动确认或授权。
     </div>
-    <div v-if="error && !showPbcStage2Card" class="small ad-warn" data-testid="ad-pbc-error">
+    <div v-if="unitStateLoading" class="small muted pbc-ad-loading" data-testid="ad-pbc-loading">
+      正在加载单元状态…
+    </div>
+    <div v-else-if="error && !showPbcStage2Card" class="small ad-warn" data-testid="ad-pbc-error">
       判不了：{{ error }}
     </div>
     <template v-else-if="showDetailedView">
@@ -3804,5 +3838,32 @@ function onErResize() { nextTick(computeErEdges); }
   padding: 4px 9px;
   margin-bottom: 6px;
   font-size: 11.5px;
+}
+.pbc-ad-loading {
+  border: 1px dashed var(--ad-line, var(--line-e));
+  background: var(--ad-wash, var(--bg-inset));
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 4px 0 8px;
+}
+.pbc-run-recovering {
+  border: 1px solid color-mix(in srgb, var(--ad-blue, #236da8) 32%, var(--ad-line, var(--line-e)));
+  background: color-mix(in srgb, var(--ad-blue, #236da8) 7%, var(--ad-paper, var(--bg-card)));
+  color: var(--ad-ink, var(--tx-2));
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+.pbc-run-recovering-details {
+  margin-top: 4px;
+}
+.pbc-run-recovering-details summary {
+  cursor: pointer;
+  font-size: 11px;
+}
+.pbc-run-recovering-details > div {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 </style>

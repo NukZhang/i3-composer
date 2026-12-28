@@ -70,15 +70,53 @@ func (s *Server) savePrototypeImport(w http.ResponseWriter, r *http.Request, c r
 	}
 	var meta store.PrototypeImport
 	if delivery {
-		if !strings.EqualFold(path.Ext(name), ".html") || !validPrototypeHTML(data) {
-			rejection := fmt.Errorf("%w：交付原型仅支持一个有效的 UTF-8 .html 文件", errBadRequest)
+		switch {
+		case isPrototypeZip(name, data):
+			bundled, outName, missing, zerr := unpackAndInlinePrototypeZip(data, name)
+			if zerr != nil {
+				return s.rejectUpload(r, c.Role, audit, "delivery-zip", data, zerr)
+			}
+			data = bundled
+			name = outName
+			meta.MediaType = "text/html"
+			if len(missing) > 0 {
+				meta.MissingAssets = missing
+				meta.RelativeAssetsWarning = formatRelativeAssetsWarning(missing)
+			}
+		case strings.EqualFold(path.Ext(name), ".html") && validPrototypeHTML(data):
+			meta.MediaType = "text/html"
+			if missing := detectMissingRelativeHTMLAssets(data); len(missing) > 0 {
+				meta.MissingAssets = missing
+				meta.RelativeAssetsWarning = formatRelativeAssetsWarning(missing)
+			}
+		default:
+			rejection := fmt.Errorf("%w：交付原型仅支持有效的 UTF-8 .html 文件或含相对静态资源的 .zip 原型包", errBadRequest)
 			return s.rejectUpload(r, c.Role, audit, "delivery-html", data, rejection)
 		}
-		meta.MediaType = "text/html"
 	} else {
-		meta, err = validatePrototypeFile(r.Context(), data)
-		if err != nil {
-			return s.rejectUpload(r, c.Role, audit, "prototype-format", data, err)
+		if isPrototypeZip(name, data) {
+			bundled, outName, missing, zerr := unpackAndInlinePrototypeZip(data, name)
+			if zerr != nil {
+				return s.rejectUpload(r, c.Role, audit, "prototype-zip", data, zerr)
+			}
+			data = bundled
+			name = outName
+			meta = store.PrototypeImport{MediaType: "text/html"}
+			if len(missing) > 0 {
+				meta.MissingAssets = missing
+				meta.RelativeAssetsWarning = formatRelativeAssetsWarning(missing)
+			}
+		} else {
+			meta, err = validatePrototypeFile(r.Context(), data)
+			if err != nil {
+				return s.rejectUpload(r, c.Role, audit, "prototype-format", data, err)
+			}
+			if meta.MediaType == "text/html" {
+				if missing := detectMissingRelativeHTMLAssets(data); len(missing) > 0 {
+					meta.MissingAssets = missing
+					meta.RelativeAssetsWarning = formatRelativeAssetsWarning(missing)
+				}
+			}
 		}
 	}
 	meta.FileName = name

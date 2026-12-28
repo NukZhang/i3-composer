@@ -262,6 +262,9 @@ type PrototypeImport struct {
 	Source         string `json:"source,omitempty"`
 	Summary        string `json:"summary,omitempty"`
 	IdempotencyKey string `json:"idempotencyKey,omitempty"`
+	// 孤立 HTML 引用未内联本地相对资源时的非阻断提醒（omitempty 保持老账本重放字节完全兼容）。
+	MissingAssets         []string `json:"missingAssets,omitempty"`
+	RelativeAssetsWarning string   `json:"relativeAssetsWarning,omitempty"`
 }
 
 // PrototypeDeliveryDraft 让制品版本和原件共用同一事实序号。

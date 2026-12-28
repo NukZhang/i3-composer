@@ -88,6 +88,15 @@ func ADDesignPrompt(in ADStageInput) (system, user string, ok bool) {
 		} else {
 			snapBase = CompactADContractForStageD(in.Base, subStage)
 		}
+	} else if in.Stage == ADDesignStageE &&
+		(strings.TrimSpace(in.Base.StageScope) == ADStageScopePBCDetail ||
+			strings.TrimSpace(in.Run.Mode) == ADDesignModePBCDetail ||
+			in.PBCContext != nil) {
+		tmp := in.Base
+		if strings.TrimSpace(tmp.StageScope) == "" {
+			tmp.StageScope = ADStageScopePBCDetail
+		}
+		snapBase = FilterContractForPBCStageEPrompt(tmp)
 	}
 	base, _ := json.Marshal(snapBase)
 	fmt.Fprintf(&b, "\n已有设计快照（只读，作为本阶段的输入）：\n%s\n", string(base))
@@ -162,7 +171,7 @@ func adDesignStageInstructionFor(stage, subStage string) string {
    - 每条接口必填 request 与 response 短摘要（≤20 字）；providerPbcId 与 providerComponentId 必须归属快照中真实存在的同一 PBC 与组件；
    - **错误码全局唯一含义约束**：全系统同一错误码（如 E_WORKORDER_SELF_ACCEPT）在不同接口中的 meaning 必须完全一致，不同业务拒绝场景请使用不同错误码（严禁同码不同义导致 API_ERROR_MEANING_CONFLICT）；
    - apiSpecs 必须与 apis 一一对应（同接口键「METHOD 空格 /path」、同方向、归属与消费方一致）。
-3. 事件（events / eventSpecs）：写 8–12 条关键跨 PBC 事件（每个订阅主题必须有同主题 pub 记录，写清 producerPbcId/ownerComponentId/consumers/direction/payload）；在 eventSpecs 上为关键跨 PBC 异步事件填写可选可靠投递字段：idempotencyKey、retryPolicy、orderingKey、dlqTopic。
+3. 事件（events / eventSpecs）：写 8–12 条关键跨 PBC 事件（每个订阅主题必须有同主题 pub 记录，写清 producerPbcId/ownerComponentId/consumers/direction/payload）；若领域事件由项目内其他 PBC 消费，consumers / consumerPbcIds 必须填写对应的项目内 PBC ID（如 PBC-002），仅当消费方确实属于外部系统或外部参与方时才填写已登记的 ACT-xxx；在 eventSpecs 上为关键跨 PBC 异步事件填写可选可靠投递字段：idempotencyKey、retryPolicy、orderingKey、dlqTopic。
 4. 时序（systemSequences 写 4 条覆盖主要业务主线，每条 ≤4 消息；pbcSequences 写 1–2 条，若有岗位分离流程须按不同角色逐步写出，每条 ≤5 消息）：每条消息的 from/to 必须使用快照或本步中真实存在的 ID，ref 必须严格等于 apis 中的接口键（METHOD 空格 /path）或 events 中的主题。
 5. 输出必须是紧凑单个 JSON 对象（目标 ≤22,000 字符），不写 meta/provenance/source 等可选元数据。`
 		}
@@ -292,7 +301,21 @@ func adRenderPBCContextPrompt(stage, subStage string, pctx *ADPBCDesignContext) 
 	}
 	b.WriteString("单 PBC 详细设计硬性边界：\n")
 	b.WriteString("- 本次仅针对上述目标 PBC 推导阶段 C–F，严禁改写或新增其他 PBC；所有聚合/组件/物理表/接口/事件必须归属该目标 PBC。\n")
-	b.WriteString("- 快照中的 `pbcs` 仅保留目标 PBC；`apis.consumers` / `apiSpecs.consumerPbcIds` / `events.consumers` / `eventSpecs.consumerPbcIds` / 时序 `from`/`to` 只能使用快照里已登记的 ID（本 PBC、本 PBC 组件、`actors` 中的角色或外部系统），不要引用快照 `pbcs` 之外的其他 `PBC-xxx` ID 以免触发 REF_TARGET_MISSING。\n")
+	b.WriteString("- 跨 PBC 异步事件与东西向消费方硬性规则：若领域事件由本项目内其他兄弟 PBC 消费，`events.consumers` / `eventSpecs.consumerPbcIds` **必须填写下方清单中对应的项目内兄弟 PBC ID（如 `PBC-002`）**（系统允许单 PBC 详细设计在事件与东西向接口消费方引用项目内兄弟 `PBC-xxx`，不会触发 REF_TARGET_MISSING）；**仅当消费方确实属于项目外部系统或外部参与方时**，才填写快照 `actors` 中已登记的 `ACT-xxx`；严禁将内部兄弟 PBC 消费事件错写成外部 `ACT-xxx`。\n")
+	b.WriteString("- 除上述跨 PBC 消费方允许填写兄弟 `PBC-xxx` 外，南北向接口 `consumers` 与域内时序 `from`/`to` 仍须使用快照中已登记的对象 ID（本 PBC、本 PBC 组件、`actors` 中的角色或外部系统）。\n")
+	if stage == ADDesignStageE {
+		b.WriteString("- 阶段 E 需求覆盖边界：仅需覆盖归属当前目标 PBC 的需求及本 PBC 的 PRD / AT 场景，严禁为其他兄弟 PBC 的需求编造用例或验收场景。\n")
+	}
+	if len(pctx.SiblingPBCs) > 0 {
+		b.WriteString("\n本项目全部兄弟 PBC 清单（跨 PBC 异步事件消费方与东西向调用方必须优先引用下列 PBC ID）：\n")
+		for _, peer := range pctx.SiblingPBCs {
+			fmt.Fprintf(&b, "- %s %s", strings.TrimSpace(peer.ID), strings.TrimSpace(peer.Name))
+			if strings.TrimSpace(peer.Responsibility) != "" {
+				fmt.Fprintf(&b, "：%s", strings.TrimSpace(peer.Responsibility))
+			}
+			b.WriteString("\n")
+		}
+	}
 	if strings.TrimSpace(pctx.MacroSummary) != "" {
 		fmt.Fprintf(&b, "\n项目宏观 AD 战略边界与同项目其他 PBC 概览（用于保持全局概念与边界一致，不要把其他 PBC 的职责画进本 PBC）：\n%s\n",
 			adTruncatePromptRunes(pctx.MacroSummary, 4000))

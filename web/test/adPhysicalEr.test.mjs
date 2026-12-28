@@ -417,7 +417,18 @@ test('PBCADPanel 物理模型页签：展示中文表名 + 英文表名，点击
   };
 
   const PBCADPanel = compileSFC('PBCADPanel.vue', pbcAdPanelSource, {
-    '../store.js': { S: Vue.reactive({ projId: 'pf78b', pbcId: 'pbc-568187ef', tick: 0 }), refresh: async () => {}, toast: () => {} },
+    '../store.js': {
+      S: Vue.reactive({
+        projId: 'pf78b',
+        pbcId: 'pbc-568187ef',
+        tick: 0,
+        stateStatus: 'ready',
+        state: { pbc: 'pbc-568187ef', versions: { ad: [{ v: '1.0.1' }] } },
+      }),
+      refresh: async () => {},
+      refreshUnit: async () => {},
+      toast: () => {},
+    },
     '../api.js': { api: { adDesign: async () => mockResponse } },
     '../icons.js': { icon },
     './ADSequenceDiagram.vue': { default: stubComp },

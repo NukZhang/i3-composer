@@ -59,21 +59,30 @@ func (e *ADStageModelFailure) Unwrap() error {
 	return e.Err
 }
 
-// ADPBCDesignContext 是两段式 AD 阶段二（pbc_detail）注入给 C–F 阶段的本 PBC 上游上下文（#IL5UIB）。
-type ADPBCDesignContext struct {
-	UnitID         string `json:"unitId,omitempty"`
-	UnitName       string `json:"unitName,omitempty"`
-	PBCID          string `json:"pbcId,omitempty"`
-	PBCName        string `json:"pbcName,omitempty"`
+// ADPBCReference 描述同项目兄弟 PBC 的摘要，供阶段二 Stage D2 准确填写跨 PBC 异步事件消费方。
+type ADPBCReference struct {
+	ID             string `json:"id"`
+	Name           string `json:"name,omitempty"`
 	Responsibility string `json:"responsibility,omitempty"`
 	Boundary       string `json:"boundary,omitempty"`
-	MacroSummary   string `json:"macroSummary,omitempty"`
-	PRDVersion     string `json:"prdVersion,omitempty"`
-	PRDText        string `json:"prdText,omitempty"`
-	ATVersion      string `json:"atVersion,omitempty"`
-	ATText         string `json:"atText,omitempty"`
-	ProtoVersion   string `json:"protoVersion,omitempty"`
-	ProtoSummary   string `json:"protoSummary,omitempty"`
+}
+
+// ADPBCDesignContext 是两段式 AD 阶段二（pbc_detail）注入给 C–F 阶段的本 PBC 上游上下文（#IL5UIB）。
+type ADPBCDesignContext struct {
+	UnitID         string           `json:"unitId,omitempty"`
+	UnitName       string           `json:"unitName,omitempty"`
+	PBCID          string           `json:"pbcId,omitempty"`
+	PBCName        string           `json:"pbcName,omitempty"`
+	Responsibility string           `json:"responsibility,omitempty"`
+	Boundary       string           `json:"boundary,omitempty"`
+	MacroSummary   string           `json:"macroSummary,omitempty"`
+	SiblingPBCs    []ADPBCReference `json:"siblingPbcs,omitempty"`
+	PRDVersion     string           `json:"prdVersion,omitempty"`
+	PRDText        string           `json:"prdText,omitempty"`
+	ATVersion      string           `json:"atVersion,omitempty"`
+	ATText         string           `json:"atText,omitempty"`
+	ProtoVersion   string           `json:"protoVersion,omitempty"`
+	ProtoSummary   string           `json:"protoSummary,omitempty"`
 }
 
 // ADStageInput 是模型一次阶段调用的输入：固定快照摘要 + 已有设计 + 本阶段要求。

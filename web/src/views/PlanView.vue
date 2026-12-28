@@ -4,7 +4,7 @@ import PageHeader from '../components/PageHeader.vue';
 import DocmostEditor from '../components/DocmostEditor.vue';
 import PBCADPanel from '../components/PBCADPanel.vue';
 import ErrorBoundary from '../components/ErrorBoundary.vue';
-import { S, refresh, currentUnit, unitKind, currentAgent, toast } from '../store.js';
+import { S, refresh, refreshUnit, currentUnit, unitKind, currentAgent, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { latest, findVer, drafts, staleList, kindCls, kindText, PLAN_ARTS, ART, nextCommitNo, nextTag } from '../derive.js';
@@ -27,9 +27,10 @@ import {
   templateDownloadHref,
 } from '../planArtifact.js';
 
-const versions = computed(() => (S.state && S.state.versions) || {});
-const commits = computed(() => (S.state && S.state.commits) || []);
-const gates = computed(() => (S.state && S.state.gates) || { all: [] });
+const unitState = computed(() => (S.state && S.state.pbc === S.pbcId ? S.state : null));
+const versions = computed(() => (unitState.value && unitState.value.versions) || {});
+const commits = computed(() => (unitState.value && unitState.value.commits) || []);
+const gates = computed(() => (unitState.value && unitState.value.gates) || { all: [] });
 const unit = computed(() => currentUnit() || {});
 const kind = computed(() => unitKind());
 const agent = computed(() => currentAgent());
@@ -113,11 +114,11 @@ async function saveDraft() {
   } catch (e) {
     toast(e.message, 'err');
   }
-  await refresh();
+  await refreshUnit({ syncGlobalBg: true });
 }
 
 // 上传 .md 原件：落成一条新的草稿版本，来源记「手动上传」。
-// 成功后统一走 refresh，界面看到的版本线就是账本，不在本地拼一版。
+// 成功后统一走 refreshUnit，界面看到的版本线就是账本，不在本地拼一版。
 function pickUpload() {
   if (canUploadMarkdown.value) uploadInput.value?.click();
 }
@@ -132,7 +133,7 @@ async function onUpload(e) {
   } catch (err) {
     toast(err.message, 'err');
   }
-  await refresh();
+  await refreshUnit({ syncGlobalBg: true });
 }
 
 async function openVersion(v) {
@@ -225,8 +226,16 @@ const showAcceptDraft = computed(() =>
     latest: latestArt.value,
   }),
 );
+const hasAcceptedPRD = computed(() =>
+  Array.isArray(versions.value.prd) && versions.value.prd.some((v) => v && v.st === 'accepted'),
+);
 const acceptDisabledReason = computed(() =>
-  acceptDraftDisabledReason({ dirty: dirty.value, accepting: accepting.value }),
+  acceptDraftDisabledReason({
+    dirty: dirty.value,
+    accepting: accepting.value,
+    artifact: S.editArt,
+    prdAccepted: hasAcceptedPRD.value,
+  }),
 );
 
 watch(
@@ -238,7 +247,7 @@ watch(
 
 async function acceptDraft() {
   if (!showAcceptDraft.value || accepting.value) return;
-  if (dirty.value) {
+  if (acceptDisabledReason.value) {
     acceptError.value = acceptDisabledReason.value;
     toast(acceptDisabledReason.value, 'err');
     return;
@@ -250,7 +259,7 @@ async function acceptDraft() {
   try {
     const j = await api.acceptArtifact(S.pbcId, { artifact: art, version: ver }, S.projId);
     toast('已接受 ' + ART[art].n + ' ' + (j?.version || ver), 'ok');
-    await refresh();
+    await refreshUnit({ syncGlobalBg: true });
   } catch (e) {
     acceptError.value = e.message || '接受草稿失败';
     toast(acceptError.value, 'err');
@@ -390,16 +399,23 @@ const adStructureJSON = computed(() => {
   return c ? JSON.stringify(c, null, 2) : '';
 });
 
+let adStructSeq = 0;
+
 async function loadADStructure() {
-  if (!isAD.value || !S.pbcId || !latestArt.value.v) {
+  const seq = ++adStructSeq;
+  const pbc = S.pbcId;
+  if (!isAD.value || !pbc || !unitState.value || !latestArt.value.v) {
     adStruct.value = null;
     adStructError.value = '';
     return;
   }
   try {
-    adStruct.value = await api.adStructure(S.pbcId);
+    const out = await api.adStructure(pbc);
+    if (seq !== adStructSeq || S.pbcId !== pbc) return;
+    adStruct.value = out;
     adStructError.value = '';
   } catch (e) {
+    if (seq !== adStructSeq || S.pbcId !== pbc) return;
     // 还没有 AD 版本是「判不了」，不是页面出错：原样说明，不编一个空结构。
     adStruct.value = null;
     adStructError.value = e.message;
@@ -407,7 +423,7 @@ async function loadADStructure() {
 }
 
 watch(
-  () => [S.editArt, S.pbcId, S.tick],
+  () => [S.editArt, S.pbcId, S.tick, !!unitState.value, latestArt.value?.v],
   () => { loadADStructure(); },
   { immediate: true },
 );
@@ -841,6 +857,9 @@ onUnmounted(() => {
           data-testid="plan-accept-draft"
           @click="acceptDraft"
         ><span v-html="icon('check', 11)" /> {{ accepting ? '接受中…' : '接受此草稿' }}</button>
+      </div>
+      <div v-if="showAcceptDraft && S.editArt === 'at' && !hasAcceptedPRD" class="small muted" style="margin: 4px 0 6px" data-testid="plan-accept-prereq">
+        提示：接受 AT 草稿前需先在「PRD」页接受 PRD 版本（无需先生成或接受 AD）。
       </div>
       <div v-if="acceptError" class="plan-accept-error" role="alert" data-testid="plan-accept-error">
         <span><b>无法接受当前草稿：</b>{{ acceptError }}</span>

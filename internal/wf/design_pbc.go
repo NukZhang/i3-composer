@@ -3,11 +3,14 @@ package wf
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
+
+var pbcReqMentionRe = regexp.MustCompile(`(?i)\bREQ-\d{2,4}\b`)
 
 // 两段式 AD 阶段二（pbc_detail）的上下文加载与单元 AD 草稿落账（Gitee #IL5UIB）。
 
@@ -194,6 +197,7 @@ func (a *Activities) loadPBCDesignContext(
 	}
 
 	var macroSummary string
+	var siblingPBCs []domain.ADPBCReference
 	var targetPBC domain.ADPBC
 	if macroRun != nil && macroRun.Design != nil {
 		macroDesign := domain.NormalizeADContract(*macroRun.Design)
@@ -206,6 +210,17 @@ func (a *Activities) loadPBCDesignContext(
 			}
 		}
 		if targetPBCID != "" {
+			for _, p := range macroDesign.PBCs {
+				if strings.TrimSpace(p.ID) == targetPBCID {
+					continue
+				}
+				siblingPBCs = append(siblingPBCs, domain.ADPBCReference{
+					ID:             strings.TrimSpace(p.ID),
+					Name:           strings.TrimSpace(p.Name),
+					Responsibility: strings.TrimSpace(p.Responsibility),
+					Boundary:       strings.TrimSpace(p.Boundary),
+				})
+			}
 			if scoped, ok := domain.ScopeADContractToPBC(macroDesign, targetPBCID); ok {
 				initBase = stripTacticalAndPhysicalBlocks(scoped)
 				if len(initBase.PBCs) > 0 {
@@ -251,6 +266,23 @@ func (a *Activities) loadPBCDesignContext(
 		}
 		initBase.PBCs = []domain.ADPBC{targetPBC}
 	}
+	// 若本 PBC 的 PRD / AT 显式引用了尚未标注归属的 REQ-xxx，将其归属到当前目标 PBC（绝不覆盖已归属其他 PBC 的需求）。
+	if targetPBC.ID != "" && len(initBase.Requirements) > 0 && (hasPRD || hasAT) {
+		mentioned := map[string]bool{}
+		for _, text := range []string{prdVer.MD, atVer.MD} {
+			for _, m := range pbcReqMentionRe.FindAllString(text, -1) {
+				mentioned[strings.ToUpper(strings.TrimSpace(m))] = true
+			}
+		}
+		if len(mentioned) > 0 {
+			for i := range initBase.Requirements {
+				rid := strings.ToUpper(strings.TrimSpace(initBase.Requirements[i].ID))
+				if strings.TrimSpace(initBase.Requirements[i].PBCID) == "" && mentioned[rid] {
+					initBase.Requirements[i].PBCID = targetPBC.ID
+				}
+			}
+		}
+	}
 	initBase = domain.StampADSchemaVersion(initBase)
 
 	sv := &domain.ADSourceVersions{
@@ -287,6 +319,7 @@ func (a *Activities) loadPBCDesignContext(
 		Responsibility: targetPBC.Responsibility,
 		Boundary:       targetPBC.Boundary,
 		MacroSummary:   macroSummary,
+		SiblingPBCs:    siblingPBCs,
 		PRDVersion:     prdVer.V,
 		PRDText:        prdVer.MD,
 		ATVersion:      atVer.V,

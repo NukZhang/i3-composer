@@ -447,6 +447,7 @@ func ValidateATRequirements(c ADContract, risks []DesignIssue) []DesignIssue {
 			rulesByReq[rid] = append(rulesByReq[rid], strings.TrimSpace(r.ID))
 		}
 	}
+	scopedPBC, ownedReqs, otherPBCReqs := PBCDetailRequirementScope(c)
 	isPBCDetail := strings.TrimSpace(c.StageScope) == ADStageScopePBCDetail
 	anyReqCovered := false
 	for _, req := range c.Requirements {
@@ -460,6 +461,14 @@ func ValidateATRequirements(c ADContract, risks []DesignIssue) []DesignIssue {
 		if rid == "" {
 			continue
 		}
+		if scopedPBC {
+			if otherPBCReqs[rid] {
+				continue
+			}
+			if len(ownedReqs) > 0 && !ownedReqs[rid] {
+				continue
+			}
+		}
 		rules := adATUniq(rulesByReq[rid])
 		if len(rules) == 0 {
 			continue // 非关键需求：由 Stage E 的既有口径判「有没有被覆盖」
@@ -469,7 +478,7 @@ func ValidateATRequirements(c ADContract, risks []DesignIssue) []DesignIssue {
 		}
 		sev := ADSeverityBlock
 		hint := "关键需求至少要有一条 Given/When/Then 场景；确实不适用时在 atWaivers 里写明理由"
-		if isPBCDetail && anyReqCovered {
+		if isPBCDetail && (!scopedPBC || len(ownedReqs) == 0) && anyReqCovered {
 			sev = ADSeverityWarn
 			hint = "单 PBC 详细设计仅要求覆盖归属本 PBC 的关键需求；若本需求归属本 PBC，请补充验收场景"
 		}

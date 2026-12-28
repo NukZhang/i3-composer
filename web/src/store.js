@@ -180,42 +180,66 @@ async function loadInbox() {
 }
 
 let pbcRead = null;
+let pbcStateSeq = 0;
 
-watch(() => S.pbcId, () => {
-  // 切走又切回时单元号可能相同。取消旧读取，让串行刷新可以继续读取新的选择。
+watch(() => S.pbcId, (id) => {
+  // 切走又切回时单元号可能相同。递增序号并取消旧读取，杜绝慢响应回写串单元。
+  pbcStateSeq++;
   pbcRead?.abort();
+  pbcRead = null;
   S.state = null;
-  S.stateStatus = 'loading';
+  S.facts = [];
+  S.stateStatus = id ? 'loading' : 'ready';
   S.selCommit = '';
 }, { flush: 'sync' });
 
-// 单个 PBC 的投影 + 单元列表 + 通知，按需拉。
-async function loadPbc() {
-  // 需求池是跨单元同表：/api/inbox 一直在，空项目也照样能拉。
-  const ib = await loadInbox();
-  S.inbox = ib.items || [];
-  const pbc = S.pbcId;
-  if (!pbc) return;
+// 单个 PBC 的状态与轨迹投影：最高优先级直发 /api/state?pbc=<unit>，
+// 并与 /api/facts 并行拉取；通过序号 + AbortController 保证连续切单元不串味。
+async function loadPbcState(targetPbc) {
+  const pbc = targetPbc !== undefined ? targetPbc : S.pbcId;
+  if (!pbc) {
+    S.state = null;
+    S.facts = [];
+    S.stateStatus = 'ready';
+    return;
+  }
+  const seq = ++pbcStateSeq;
+  pbcRead?.abort();
   const read = new AbortController();
   pbcRead = read;
   // 同一单元的后台刷新沿用最近一次成功投影；读取失败后，验证页要等新的证据。
-  if (S.stateStatus === 'error') S.stateStatus = 'loading';
+  if (S.stateStatus === 'error' || (S.state && S.state.pbc !== pbc)) {
+    S.stateStatus = 'loading';
+  }
+  // 轨迹与状态并行发起，轨迹读取不阻塞主内容（/api/state）就绪。
+  const factsPromise = api.facts(pbc, 60)
+    .then((res) => {
+      if (read.signal.aborted || seq !== pbcStateSeq || S.pbcId !== pbc) return;
+      S.facts = (res && res.facts) || [];
+    })
+    .catch(() => {});
   try {
     const st = await api.state(pbc, read.signal);
-    if (read.signal.aborted) return;
+    if (read.signal.aborted || seq !== pbcStateSeq || S.pbcId !== pbc) return;
     if (st?.pbc !== pbc) throw new Error('返回的单元状态与请求不符');
     S.state = st;
     S.stateStatus = 'ready';
     if (!S.selCommit || !(st.commits || []).some((c) => c.no === S.selCommit)) {
       S.selCommit = st.commits?.[0]?.no || '';
     }
+    void factsPromise;
   } catch (error) {
-    if (read.signal.aborted) return;
+    if (read.signal.aborted || seq !== pbcStateSeq || S.pbcId !== pbc) return;
     S.stateStatus = 'error';
     throw error;
   } finally {
-    pbcRead = null;
+    if (pbcRead === read) pbcRead = null;
   }
+}
+
+// 兼容旧内部命名：单次拉取当前单元投影（不再重复串行拉取 /api/inbox）。
+async function loadPbc() {
+  return loadPbcState(S.pbcId);
 }
 
 let brdRequest = null;
@@ -304,22 +328,16 @@ export async function refreshProjectsAfterWrite() {
 // 在全量刷新里显式把选中交还给这个单元（见 loadGlobal 里的 created）。
 let createdUnitId = '';
 
-async function loadGlobal() {
+async function loadGlobalCore() {
   const projectRead = ++nextProjectRead;
   const revision = roleRevision;
-  const [units, agents, pj, notifications, itemDecs] = await Promise.all([
+  const [units, pj] = await Promise.all([
     api.units(),
-    api.agents(),
     api.projects(),
-    api.notifications(),
-    api.itemDecisions().catch(() => ({ items: [] })),
   ]);
   S.units = units.units || [];
-  S.itemDecisions = (itemDecs && itemDecs.items) || [];
   S.removedUnits = units.removed || [];
-  S.agents = agents.agents || [];
   applyProjectList(pj, projectRead, revision);
-  S.notifications = notifications.notifications || [];
 
   // 当前单元刚登记时补上：侧栏的项目行要「有单元才列出来」，而选中项目时它还没有单元。
   // 只限当前项目，不动其他项目的选中态。
@@ -332,7 +350,6 @@ async function loadGlobal() {
       const p = S.projects.find((x) => x.id === u.proj);
       S.wsId = (p && p.ws) || '';
       S.pbcId = u.id;
-      await loadBRD();
       return;
     }
   }
@@ -356,9 +373,29 @@ async function loadGlobal() {
   if (!S.pbcId || !mine.some((u) => u.id === S.pbcId)) {
     S.pbcId = mine.length ? mine[0].id : '';
   }
+}
 
-  // 同一项目的同步仍会刷新版本线，例如保存草稿或收到 SSE 后。
-  await loadBRD();
+// 旁路全局数据（需求池/通知/待决策/Agent 列表）异步静默并行刷新，不阻塞主内容区渲染。
+let sideRefreshSeq = 0;
+function refreshGlobalSideInBackground({ skipInbox = false } = {}) {
+  const seq = ++sideRefreshSeq;
+  const tasks = [
+    skipInbox
+      ? Promise.resolve(null)
+      : loadInbox().then((ib) => {
+        if (seq === sideRefreshSeq && ib) S.inbox = ib.items || [];
+      }),
+    api.agents().then((agents) => {
+      if (seq === sideRefreshSeq && agents) S.agents = agents.agents || [];
+    }),
+    api.notifications().then((notifications) => {
+      if (seq === sideRefreshSeq && notifications) S.notifications = notifications.notifications || [];
+    }),
+    api.itemDecisions().then((itemDecs) => {
+      if (seq === sideRefreshSeq && itemDecs) S.itemDecisions = itemDecs.items || [];
+    }),
+  ];
+  return Promise.allSettled(tasks);
 }
 
 let inflight = null;
@@ -378,7 +415,41 @@ function scheduleRetry() {
   }, RETRY_MS);
 }
 
-// refresh 是唯一的同步入口：所有写操作成功后都调它。
+// refreshUnit 用于切单元与单单元写操作（保存草稿/接受草稿/上传原型/详设轮询）：
+// 最高优先级立即拉取当前单元 /api/state?pbc=<unit>，不被全站无关大列表阻塞；
+// 可选在后台静默同步单元列表与全局旁路数据。
+export async function refreshUnit({ syncGlobalBg = false } = {}) {
+  const pbc = S.pbcId;
+  if (!S.roleSigned) {
+    return refresh();
+  }
+  try {
+    await loadPbcState(pbc);
+    if (S.pbcId === pbc) {
+      S.tick++;
+      lastError = '';
+      S.degraded = '';
+    }
+    if (syncGlobalBg) {
+      void Promise.allSettled([
+        loadGlobalCore(),
+        refreshGlobalSideInBackground(),
+      ]);
+    }
+  } catch (e) {
+    if (S.pbcId !== pbc) return;
+    if (S.stateStatus === 'loading') S.stateStatus = 'error';
+    if (e.retryable) {
+      S.degraded = e.message;
+      scheduleRetry();
+    } else if (e.message !== lastError) {
+      lastError = e.message;
+      toast('拉取账本失败：' + e.message, 'err');
+    }
+  }
+}
+
+// refresh 是全量同步入口：并行拉取会话/核心列表/当前单元状态/BRD，旁路大列表静默并发不阻塞首屏。
 export function refresh() {
   if (inflight) {
     pending = true;
@@ -387,13 +458,40 @@ export function refresh() {
   inflight = (async () => {
     S.loading = true;
     try {
-      // 先恢复工作台会话，再读取依赖会话的项目和单元投影。
-      const session = await loadInbox();
-      // 浏览器首次进入或签名过期时，用现有入口签发默认角色，演示者可以直接操作。
-      if (!session.signed && !S.roleSigned) await setSessionRole(session.role);
-      await loadGlobal();
-      await loadPbc();
-      S.facts = S.pbcId ? (await api.facts(S.pbcId, 60)).facts || [] : [];
+      let inboxLoaded = false;
+      // 首次进入或签名失效时先完成工作台会话签发，复用这次 /api/inbox 响应不重复请求。
+      if (!S.roleSigned) {
+        const session = await loadInbox();
+        S.inbox = session.items || [];
+        inboxLoaded = true;
+        if (!session.signed && !S.roleSigned) await setSessionRole(session.role);
+      }
+
+      // 最高优先级立即并行发出：当前激活单元 /api/state、核心项目/单元清单、当前项目 BRD。
+      const initialPbc = S.pbcId;
+      const initialProj = S.projId;
+      const pbcTask = initialPbc ? loadPbcState(initialPbc) : Promise.resolve();
+      const globalCoreTask = loadGlobalCore();
+      const brdTask = initialProj ? loadBRD() : Promise.resolve();
+      const sideTask = refreshGlobalSideInBackground({ skipInbox: inboxLoaded });
+
+      await globalCoreTask;
+
+      // 若核心列表回来后选中的单元或项目发生变化（如首次进入或新建单元），立即补齐对应读取。
+      const followUps = [];
+      if (S.pbcId && S.pbcId !== initialPbc) {
+        followUps.push(loadPbcState(S.pbcId));
+      } else {
+        followUps.push(pbcTask);
+      }
+      if (S.projId && S.projId !== initialProj) {
+        followUps.push(loadBRD());
+      } else if (initialProj) {
+        followUps.push(brdTask);
+      }
+      await Promise.all(followUps);
+      // 旁路数据在后台完成即可，首次无数据时也不阻塞当前单元渲染。
+      void sideTask;
       S.tick++;
       lastError = '';
       // 恢复正常的这一刻把黄条撤掉：降级状态只活在失联期间。

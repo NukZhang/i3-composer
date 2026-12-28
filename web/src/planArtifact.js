@@ -26,10 +26,14 @@ export function canShowAcceptDraft({ signed, canWrite, artifact, reading, latest
 
 /**
  * 「接受此草稿」按钮不可点击时的明确原因；空串表示可点。
+ * 两段式 AD 流程中，接受 AT 仅要求已有已接受的 PRD（不再要求先有已接受的 AD）。
  */
-export function acceptDraftDisabledReason({ dirty, accepting } = {}) {
+export function acceptDraftDisabledReason({ dirty, accepting, artifact, prdAccepted } = {}) {
   if (accepting) return '正在接受当前草稿…';
   if (dirty) return '当前编辑器有未保存修改，请先「保存草稿」后再接受';
+  if (String(artifact || '').trim().toLowerCase() === 'at' && prdAccepted === false) {
+    return '接受 AT 之前需要先有已接受的 PRD，请先在 PRD 页接受草稿';
+  }
   return '';
 }
 

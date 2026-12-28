@@ -4,6 +4,7 @@ import { api } from './api.js';
 import {
   S,
   refresh,
+  refreshUnit,
   connect,
   setSessionRole,
   toast,
@@ -238,10 +239,18 @@ async function refreshAgentBadge() {
 
 // 切换交付单元必须重拉投影：每个单元的 kind / versions / gates 都不同，
 // 只改 pbcId 不刷新的话，页面会拿着上一个单元的账本渲染——那就是第二份真相。
+// 已完成初始会话与单元列表水合时，优先走轻量 refreshUnit() 立即拉取当前单元 /api/state，
+// 不阻塞在全站无关大列表上。
 watch(
   () => S.pbcId,
   (id, prev) => {
-    if (id !== prev && (id || prev)) refresh();
+    if (id !== prev && (id || prev)) {
+      if (hydrated.value && S.roleSigned) {
+        refreshUnit();
+      } else {
+        refresh();
+      }
+    }
   },
 );
 

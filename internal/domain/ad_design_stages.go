@@ -779,6 +779,7 @@ func adValidateStageE(c ADContract) []DesignIssue {
 		}
 	}
 	var out []DesignIssue
+	scopedPBC, ownedReqs, otherPBCReqs := PBCDetailRequirementScope(c)
 	isPBCDetail := strings.TrimSpace(c.StageScope) == ADStageScopePBCDetail
 	anyCovered := len(covered) > 0
 	for i, r := range c.Requirements {
@@ -786,11 +787,21 @@ func adValidateStageE(c ADContract) []DesignIssue {
 		if id == "" || covered[id] {
 			continue
 		}
+		if scopedPBC {
+			// 明确归属其他 PBC 的需求绝不纳入当前 PBC 阶段 E 覆盖检查（不阻断、不误报）。
+			if otherPBCReqs[id] {
+				continue
+			}
+			// 契约已明确划分当前 PBC 归属需求子集时，仅校验归属本 PBC 的需求，
+			// 且归属本 PBC 的漏覆盖需求保持严格阻断（ADSeverityBlock）。
+			if len(ownedReqs) > 0 && !ownedReqs[id] {
+				continue
+			}
+		}
 		sev := ADSeverityBlock
 		hint := "AT 从同一份 BRD 场景推导；缺覆盖的需求要么补场景，要么说明它不适用并记录理由"
-		if isPBCDetail && anyCovered {
-			// 单 PBC 详细设计携带完整项目级 BRD 需求表以保持全局 REQ-xxx ID 一致；
-			// 归属其他 PBC 的需求在本 PBC 内未覆盖不阻断，只作提示，避免单 PBC 阶段 E 死锁（#IL5UIB）。
+		if isPBCDetail && (!scopedPBC || len(ownedReqs) == 0) && anyCovered {
+			// 兜底兼容历史未标注需求归属的单 PBC 契约：至少已覆盖部分需求时降为提示，避免无归属标注的存量快照死锁（#IL5UIB）。
 			sev = ADSeverityWarn
 			hint = "单 PBC 详细设计仅需覆盖归属本 PBC 的需求及本 PBC PRD/AT 场景；其他 PBC 需求在各自单元覆盖"
 		}

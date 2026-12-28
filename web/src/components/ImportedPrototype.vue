@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import PrototypeImportPreview from './PrototypeImportPreview.vue';
 import { api, MAX_PROTOTYPE_IMPORT_BYTES } from '../api.js';
-import { S, currentUnit, refresh, toast } from '../store.js';
+import { S, currentUnit, refresh, refreshUnit, toast } from '../store.js';
 
 const props = defineProps({
   unit: { type: String, required: true },
@@ -78,6 +78,21 @@ const readyToDraw = computed(() => interactive.value ? nativeRoute.value !== nul
 const uploading = ref(false);
 const saving = ref(false);
 const uploadError = ref('');
+const lastUploadAssetWarning = ref('');
+const lastUploadMissingAssets = ref([]);
+const activeRelativeAssetsWarning = computed(() => {
+  const sel = selected.value;
+  if (sel && sel.relativeAssetsWarning) return sel.relativeAssetsWarning;
+  if (sel && Array.isArray(sel.missingAssets) && sel.missingAssets.length) {
+    return `检测到当前 HTML 引用了未一并上传的本地相对资源（如 ${sel.missingAssets.slice(0, 3).join('、')}），沙箱预览不会加载外部相对文件；建议上传单文件内联 HTML、含资源的 .zip 包，或经 WorkBuddy 自动内联推送。`;
+  }
+  return lastUploadAssetWarning.value || '';
+});
+const activeMissingAssets = computed(() => {
+  const sel = selected.value;
+  if (sel && Array.isArray(sel.missingAssets) && sel.missingAssets.length) return sel.missingAssets;
+  return lastUploadMissingAssets.value || [];
+});
 
 const drawing = ref(false);
 const snapshotReview = reactive({ box: null, text: '', error: '' });
@@ -350,10 +365,13 @@ async function upload(event, delivery = false) {
 
   const revision = manualSelectionRevision;
   uploadError.value = '';
+  lastUploadAssetWarning.value = '';
+  lastUploadMissingAssets.value = [];
   uploading.value = true;
   try {
     if (file.size > MAX_PROTOTYPE_IMPORT_BYTES) throw new Error('原型文件不能超过 20 MiB');
-    const looksLikePDF = !delivery && (file.type === 'application/pdf' || /\.pdf$/i.test(file.name) ||
+    const looksLikeZip = /\.zip$/i.test(file.name) || file.type === 'application/zip';
+    const looksLikePDF = !delivery && !looksLikeZip && (file.type === 'application/pdf' || /\.pdf$/i.test(file.name) ||
       await file.slice(0, 5).text() === '%PDF-');
     if (looksLikePDF) {
       try {
@@ -368,9 +386,20 @@ async function upload(event, delivery = false) {
     // 等服务端投影读到该序号再预览；期间用户手动选的历史文件优先。
     if (stillInUnit(unit) && (!createdSeq || currentUnit()?.registrySeq === createdSeq)) {
       if (revision === manualSelectionRevision) requestedSeq.value = imported.seq;
-      toast(delivery ? '已上传交付原型 ' + imported.deliveryVersion : '原型已导入', 'ok');
+      if (imported?.relativeAssetsWarning) {
+        lastUploadAssetWarning.value = imported.relativeAssetsWarning;
+      }
+      if (Array.isArray(imported?.missingAssets) && imported.missingAssets.length) {
+        lastUploadMissingAssets.value = imported.missingAssets;
+      }
+      toast(
+        delivery
+          ? (looksLikeZip ? '已解压内联 .zip 并上传交付原型 ' + imported.deliveryVersion : '已上传交付原型 ' + imported.deliveryVersion)
+          : (looksLikeZip ? '已解压内联 .zip 原型包并导入' : '原型已导入'),
+        'ok',
+      );
     }
-    await refresh();
+    await (typeof refreshUnit === 'function' ? refreshUnit({ syncGlobalBg: true }) : refresh());
   } catch (e) {
     if (stillInUnit(unit)) uploadError.value = e.message;
   } finally {
@@ -524,22 +553,29 @@ async function save() {
       <span v-if="selected?.deliveryVersion" class="tag">交付上传 {{ selected.deliveryVersion }}</span>
       <span class="spacer" />
       <template v-if="canWrite">
+        <span class="small muted import-formats-hint" data-testid="prototype-upload-formats">支持 .html / .zip / 图片 / PDF</span>
         <template v-if="canUploadDelivery">
           <input ref="deliveryInput" data-testid="prototype-delivery-input" type="file" hidden
-            aria-label="交付原型文件" accept=".html" @change="upload($event, true)" @cancel="pickerTarget = null" />
+            aria-label="交付原型文件" accept=".html,.zip,text/html,application/zip" @change="upload($event, true)" @cancel="pickerTarget = null" />
           <button type="button" class="btn primary small" :disabled="uploading" @click="openPicker(deliveryInput)">上传交付原型</button>
         </template>
         <input ref="fileInput" data-testid="prototype-import-input" type="file" hidden
-          aria-label="导入原型文件" accept=".png,.jpeg,.jpg,.pdf,.html,.htm,image/png,image/jpeg,application/pdf,text/html"
+          aria-label="导入原型文件" accept=".png,.jpeg,.jpg,.pdf,.html,.htm,.zip,image/png,image/jpeg,application/pdf,text/html,application/zip"
           @change="upload" @cancel="pickerTarget = null" />
         <button type="button" class="btn small" :disabled="uploading" @click="openPicker(fileInput)">导入原型</button>
       </template>
     </div>
     <p v-if="uploading" role="status" class="small muted import-message">正在处理原型文件…</p>
     <p v-if="uploadError" role="alert" class="import-error import-message">{{ uploadError }}</p>
+    <div v-if="activeRelativeAssetsWarning" role="status" class="import-relative-warning small" data-testid="prototype-relative-assets-warning">
+      <strong>相对资源未内联提示：</strong>{{ activeRelativeAssetsWarning }}
+      <span v-if="activeMissingAssets.length" class="mono import-missing-list" data-testid="prototype-missing-assets">
+        （{{ activeMissingAssets.join('、') }}）
+      </span>
+    </div>
     <p v-if="!selected" class="small muted import-message">
-      <template v-if="canUploadDelivery">交付原型支持单个 .html 文件。</template>
-      评审可导入 PNG、JPEG、PDF 和 HTML，单文件上限 20 MiB。
+      <template v-if="canUploadDelivery">交付原型支持单文件 .html 或含相对静态资源的 .zip 包（自动安全内联）。</template>
+      评审可导入 .html、.zip、PNG、JPEG 和 PDF，单文件上限 20 MiB。
     </p>
 
     <template v-if="selected">
@@ -771,6 +807,20 @@ async function save() {
 .import-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .import-message { margin: 0; }
 .import-error { color: var(--err-3); }
+.import-formats-hint { white-space: nowrap; }
+.import-relative-warning {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--warn, #d97706) 45%, var(--line-c));
+  background: color-mix(in srgb, var(--warn, #d97706) 10%, var(--bg-card));
+  color: var(--tx-2);
+  line-height: 1.5;
+}
+.import-missing-list {
+  color: var(--tx-6);
+  word-break: break-all;
+}
 .import-overlay {
   position: absolute;
   inset: 0;

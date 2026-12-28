@@ -120,6 +120,7 @@ var adContractObjects = map[string]adContractObjectDoc{
 			adField("contextId", "string", true, "必填引用：归属的限界上下文 ID（字段名是 `contextId`，不是 boundedContextId；缺失报 `PBC_CONTEXT_MISSING`）"),
 			adField("deploymentId", "string", false, "可选引用：部署单元 ID"),
 			adField("dependsOnPbcIds", "string[]", false, "可选引用数组：当前 PBC（依赖方/下游）所依赖的上游 PBC ID（与 contextMappings 的上游→下游方向互补一致）"),
+			adField("capabilityRefs", "string[]", false, "可选引用数组：归属本 PBC 的需求/能力 ID 清单（如 REQ-030）"),
 		},
 	},
 	"concept": {

@@ -85,16 +85,26 @@ func TestArtifactAcceptRequiresExplicitUnitAndVersion(t *testing.T) {
 	}
 }
 
+const validATDraftMD = `# 验收用例
+
+## 主流程
+
+### AT-01 正常创建缴费单
+- Given：租户合同已生效且账期已开启
+- When：财务提交创建缴费单请求
+- Then：系统返回 201 且生成待支付状态缴费单
+`
+
 func TestArtifactAcceptBlockedByUpstreamAndStaleDraft(t *testing.T) {
 	s, _, _ := deliveryFixture(t)
 	appendArtifactVersion(t, s, "fee", domain.Version{T: domain.PRD, V: "1.0.1", St: domain.StDraft, MD: "# PRD\n"})
-	appendArtifactVersion(t, s, "fee", domain.Version{T: domain.AT, V: "1.0.1", St: domain.StDraft, MD: "# AT\n"})
+	appendArtifactVersion(t, s, "fee", domain.Version{T: domain.AT, V: "1.0.1", St: domain.StDraft, MD: validATDraftMD})
 	before := len(mustFacts(t, s, "fee"))
 
-	// 没有已接受的 PRD / AD 就想接受 AT：点名缺哪两版上游。
+	// 没有已接受的 PRD 就想接受 AT：点名缺已接受的 PRD，不再要求先有已接受的 AD。
 	if got := acceptRequest(t, s, map[string]any{"artifact": "AT", "version": "1.0.1"}, RoleBA, artifactAcceptPath); got.Code != http.StatusBadRequest ||
-		!strings.Contains(got.Body.String(), "PRD") || !strings.Contains(got.Body.String(), "AD") {
-		t.Fatalf("上游未接受时应点名缺 PRD 与 AD，实际 %d %s", got.Code, got.Body)
+		!strings.Contains(got.Body.String(), "PRD") || strings.Contains(got.Body.String(), "已接受的 AD") {
+		t.Fatalf("缺少已接受 PRD 时应点名缺 PRD 且不要求 AD，实际 %d %s", got.Code, got.Body)
 	}
 	// 被新版本取代的草稿：点名当前最新版，不拿旧版顶替当前口径。
 	appendArtifactVersion(t, s, "fee", domain.Version{T: domain.PRD, V: "1.0.2", St: domain.StDraft, MD: "# PRD v2\n"})
@@ -104,5 +114,27 @@ func TestArtifactAcceptBlockedByUpstreamAndStaleDraft(t *testing.T) {
 	}
 	if len(mustFacts(t, s, "fee")) != before+1 {
 		t.Fatalf("被拒的请求不得落账（账本只应多出测试追加的一版）：%d", len(mustFacts(t, s, "fee")))
+	}
+}
+
+func TestArtifactAcceptATAllowedWithAcceptedPRDWithoutADAndBlocksInvalidAT(t *testing.T) {
+	s, _, _ := deliveryFixture(t)
+	appendArtifactVersion(t, s, "fee", domain.Version{T: domain.PRD, V: "1.0.1", St: domain.StAccepted, Source: domain.SourceManual, MD: "# PRD\n"})
+	// 0 条可用用例的 AT 草稿仍应被解析门禁拦截。
+	appendArtifactVersion(t, s, "fee", domain.Version{T: domain.AT, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManual, MD: "# AT\n仅标题无验收用例\n"})
+	if got := acceptRequest(t, s, map[string]any{"artifact": "AT", "version": "1.0.1"}, RoleBA, artifactAcceptPath); got.Code != http.StatusBadRequest ||
+		!strings.Contains(got.Body.String(), "格式解析未通过") {
+		t.Fatalf("0 条用例的 AT 草稿应被拒，实际 %d %s", got.Code, got.Body)
+	}
+
+	// PRD 已接受、尚无任何 AD 版本时，格式合规的 AT 草稿应直接接受成功（200）。
+	appendArtifactVersion(t, s, "fee", domain.Version{T: domain.AT, V: "1.0.2", St: domain.StDraft, Source: domain.SourceManual, MD: validATDraftMD})
+	got := acceptRequest(t, s, map[string]any{"artifact": "AT", "version": "1.0.2", "reason": "两段式 AD 前置补齐 AT"}, RoleBA, artifactAcceptPath)
+	if got.Code != http.StatusOK {
+		t.Fatalf("PRD 已接受且无 AD 时接受合规 AT 应 200，实际 %d %s", got.Code, got.Body)
+	}
+	ver, ok := domain.LatestVersion(unitView(t, s, "fee").Versions, domain.AT)
+	if !ok || ver.V != "1.0.2" || ver.St != domain.StAccepted {
+		t.Fatalf("AT 1.0.2 应落账为 accepted：%+v", ver)
 	}
 }
