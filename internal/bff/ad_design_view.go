@@ -1,10 +1,13 @@
 package bff
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -119,8 +122,36 @@ func (s *Server) adDesignWorkbenchView(w http.ResponseWriter, r *http.Request, c
 		UpstreamDrift:         upstreamDrift,
 		PBCDesign:             pbcDesign,
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSONGzip(w, r, http.StatusOK, out)
 	return nil
+}
+
+// writeJSONGzip 按请求 Accept-Encoding 对较大 JSON（>=1KB）启用 gzip 压缩，
+// 降低公网访问 GET /api/artifacts/ad-design 的首屏传输耗时；不支持 gzip 时退回普通 JSON。
+func writeJSONGzip(w http.ResponseWriter, r *http.Request, code int, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		writeJSON(w, code, v)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Add("Vary", "Accept-Encoding")
+	if len(raw) >= 1024 && r != nil && acceptsGzipEncoding(r.Header.Get("Accept-Encoding")) {
+		var gzBuf bytes.Buffer
+		gz, gerr := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed)
+		if gerr == nil {
+			if _, werr := gz.Write(raw); werr == nil && gz.Close() == nil && gzBuf.Len() < len(raw) {
+				w.Header().Set("Content-Encoding", "gzip")
+				w.Header().Set("Content-Length", strconv.Itoa(gzBuf.Len()))
+				w.WriteHeader(code)
+				_, _ = w.Write(gzBuf.Bytes())
+				return
+			}
+		}
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+	w.WriteHeader(code)
+	_, _ = w.Write(raw)
 }
 
 // adStructureWrite 是 PUT /api/artifacts/ad-structure 的请求体（抽取 / 确认 / 编辑共用）。

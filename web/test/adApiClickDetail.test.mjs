@@ -568,3 +568,126 @@ test('默认收起全局右栏（rpOpen=false）时点击南北向/东西向接�
     app.unmount();
   }
 });
+
+test('三态互斥：hasUnitAD=true 且 ad-design 加载中仅展示骨架屏，严禁闪现「尚未生成 PBC 详细 AD」卡片；切单元即时清旧态', async () => {
+  const host = createMemoryHost();
+  const capturedErrors = [];
+  const stubComp = Vue.defineComponent({ render: () => Vue.h('div', { class: 'stub' }) });
+
+  let resolveAdDesign;
+  const storeState = Vue.reactive({
+    projId: 'p0f03',
+    pbcId: 'pbc-77a790af',
+    rpOpen: false,
+    tick: 0,
+    stateStatus: 'ready',
+    state: {
+      pbc: 'pbc-77a790af',
+      versions: { ad: [{ v: '1.0.1', st: 'draft' }] },
+      pbcDesign: {
+        unitId: 'pbc-77a790af',
+        pbcId: 'PBC-002',
+        pbcName: '设备与运行域',
+        macroBound: true,
+        pbcResponsibility: '设备全生命周期台账与运行监测',
+        pbcBoundary: '对外提供设备查询与调拨契约，不处理工单派发',
+        canGenerate: true,
+        inputs: { prd: { ready: true, version: '1.0.1' } },
+      },
+    },
+  });
+  const activeUnit = Vue.ref('pbc-77a790af');
+
+  const PBCADPanel = compileSFC('PBCADPanel.vue', pbcAdPanelSource, {
+    '../store.js': { S: storeState, refresh: async () => {}, refreshUnit: async () => {}, toast: () => {} },
+    '../api.js': {
+      api: {
+        adDesign: () => new Promise((res) => { resolveAdDesign = res; }),
+        adOverviewCandidate: async () => buildDeviceDomainAdDesign(),
+      },
+    },
+    '../icons.js': { icon },
+    './ADSequenceDiagram.vue': { default: stubComp },
+    './PBCArchGraph.vue': { default: stubComp },
+    '../adSequence.js': adSequence,
+    '../adErRouter.js': adErRouter,
+    '../adDesign.js': adDesign,
+    '../adDomainFlow.js': adDomainFlow,
+    '../adWorkbench.js': adWorkbench,
+  });
+
+  const app = host.renderer.createApp(Vue.defineComponent({
+    setup() {
+      return () => Vue.h(PBCADPanel, {
+        unit: activeUnit.value,
+        project: 'p0f03',
+        readonly: false,
+      });
+    },
+  }));
+  app.config.errorHandler = (err) => capturedErrors.push(err);
+
+  try {
+    app.mount(host.root);
+    await flushPromises();
+
+    // 状态 A（加载中）：已有 AD 1.0.1 且 ad-design 尚未返回
+    const loadingBox = host.findByTestId(host.root, 'ad-pbc-loading');
+    assert.ok(loadingBox, 'hasUnitAD=true 且 ad-design 加载中时必须展示骨架屏');
+    assert.match(host.textOf(loadingBox), /正在加载 PBC 详细 AD 结构视图（AD 1\.0\.1）/);
+    const loadingTag = host.findByTestId(host.root, 'ad-pbc-loading-tag');
+    assert.ok(loadingTag, '顶栏应展示轻量「正在加载 AD 1.0.1…」徽标');
+    assert.match(host.textOf(loadingTag), /正在加载 AD 1\.0\.1/);
+    assert.equal(host.findByTestId(host.root, 'ad-pbc-macro-skeleton-tag'), null, '加载中严禁误显示「已绑定宏观边界 · 待生成详细 AD」');
+    assert.equal(host.findByTestId(host.root, 'pbc-ad-two-stage'), null, '加载中严禁误闪现「尚未生成 PBC 详细 AD」卡片');
+    assert.equal(host.findByTestId(host.root, 'pbc-ad-generate-detail'), null, '加载中严禁出现「基于 PRD / AT 生成 PBC 详细 AD」按钮');
+
+    // 接口返回 → 状态 C（已加载完整详细 AD）
+    resolveAdDesign(buildDeviceDomainAdDesign());
+    await flushPromises();
+    assert.equal(host.findByTestId(host.root, 'ad-pbc-loading'), null, '加载完成后骨架屏应收起');
+    assert.equal(host.findByTestId(host.root, 'pbc-ad-two-stage'), null, '已有详细 AD 时不展示未生成引导卡');
+    assert.ok(host.findByTestId(host.root, 'ad-pbc-tab-api-ns'), '应渲染完整 8 页签详细 AD');
+
+    // 切换到另一已有 AD 的单元 → 立即切回状态 A 骨架屏，不残留旧单元也不闪「尚未生成」
+    storeState.state = {
+      pbc: 'pbc-other',
+      versions: { ad: [{ v: '2.0.0', st: 'accepted' }] },
+      pbcDesign: { unitId: 'pbc-other', pbcName: '维护与安全域', macroBound: true, canGenerate: true },
+    };
+    activeUnit.value = 'pbc-other';
+    await flushPromises();
+    assert.ok(host.findByTestId(host.root, 'ad-pbc-loading'), '切换单元后在新 ad-design 返回前应立即显示骨架屏');
+    assert.equal(host.findByTestId(host.root, 'pbc-ad-two-stage'), null, '切换单元加载中严禁闪现「尚未生成」卡片');
+    assert.equal(host.findByTestId(host.root, 'ad-pbc-tab-api-ns'), null, '切换单元后严禁残留旧单元的 8 页签');
+
+    // 状态 B（确实无 AD 版本）→ 展示阶段二引导卡且边界文案为「对外边界：」（非「非职责边界：」）
+    storeState.state = {
+      pbc: 'pbc-empty',
+      versions: { ad: [] },
+      pbcDesign: {
+        unitId: 'pbc-empty',
+        pbcId: 'PBC-004',
+        pbcName: '能碳管理域',
+        macroBound: true,
+        pbcResponsibility: '能耗统计与碳排核算',
+        pbcBoundary: '仅消费设备计量遥测，不直接控制设备',
+        canGenerate: true,
+        inputs: { prd: { ready: true, version: '1.0.1' } },
+      },
+    };
+    activeUnit.value = 'pbc-empty';
+    await flushPromises();
+    assert.equal(host.findByTestId(host.root, 'ad-pbc-loading'), null);
+    assert.ok(host.findByTestId(host.root, 'ad-pbc-macro-skeleton-tag'));
+    const stage2 = host.findByTestId(host.root, 'pbc-ad-two-stage');
+    assert.ok(stage2, '明确无 AD 版本时应展示阶段二引导卡');
+    const stage2Text = host.textOf(stage2);
+    assert.match(stage2Text, /对外边界：仅消费设备计量遥测/);
+    assert.doesNotMatch(stage2Text, /非职责边界：/);
+
+    assert.deepEqual(capturedErrors, [], `三态切换不得有未捕获异常：${capturedErrors.map((e) => e.message).join('; ')}`);
+  } finally {
+    app.unmount();
+  }
+});

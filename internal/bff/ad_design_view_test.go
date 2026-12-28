@@ -1,7 +1,12 @@
 package bff
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -1027,5 +1032,71 @@ func TestADDesignViewCarriesDecisions(t *testing.T) {
 	scenarios, _ := impact2["scenarios"].([]any)
 	if len(scenarios) != 1 || scenarios[0] != "AT-001" {
 		t.Fatalf("改聚合一致性决策应列出 AT-001：%v", impact2["scenarios"])
+	}
+}
+
+func TestADDesignViewGzipCompression(t *testing.T) {
+	h := newHarness(t)
+	registerUnit(t, h.st, "bpa")
+	seedV2AD(t, h, "bpa")
+	saveV2Structure(t, h, "bpa", adV2Design())
+	handler := h.bff.Handler()
+
+	issueCookie := func(req *http.Request) {
+		rec := httptest.NewRecorder()
+		NewSessions([]byte("test-key")).Issue(rec, RolePA)
+		for _, c := range rec.Result().Cookies() {
+			req.AddCookie(c)
+		}
+	}
+
+	// 不带 Accept-Encoding 时返回明文 JSON
+	plainReq := httptest.NewRequest(http.MethodGet, "/api/artifacts/ad-design?pbc=bpa", nil)
+	issueCookie(plainReq)
+	plainRec := httptest.NewRecorder()
+	handler.ServeHTTP(plainRec, plainReq)
+	if plainRec.Code != http.StatusOK {
+		t.Fatalf("明文请求应返回 200，实得 %d: %s", plainRec.Code, plainRec.Body.String())
+	}
+	if enc := plainRec.Header().Get("Content-Encoding"); enc != "" {
+		t.Fatalf("未声明 gzip 时不应设置 Content-Encoding，实得 %q", enc)
+	}
+	if !strings.Contains(plainRec.Header().Get("Vary"), "Accept-Encoding") {
+		t.Fatalf("应声明 Vary: Accept-Encoding，实得 %q", plainRec.Header().Get("Vary"))
+	}
+
+	// 带 Accept-Encoding: gzip 时返回 gzip 压缩体，解压后与明文完全等价且显著变小
+	gzReq := httptest.NewRequest(http.MethodGet, "/api/artifacts/ad-design?pbc=bpa", nil)
+	gzReq.Header.Set("Accept-Encoding", "gzip, deflate")
+	issueCookie(gzReq)
+	gzRec := httptest.NewRecorder()
+	handler.ServeHTTP(gzRec, gzReq)
+	if gzRec.Code != http.StatusOK {
+		t.Fatalf("gzip 请求应返回 200，实得 %d", gzRec.Code)
+	}
+	if enc := gzRec.Header().Get("Content-Encoding"); enc != "gzip" {
+		t.Fatalf("大体积 ad-design 响应应启用 gzip，实得 Content-Encoding=%q (raw=%d)", enc, plainRec.Body.Len())
+	}
+	if gzRec.Body.Len() >= plainRec.Body.Len() {
+		t.Fatalf("gzip 压缩后体积应小于明文：gz=%d raw=%d", gzRec.Body.Len(), plainRec.Body.Len())
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(gzRec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip 解压初始化失败：%v", err)
+	}
+	defer gr.Close()
+	unzipped, err := io.ReadAll(gr)
+	if err != nil {
+		t.Fatalf("gzip 读取解压内容失败：%v", err)
+	}
+	var gotPlain, gotGz map[string]any
+	if err := json.Unmarshal(plainRec.Body.Bytes(), &gotPlain); err != nil {
+		t.Fatalf("明文 JSON 解析失败：%v", err)
+	}
+	if err := json.Unmarshal(unzipped, &gotGz); err != nil {
+		t.Fatalf("解压 JSON 解析失败：%v", err)
+	}
+	if gotPlain["version"] != gotGz["version"] || gotPlain["unit"] != gotGz["unit"] {
+		t.Fatalf("解压后字段与明文不一致：plain=%v/%v gz=%v/%v", gotPlain["version"], gotPlain["unit"], gotGz["version"], gotGz["unit"])
 	}
 }

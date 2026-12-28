@@ -82,6 +82,8 @@ const TABS = [
 const view = ref(null);
 const error = ref('');
 const busy = ref(false);
+const adLoading = ref(false);
+const loadedUnit = ref('');
 const pbcId = ref('');
 const tab = ref('arch');
 // 从「PBC 架构」连线/标签进入接口或事件详情后，详情页展示「返回 PBC 架构」。
@@ -143,11 +145,36 @@ const hasUnitAD = computed(() => {
   if (!unitStateMatches.value) return null;
   return Array.isArray(S.state.versions && S.state.versions.ad) && S.state.versions.ad.length > 0;
 });
+const latestUnitADVersion = computed(() => {
+  if (props.previewSource || !unitStateMatches.value) return '';
+  const list = listOf(S.state && S.state.versions && S.state.versions.ad);
+  if (!list.length) return '';
+  const last = list[list.length - 1];
+  return (last && last.v) || '';
+});
 const isLegacyMacroSkeleton = computed(() => !props.previewSource && isMacroSkeleton.value);
+// 严格互斥三态（#IL6RAQ）：
+//   状态 A（加载中）：单元状态未同步，或已确认存在 AD / 候选预览但 ad-design 仍在拉取且尚无当前单元视图；
+//     此期间仅展示轻量骨架屏，严禁误闪现「尚未生成 PBC 详细 AD」卡片与生成按钮。
+//   状态 B（待生成 / 存量旧骨架）：单元状态已就绪、未处于加载中，且明确 hasUnitAD===false 或返回 macro_skeleton；
+//   状态 C（已加载详细 AD）：已拿到当前单元详细 AD，展示完整 8 页签。
+const isAdViewLoading = computed(() => {
+  if (unitStateLoading.value) return true;
+  if (view.value) return false;
+  if (adLoading.value) return true;
+  return (unitLoadAction.value === 'load' || unitLoadAction.value === 'preview') && !error.value;
+});
 // 无 AD 版本或存量 macro_skeleton 骨架态时隐藏半截 coverage/未授权/设计检查与 8 个空白页签，
 // 统一呈现清爽的阶段二引导卡；只读候选预览（previewSource）与真实详细 AD 正常展示完整视图。
-const showDetailedView = computed(() => !!view.value && !isLegacyMacroSkeleton.value);
+const showDetailedView = computed(() => !!view.value && !isLegacyMacroSkeleton.value && !isAdViewLoading.value);
 const macroBound = computed(() => !!(pbcDesign.value && pbcDesign.value.macroBound));
+const showMacroPendingBadge = computed(() => (
+  !props.previewSource
+  && !isAdViewLoading.value
+  && !showDetailedView.value
+  && (hasUnitAD.value === false || isLegacyMacroSkeleton.value)
+  && (macroBound.value || isMacroSkeleton.value)
+));
 const macroBoundarySummary = computed(() => {
   const pd = pbcDesign.value;
   if (!pd) return null;
@@ -174,8 +201,11 @@ const pbcRunRunning = computed(() => {
 });
 const pbcRunBanner = computed(() => pbcRunBannerState(pbcRun.value));
 const showPbcStage2Card = computed(() => {
-  if (props.previewSource || !pbcDesign.value) return false;
-  return !showDetailedView.value || pbcRunRunning.value || (pbcRun.value && (pbcRun.value.status === 'blocked' || pbcRun.value.status === 'failed'));
+  if (props.previewSource || !pbcDesign.value || isAdViewLoading.value) return false;
+  if (pbcRunRunning.value || (pbcRun.value && (pbcRun.value.status === 'blocked' || pbcRun.value.status === 'failed'))) {
+    return true;
+  }
+  return !showDetailedView.value && (hasUnitAD.value === false || isLegacyMacroSkeleton.value);
 });
 const canTriggerPbcDetail = computed(() => {
   const pd = pbcDesign.value;
@@ -492,10 +522,18 @@ async function load() {
   const action = unitLoadAction.value;
   const preview = props.previewSource;
   if (action === 'preview' && preview && preview.project && preview.pbcId) {
+    const previewKey = `preview:${preview.project}:${preview.pbcId}:${preview.runId || ''}`;
+    if (loadedUnit.value !== previewKey) {
+      view.value = null;
+      error.value = '';
+      loadedUnit.value = '';
+    }
+    adLoading.value = true;
     try {
       const out = await api.adOverviewCandidate(preview.project, preview.pbcId, preview.runId);
       if (seq !== loadSeq) return;
       view.value = out;
+      loadedUnit.value = previewKey;
       error.value = '';
       const gs = pbcGroupsOf(out);
       pbcId.value = gs.length ? ((gs[0].pbc || {}).id || '') : (preview.pbcId || '');
@@ -506,26 +544,41 @@ async function load() {
     } catch (e) {
       if (seq !== loadSeq) return;
       view.value = null;
+      loadedUnit.value = '';
       error.value = e.message;
+    } finally {
+      if (seq === loadSeq) adLoading.value = false;
     }
     return;
   }
   if (action === 'clear' || action === 'wait' || action === 'no-ad') {
     // 单元未就绪（等待 /api/state）或已确认尚无 AD 版本时，严禁抢跑发起 GET /api/artifacts/ad-design。
+    adLoading.value = false;
     view.value = null;
+    loadedUnit.value = '';
     error.value = '';
     return;
   }
   if (action === 'state-error') {
+    adLoading.value = false;
     view.value = null;
+    loadedUnit.value = '';
     error.value = '单元状态加载失败，请刷新重试';
     return;
   }
   const targetUnit = props.unit;
+  // 切换单元时立即清空旧单元视图，回到状态 A 骨架屏，杜绝残留旧单元内容或误闪「尚未生成」空态。
+  if (loadedUnit.value !== targetUnit) {
+    view.value = null;
+    error.value = '';
+    loadedUnit.value = '';
+  }
+  adLoading.value = true;
   try {
     const out = await api.adDesign(targetUnit);
     if (seq !== loadSeq || props.unit !== targetUnit) return;
     view.value = out;
+    loadedUnit.value = targetUnit;
     error.value = '';
     const gs = pbcGroupsOf(out);
     if (!gs.some((g) => (g.pbc || {}).id === pbcId.value)) {
@@ -544,7 +597,10 @@ async function load() {
   } catch (e) {
     if (seq !== loadSeq || props.unit !== targetUnit) return;
     view.value = null;
+    loadedUnit.value = '';
     error.value = e.message;
+  } finally {
+    if (seq === loadSeq && props.unit === targetUnit) adLoading.value = false;
   }
 }
 
@@ -1510,7 +1566,12 @@ function onErResize() { nextTick(computeErEdges); }
       <span v-html="icon('layers')" />
       <h3>PBC AD · {{ currentPBC.name || (pbcDesign && pbcDesign.pbcName) || '本单元' }}</h3>
       <span
-        v-if="!previewSource && !showDetailedView && (macroBound || isMacroSkeleton)"
+        v-if="isAdViewLoading"
+        class="tag t-gray"
+        data-testid="ad-pbc-loading-tag"
+      >{{ latestUnitADVersion ? `正在加载 AD ${latestUnitADVersion}…` : '正在加载 AD…' }}</span>
+      <span
+        v-else-if="showMacroPendingBadge"
         class="tag"
         :class="isMacroSkeleton ? 't-warn' : 't-info'"
         data-testid="ad-pbc-macro-skeleton-tag"
@@ -1568,7 +1629,7 @@ function onErResize() { nextTick(computeErEdges); }
               <span class="muted">职责边界：</span>{{ macroBoundarySummary.responsibility }}
             </div>
             <div v-if="macroBoundarySummary.boundary" class="small muted">
-              <span>非职责边界：</span>{{ macroBoundarySummary.boundary }}
+              <span>对外边界：</span>{{ macroBoundarySummary.boundary }}
             </div>
             <div v-if="macroBoundarySummary.contextNames.length" class="pbc-macro-summary-ctxs" data-testid="pbc-ad-macro-contexts">
               <span v-for="ctx in macroBoundarySummary.contextNames" :key="ctx" class="pbc-macro-ctx-chip">{{ ctx }}</span>
@@ -1656,8 +1717,26 @@ function onErResize() { nextTick(computeErEdges); }
     <div v-if="view && (view.candidate || view.source === 'design_draft')" class="small ad-candidate-note" data-testid="ad-pbc-candidate-note">
       候选 PBC · 设计草案（只读）：来自完成的设计快照；尚未绑定交付单元，绑定不会自动确认或授权。
     </div>
-    <div v-if="unitStateLoading" class="small muted pbc-ad-loading" data-testid="ad-pbc-loading">
-      正在加载单元状态…
+    <div v-if="isAdViewLoading" class="pbc-ad-loading" role="status" aria-live="polite" data-testid="ad-pbc-loading">
+      <div class="pbc-ad-loading-head small muted">
+        <span class="spin" aria-hidden="true" />
+        <span>
+          <template v-if="unitStateLoading">正在加载单元状态…</template>
+          <template v-else>正在加载 PBC 详细 AD 结构视图{{ latestUnitADVersion ? `（AD ${latestUnitADVersion}）` : '' }}…</template>
+        </span>
+      </div>
+      <div class="pbc-ad-skel-tabs" aria-hidden="true">
+        <span v-for="n in 6" :key="'skt-' + n" class="pbc-ad-skel-pill" />
+      </div>
+      <div class="pbc-ad-skel-grid" aria-hidden="true">
+        <div class="pbc-ad-skel-col">
+          <span v-for="n in 5" :key="'skl-' + n" class="pbc-ad-skel-line" />
+        </div>
+        <div class="pbc-ad-skel-main">
+          <span class="pbc-ad-skel-title" />
+          <span v-for="n in 5" :key="'skr-' + n" class="pbc-ad-skel-line" />
+        </div>
+      </div>
     </div>
     <div v-else-if="error && !showPbcStage2Card" class="small ad-warn" data-testid="ad-pbc-error">
       判不了：{{ error }}
@@ -4211,11 +4290,57 @@ function onErResize() { nextTick(computeErEdges); }
   font-size: 11.5px;
 }
 .pbc-ad-loading {
-  border: 1px dashed var(--ad-line, var(--line-e));
+  border: 1px solid var(--ad-line, var(--line-e));
   background: var(--ad-wash, var(--bg-inset));
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin: 4px 0 8px;
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin: 6px 0 10px;
+}
+.pbc-ad-loading-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--ad-dim, var(--tx-7));
+}
+.pbc-ad-skel-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--ad-line, var(--line-e));
+}
+.pbc-ad-skel-pill,
+.pbc-ad-skel-line,
+.pbc-ad-skel-title {
+  display: block;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ad-ink, #647082) 10%, var(--ad-paper, var(--bg-card)));
+  animation: pbc-ad-skel-pulse 1.4s ease-in-out infinite;
+}
+.pbc-ad-skel-pill { width: 66px; height: 18px; }
+.pbc-ad-skel-grid {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 14px;
+}
+.pbc-ad-skel-col,
+.pbc-ad-skel-main {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.pbc-ad-skel-title { width: 42%; height: 18px; }
+.pbc-ad-skel-line { width: 100%; height: 13px; }
+.pbc-ad-skel-col .pbc-ad-skel-line:nth-child(even) { width: 82%; }
+.pbc-ad-skel-main .pbc-ad-skel-line:nth-child(odd) { width: 86%; }
+@keyframes pbc-ad-skel-pulse {
+  0%, 100% { opacity: 0.52; }
+  50% { opacity: 0.92; }
+}
+@media (max-width: 820px) {
+  .pbc-ad-skel-grid { grid-template-columns: 1fr; }
 }
 .pbc-run-recovering {
   border: 1px solid color-mix(in srgb, var(--ad-blue, #236da8) 32%, var(--ad-line, var(--line-e)));
