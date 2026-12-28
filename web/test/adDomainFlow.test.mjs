@@ -466,7 +466,18 @@ test('PBCADPanel 领域模型页签：三栏呈现、方向校验、点击联动
   const mockView = buildMaintenanceView();
 
   const PBCADPanel = compileSFC('PBCADPanel.vue', pbcAdPanelSource, {
-    '../store.js': { S: Vue.reactive({ projId: 'pf78b', pbcId: 'pbc-99cb90ec', tick: 0 }), refresh: async () => {}, toast: () => {} },
+    '../store.js': {
+      S: Vue.reactive({
+        projId: 'pf78b',
+        pbcId: 'pbc-99cb90ec',
+        tick: 0,
+        stateStatus: 'ready',
+        state: { pbc: 'pbc-99cb90ec', versions: { ad: [{ v: '1.0.1' }] } },
+      }),
+      refresh: async () => {},
+      refreshUnit: async () => {},
+      toast: () => {},
+    },
     '../api.js': { api: { adDesign: async () => mockView } },
     '../icons.js': { icon },
     './ADSequenceDiagram.vue': { default: stubComp },

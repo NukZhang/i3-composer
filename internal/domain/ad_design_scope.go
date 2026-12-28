@@ -1,6 +1,9 @@
 package domain
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // 候选 PBC 的契约裁剪（Gitee #IL4IIE）。
 //
@@ -30,6 +33,9 @@ func ScopeADContractToPBC(c ADContract, pbcID string) (ADContract, bool) {
 		return ADContract{}, false
 	}
 
+	// 裁剪前先基于完整多 PBC 宏观契约确定性归属需求到对应 PBC，
+	// 供单 PBC 详细 AD 阶段 E 精准按当前 PBC 过滤需求覆盖检查（不拿其他 PBC 需求误卡当前 PBC）。
+	c = AssignRequirementPBCs(c)
 	out := c
 	// 选中的 PBC 保留；跨 PBC 的 dependsOn 目标不在本契约内，避免悬空引用。
 	pbc := *selected
@@ -427,4 +433,345 @@ func ScopeADContractToPBC(c ADContract, pbcID string) (ADContract, bool) {
 
 	// 业务事实与其余块（需求/角色/场景/规则/待确认/战略/概念/用例/AT/活动流）原样保留。
 	return out, true
+}
+
+var pbcIDMentionRe = regexp.MustCompile(`(?i)\bPBC-\d{2,4}\b`)
+
+// AssignRequirementPBCs 基于完整多 PBC 契约确定性推导每条需求的归属 PBCID（已有 PBCID 原样保留）：
+//   1. PBC.CapabilityRefs 显式引用；
+//   2. 需求来源章节 / 标题 / 正文中唯一点名某个 PBC-xxx；
+//   3. 需求来源章节 / 标题与唯一 PBC 名称、主上下文名或所属子域名匹配；
+//   4. TraceLinks 中需求唯一追溯到某个 PBC 拥有的对象。
+// 命中多个 PBC 或无法唯一归属时保持 PBCID 为空，不猜不编。
+func AssignRequirementPBCs(c ADContract) ADContract {
+	if len(c.Requirements) == 0 || len(c.PBCs) <= 1 {
+		return c
+	}
+	pbcByID := map[string]ADPBC{}
+	pbcOrder := make([]string, 0, len(c.PBCs))
+	for _, p := range c.PBCs {
+		id := strings.TrimSpace(p.ID)
+		if id == "" {
+			continue
+		}
+		pbcByID[id] = p
+		pbcOrder = append(pbcOrder, id)
+	}
+	if len(pbcOrder) <= 1 {
+		return c
+	}
+
+	capOwners := map[string]map[string]bool{}
+	for _, p := range c.PBCs {
+		pid := strings.TrimSpace(p.ID)
+		if pid == "" {
+			continue
+		}
+		for _, ref := range p.CapabilityRefs {
+			ref = strings.TrimSpace(ref)
+			if ref == "" {
+				continue
+			}
+			if capOwners[ref] == nil {
+				capOwners[ref] = map[string]bool{}
+			}
+			capOwners[ref][pid] = true
+		}
+	}
+
+	ctxName := map[string]string{}
+	ctxSub := map[string]string{}
+	for _, bc := range c.BoundedContexts {
+		if id := strings.TrimSpace(bc.ID); id != "" {
+			ctxName[id] = strings.TrimSpace(bc.Name)
+			ctxSub[id] = strings.TrimSpace(bc.SubdomainID)
+		}
+	}
+	subName := map[string]string{}
+	for _, sd := range c.Subdomains {
+		if id := strings.TrimSpace(sd.ID); id != "" {
+			subName[id] = strings.TrimSpace(sd.Name)
+		}
+	}
+
+	// 每个 PBC 的强领域标识词（名称、去掉「域/管理域」的核心词、主上下文名、子域名）。
+	pbcTokens := map[string][]string{}
+	addToken := func(pid, raw string) {
+		t := strings.TrimSpace(raw)
+		if len([]rune(t)) < 2 {
+			return
+		}
+		for _, existing := range pbcTokens[pid] {
+			if existing == t {
+				return
+			}
+		}
+		pbcTokens[pid] = append(pbcTokens[pid], t)
+	}
+	for _, pid := range pbcOrder {
+		p := pbcByID[pid]
+		addToken(pid, p.Name)
+		trimmed := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(p.Name), "管理域"), "域")
+		if len([]rune(trimmed)) >= 2 {
+			addToken(pid, trimmed)
+		}
+		if cn := ctxName[strings.TrimSpace(p.ContextID)]; cn != "" {
+			addToken(pid, cn)
+			ct := strings.TrimSuffix(strings.TrimSuffix(cn, "上下文"), "域")
+			if len([]rune(ct)) >= 2 {
+				addToken(pid, ct)
+			}
+		}
+		if sn := subName[ctxSub[strings.TrimSpace(p.ContextID)]]; sn != "" {
+			addToken(pid, sn)
+		}
+	}
+
+	// 对象 ID → 归属 PBC ID（供 TraceLinks 唯一归属判据）。
+	objPBC := map[string]string{}
+	for _, pid := range pbcOrder {
+		objPBC[pid] = pid
+	}
+	for _, a := range c.Aggregates {
+		if id, p := strings.TrimSpace(a.ID), strings.TrimSpace(a.PBCID); id != "" && p != "" {
+			objPBC[id] = p
+		}
+	}
+	for _, t := range c.Tables {
+		if id, p := strings.TrimSpace(t.ID), strings.TrimSpace(t.PBCID); id != "" && p != "" {
+			objPBC[id] = p
+		}
+	}
+	for _, a := range c.APIs {
+		if id, p := strings.TrimSpace(a.ID), strings.TrimSpace(a.ProviderPBCID); id != "" && p != "" {
+			objPBC[id] = p
+		}
+	}
+	traceOwners := map[string]map[string]bool{}
+	for _, tl := range c.TraceLinks {
+		ft, tt := strings.TrimSpace(tl.FromType), strings.TrimSpace(tl.ToType)
+		fid, tid := strings.TrimSpace(tl.FromID), strings.TrimSpace(tl.ToID)
+		if ft == "requirement" && fid != "" {
+			if owner := objPBC[tid]; owner != "" {
+				if traceOwners[fid] == nil {
+					traceOwners[fid] = map[string]bool{}
+				}
+				traceOwners[fid][owner] = true
+			}
+		} else if tt == "requirement" && tid != "" {
+			if owner := objPBC[fid]; owner != "" {
+				if traceOwners[tid] == nil {
+					traceOwners[tid] = map[string]bool{}
+				}
+				traceOwners[tid][owner] = true
+			}
+		}
+	}
+
+	uniqueKey := func(m map[string]bool) string {
+		if len(m) != 1 {
+			return ""
+		}
+		for k := range m {
+			return k
+		}
+		return ""
+	}
+
+	reqs := make([]ADRequirement, len(c.Requirements))
+	copy(reqs, c.Requirements)
+	for i, r := range reqs {
+		if strings.TrimSpace(r.PBCID) != "" {
+			continue
+		}
+		rid := strings.TrimSpace(r.ID)
+		if rid != "" {
+			if pid := uniqueKey(capOwners[rid]); pid != "" {
+				reqs[i].PBCID = pid
+				continue
+			}
+		}
+		sec := ""
+		if r.Source != nil {
+			sec = strings.TrimSpace(r.Source.Section)
+		}
+		combined := strings.Join([]string{sec, strings.TrimSpace(r.Title), strings.TrimSpace(r.Text)}, " ")
+		// 显式点名 PBC-xxx
+		mentioned := map[string]bool{}
+		for _, hit := range pbcIDMentionRe.FindAllString(combined, -1) {
+			up := strings.ToUpper(strings.TrimSpace(hit))
+			if _, ok := pbcByID[up]; ok {
+				mentioned[up] = true
+			}
+		}
+		if pid := uniqueKey(mentioned); pid != "" {
+			reqs[i].PBCID = pid
+			continue
+		}
+		// 来源章节优先按 PBC 名称/上下文/子域词唯一匹配，其次看标题。
+		for _, hay := range []string{sec, strings.TrimSpace(r.Title)} {
+			if hay == "" {
+				continue
+			}
+			matched := map[string]bool{}
+			for _, pid := range pbcOrder {
+				for _, tok := range pbcTokens[pid] {
+					if strings.Contains(hay, tok) {
+						matched[pid] = true
+						break
+					}
+				}
+			}
+			if pid := uniqueKey(matched); pid != "" {
+				reqs[i].PBCID = pid
+				break
+			}
+		}
+		if reqs[i].PBCID != "" {
+			continue
+		}
+		if rid != "" {
+			if pid := uniqueKey(traceOwners[rid]); pid != "" {
+				reqs[i].PBCID = pid
+			}
+		}
+	}
+	c.Requirements = reqs
+	return c
+}
+
+// PBCDetailRequirementScope 在单 PBC 详细设计（StageScope == pbc_detail 且仅 1 个目标 PBC）下，
+// 将契约中的需求划分为「归属当前 PBC（owned）」与「明确归属其他 PBC（otherPBC）」，
+// 供 Stage E 校验闸、AT 覆盖校验与 Stage E Prompt 共用同一口径，绝不拿其他 PBC 需求误卡当前 PBC。
+func PBCDetailRequirementScope(c ADContract) (active bool, owned map[string]bool, otherPBC map[string]bool) {
+	if strings.TrimSpace(c.StageScope) != ADStageScopePBCDetail || len(c.PBCs) != 1 {
+		return false, nil, nil
+	}
+	targetPBC := c.PBCs[0]
+	targetID := strings.ToUpper(strings.TrimSpace(targetPBC.ID))
+	if targetID == "" {
+		return false, nil, nil
+	}
+	owned = map[string]bool{}
+	otherPBC = map[string]bool{}
+
+	capSet := map[string]bool{}
+	for _, ref := range targetPBC.CapabilityRefs {
+		if ref = strings.TrimSpace(ref); ref != "" {
+			capSet[ref] = true
+		}
+	}
+
+	for _, r := range c.Requirements {
+		rid := strings.TrimSpace(r.ID)
+		if rid == "" {
+			continue
+		}
+		if reqPBC := strings.ToUpper(strings.TrimSpace(r.PBCID)); reqPBC != "" {
+			if reqPBC == targetID {
+				owned[rid] = true
+			} else {
+				otherPBC[rid] = true
+			}
+			continue
+		}
+		if capSet[rid] {
+			owned[rid] = true
+			continue
+		}
+		sec := ""
+		if r.Source != nil {
+			sec = strings.TrimSpace(r.Source.Section)
+		}
+		combined := strings.Join([]string{sec, strings.TrimSpace(r.Title), strings.TrimSpace(r.Text)}, " ")
+		hits := pbcIDMentionRe.FindAllString(combined, -1)
+		if len(hits) > 0 {
+			hasTarget, hasOther := false, false
+			for _, h := range hits {
+				up := strings.ToUpper(strings.TrimSpace(h))
+				if up == targetID {
+					hasTarget = true
+				} else {
+					hasOther = true
+				}
+			}
+			if hasTarget && !hasOther {
+				owned[rid] = true
+			} else if hasOther && !hasTarget {
+				otherPBC[rid] = true
+			}
+		}
+	}
+	return true, owned, otherPBC
+}
+
+// FilterContractForPBCStageEPrompt 为单 PBC 详细 AD 的阶段 E Prompt 裁剪需求、场景与规则视图，
+// 仅呈现归属当前 PBC 的需求（剔除明确归属其他 PBC 的需求），避免模型为其他域需求硬编用例。
+func FilterContractForPBCStageEPrompt(c ADContract) ADContract {
+	active, owned, otherPBC := PBCDetailRequirementScope(c)
+	if !active || (len(owned) == 0 && len(otherPBC) == 0) {
+		return c
+	}
+	keepReq := map[string]bool{}
+	keptReqs := make([]ADRequirement, 0, len(c.Requirements))
+	for _, r := range c.Requirements {
+		rid := strings.TrimSpace(r.ID)
+		if rid == "" {
+			continue
+		}
+		if otherPBC[rid] {
+			continue
+		}
+		if len(owned) > 0 && !owned[rid] {
+			continue
+		}
+		keepReq[rid] = true
+		keptReqs = append(keptReqs, r)
+	}
+	if len(keptReqs) == 0 {
+		return c
+	}
+	out := c
+	out.Requirements = keptReqs
+	if len(c.BusinessRules) > 0 {
+		rules := make([]ADBusinessRule, 0, len(c.BusinessRules))
+		for _, r := range c.BusinessRules {
+			if len(r.RequirementIDs) == 0 {
+				rules = append(rules, r)
+				continue
+			}
+			anyKept := false
+			for _, rid := range r.RequirementIDs {
+				if keepReq[strings.TrimSpace(rid)] {
+					anyKept = true
+					break
+				}
+			}
+			if anyKept {
+				rules = append(rules, r)
+			}
+		}
+		out.BusinessRules = rules
+	}
+	if len(c.Scenarios) > 0 {
+		scns := make([]ADScenario, 0, len(c.Scenarios))
+		for _, s := range c.Scenarios {
+			if len(s.RequirementIDs) == 0 {
+				scns = append(scns, s)
+				continue
+			}
+			anyKept := false
+			for _, rid := range s.RequirementIDs {
+				if keepReq[strings.TrimSpace(rid)] {
+					anyKept = true
+					break
+				}
+			}
+			if anyKept {
+				scns = append(scns, s)
+			}
+		}
+		out.Scenarios = scns
+	}
+	return out
 }

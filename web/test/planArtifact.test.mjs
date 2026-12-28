@@ -40,6 +40,8 @@ test('canShowAcceptDraft 仅在有权限、PRD/AT、非历史阅读且最新为�
   assert.equal(acceptDraftDisabledReason({ dirty: false, accepting: false }), '');
   assert.match(acceptDraftDisabledReason({ dirty: true, accepting: false }), /保存草稿/);
   assert.match(acceptDraftDisabledReason({ dirty: false, accepting: true }), /正在接受/);
+  assert.match(acceptDraftDisabledReason({ dirty: false, accepting: false, artifact: 'at', prdAccepted: false }), /已接受的 PRD/);
+  assert.equal(acceptDraftDisabledReason({ dirty: false, accepting: false, artifact: 'at', prdAccepted: true }), '');
 });
 
 test('summarizeATCheck 精准展示通过条数与阻断原因', () => {

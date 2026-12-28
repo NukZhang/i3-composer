@@ -22,7 +22,9 @@ import (
 //     且必须是签名会话；越权在落账之前返回，账本不多一条事实。
 //   - 只接受「草稿」：已接受的同号版本按幂等处理，被取代（superseded）的版本明确拒绝
 //     并点名当前最新版；不拿旧版本悄悄顶替当前口径。
-//   - 前置按制品依赖判：AD 需要已接受的 PRD，AT 需要已接受的 PRD 与 AD。
+//   - 前置按制品依赖判：AD 与 AT 均需已接受的 PRD（两段式 AD 流程允许先补齐并接受
+//     PRD 与 AT，再基于 PRD/AT 生成 PBC 详细 AD，不再要求接受 AT 前先有已接受的 AD）。
+//     AT 接受同时校验解析质量（AnalyzeATTemplate），阻断 0 条可用用例或解析阻断草稿。
 //     判据与 AI 生成、准入同源（acceptedArtifact），不另立一套。
 //   - 接受不改来源：AI 草稿被接受后 Source 仍是「AI 生成」，它只是「当前版」，
 //     并没有变成人写下的口径（domain.IsManualSource 仍为 false）。
@@ -83,20 +85,35 @@ func checkArtifactAccept(v *store.View, t domain.Artifact, version string) artif
 		return out
 	}
 	// 前置按依赖序判：先把「缺哪一版」说清，再让人去补，而不是只说一句条件不满足。
+	// 两段式 AD 流程中，AT 只需已有已接受的 PRD 即可接受（不再强制要求先有已接受的 AD），
+	// 下游 AD 授权、构建与打 tag 仍保留各自原有门禁。
 	var need []string
 	if t == domain.AD || t == domain.AT {
 		if _, ok := acceptedArtifact(v, domain.PRD, ""); !ok {
 			need = append(need, "已接受的 PRD")
 		}
 	}
-	if t == domain.AT {
-		if _, ok := acceptedArtifact(v, domain.AD, ""); !ok {
-			need = append(need, "已接受的 AD")
-		}
-	}
 	if len(need) > 0 {
 		out.Blocked = fmt.Sprintf("接受 %s %s 之前需要先有 %s；当前 %s", artifactAction(t), version,
 			strings.Join(need, " 与 "), acceptedSummary(v, t))
+		return out
+	}
+	// AT 接受前执行确定性格式解析校验，阻断 0 条可用用例或解析错误草稿成为当前生效版。
+	if t == domain.AT && strings.TrimSpace(ver.MD) != "" {
+		rep := domain.AnalyzeATTemplate(ver.MD, ver.File)
+		if !rep.Ready || rep.Counts.Checks == 0 {
+			reason := strings.TrimSpace(rep.Summary)
+			for _, iss := range rep.Issues {
+				if iss.Severity == domain.ADSeverityBlock && strings.TrimSpace(iss.Text) != "" {
+					reason = strings.TrimSpace(iss.Text)
+					break
+				}
+			}
+			if reason == "" {
+				reason = "未识别出可用验收用例"
+			}
+			out.Blocked = fmt.Sprintf("AT %s 格式解析未通过，不能接受：%s", version, reason)
+		}
 	}
 	return out
 }
@@ -110,10 +127,8 @@ func acceptedSummary(v *store.View, t domain.Artifact) string {
 		return fmt.Sprintf("%s 还没有已接受版本", artifactAction(x))
 	}
 	switch t {
-	case domain.AD:
+	case domain.AD, domain.AT:
 		return part(domain.PRD)
-	case domain.AT:
-		return part(domain.PRD) + "、" + part(domain.AD)
 	}
 	return ""
 }

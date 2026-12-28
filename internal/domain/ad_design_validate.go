@@ -435,6 +435,26 @@ func ValidateADDesignModel(c ADContract) []DesignIssue {
 		refList(p, "componentIds", x.ComponentIDs, "部署单元引用的组件必须已登记")
 	}
 
+	isPBCDetail := strings.TrimSpace(c.StageScope) == ADStageScopePBCDetail
+	// 单 PBC 详细设计（pbc_detail）仅包含本 PBC 定义，允许在跨 PBC 事件与东西向接口消费方中引用同项目兄弟 PBC ID（PBC-xxx），
+	// 不把合法的兄弟 PBC 消费方误判为 REF_TARGET_MISSING。
+	isSiblingPBCID := func(id string) bool {
+		if !isPBCDetail {
+			return false
+		}
+		id = strings.TrimSpace(id)
+		return ADIDWellFormed(id) && strings.HasPrefix(strings.ToUpper(id), ADPrefixPBC+"-")
+	}
+	consumerRefList := func(path, field string, list []string, allowSiblingPBC bool, hint string) {
+		for i, id := range list {
+			trimmed := strings.TrimSpace(id)
+			if allowSiblingPBC && isSiblingPBCID(trimmed) {
+				continue
+			}
+			ref(fmt.Sprintf("%s.%s[%d]", path, field, i), "", trimmed, hint)
+		}
+	}
+
 	// ---------- 接口与事件 ----------
 	type apiOwnership struct {
 		path      string
@@ -449,7 +469,7 @@ func ValidateADDesignModel(c ADContract) []DesignIssue {
 		}
 		ref(p, "providerPbcId", a.ProviderPBCID, "接口提供方必须是已登记的 PBC")
 		ref(p, "providerComponentId", a.ProviderComponentID, "接口提供方组件必须已登记")
-		refList(p, "consumers", a.Consumers, "接口消费方必须是已登记的端/角色或 PBC")
+		consumerRefList(p, "consumers", a.Consumers, strings.TrimSpace(a.Direction) == ADAPIDirectionEastWest, "接口消费方必须是已登记的端/角色或 PBC")
 		key := adAPIKey(a.Method, a.Path)
 		if key != "" {
 			apiOwner[key] = apiOwnership{path: p, direction: strings.TrimSpace(a.Direction)}
@@ -487,7 +507,7 @@ func ValidateADDesignModel(c ADContract) []DesignIssue {
 		}
 		ref(p, "ownerPbcId", s.OwnerPBCID, "接口归属的 PBC 必须已登记")
 		ref(p, "ownerComponentId", s.OwnerComponentID, "接口归属的组件必须已登记")
-		refList(p, "consumerPbcIds", s.ConsumerPBCIDs, "接口消费方必须是已登记的 PBC 或端/角色")
+		consumerRefList(p, "consumerPbcIds", s.ConsumerPBCIDs, strings.TrimSpace(s.Direction) == ADAPIDirectionEastWest, "接口消费方必须是已登记的 PBC 或端/角色")
 		if k := strings.TrimSpace(s.APIID); k != "" && s.Direction != "" {
 			if specDirection[k] == nil {
 				specDirection[k] = map[string]string{}
@@ -529,7 +549,7 @@ func ValidateADDesignModel(c ADContract) []DesignIssue {
 		}
 		ref(p, "producerPbcId", e.ProducerPBCID, "事件生产者必须是已登记的 PBC")
 		ref(p, "producerComponentId", e.ProducerComponentID, "事件生产者组件必须已登记")
-		refList(p, "consumers", e.Consumers, "事件消费方必须是已登记的 PBC")
+		consumerRefList(p, "consumers", e.Consumers, true, "事件消费方必须是已登记的 PBC")
 	}
 	for i, s := range c.EventSpecs {
 		p := fmt.Sprintf("eventSpecs[%d]", i)
@@ -542,7 +562,7 @@ func ValidateADDesignModel(c ADContract) []DesignIssue {
 		}
 		ref(p, "producerPbcId", s.ProducerPBCID, "事件生产者必须是已登记的 PBC")
 		ref(p, "ownerComponentId", s.OwnerComponentID, "事件归属组件必须已登记")
-		refList(p, "consumerPbcIds", s.ConsumerPBCIDs, "事件消费方必须是已登记的 PBC")
+		consumerRefList(p, "consumerPbcIds", s.ConsumerPBCIDs, true, "事件消费方必须是已登记的 PBC")
 		if strings.TrimSpace(s.Topic) != "" && !eventProducer[strings.TrimSpace(s.Topic)] {
 			d.add(ADSeverityBlock, CodeEventNoProducer, p,
 				fmt.Sprintf("事件 %s 没有生产者", strings.TrimSpace(s.Topic)),

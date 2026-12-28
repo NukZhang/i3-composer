@@ -35,6 +35,7 @@ import {
   overviewSequences,
   overviewSources,
   overviewSummary,
+  pbcRunBannerState,
   sourceText,
 } from '../adWorkbench.js';
 import { overviewSequenceModel } from '../adSequence.js';
@@ -94,6 +95,7 @@ const runMode = computed(() => designRunModeMeta(designRun.value));
 const runRows = computed(() => designRunDetailRows(designRun.value));
 const runStages = computed(() => designRunStages(designRun.value));
 const runError = computed(() => (designRun.value && designRun.value.errorSummary) || '');
+const runBanner = computed(() => pbcRunBannerState(designRun.value));
 const runFallbackNotice = computed(() => (designRun.value && designRun.value.fallbackUsed && designRun.value.fallbackNotice) || '');
 const runSuggestion = computed(() => (designRun.value && designRun.value.suggestion) || '');
 const runBrdChange = computed(() => (designRun.value && designRun.value.brdChanged ? designRun.value.brdChangeText || 'BRD 已变更，请重新校验后再发起' : ''));
@@ -512,8 +514,15 @@ function kindLabel(kind) {
       <div v-if="runBrdChange" class="small ov-warn" data-testid="ad-design-run-brd-change">
         {{ runBrdChange }}
       </div>
-      <div v-if="runError" class="small ov-warn" data-testid="ad-design-run-error">
-        <b>错误摘要：</b>{{ runError }}
+      <div v-if="runBanner.kind === 'recovering'" class="small ad-run-recovering" data-testid="ad-design-run-recovering">
+        <div>{{ runBanner.headline }}</div>
+        <details v-if="runBanner.detail" class="ad-run-recovering-details">
+          <summary class="muted">查看当前自动修复详情</summary>
+          <div class="muted">{{ runBanner.detail }}</div>
+        </details>
+      </div>
+      <div v-else-if="runBanner.kind === 'blocked'" class="small ov-warn" data-testid="ad-design-run-error">
+        <b>错误摘要：</b>{{ runBanner.detail }}
       </div>
       <div v-if="runSuggestion" class="small ad-run-suggestion" data-testid="ad-design-run-suggestion">
         <b>建议：</b>{{ runSuggestion }}
@@ -1036,6 +1045,17 @@ function kindLabel(kind) {
   border-color: color-mix(in srgb, var(--ad-blue, #236da8) 38%, var(--ad-line, #e1e6ee));
   background: color-mix(in srgb, var(--ad-blue, #236da8) 8%, var(--ad-paper, #fff));
 }
+.ad-run-recovering {
+  border: 1px solid color-mix(in srgb, var(--ad-blue, #236da8) 32%, var(--ad-line, var(--line-e)));
+  background: color-mix(in srgb, var(--ad-blue, #236da8) 7%, var(--ad-paper, var(--bg-card)));
+  color: var(--ad-ink, var(--tx-2));
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin: 4px 0 6px;
+}
+.ad-run-recovering-details { margin-top: 4px; }
+.ad-run-recovering-details summary { cursor: pointer; font-size: 11px; }
+.ad-run-recovering-details > div { margin-top: 4px; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
 @media (max-width: 900px) {
   .ad-run-grid { grid-template-columns: 1fr; }
 }

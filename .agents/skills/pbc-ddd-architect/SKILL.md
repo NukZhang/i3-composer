@@ -63,8 +63,8 @@ description: 把一份 BRD 按产品级 EBC、PBC、DDD 和 GinCode 七维规则
 | A | BRD 归一 | 否 | `a-2026-12-1` | `ad-stage-a-input/v1` | `ad-stage-a-output/v1` | `requirements` | — | 0 |
 | B | 业务本体与 DDD 战略模型 | 是 | `b-2026-12-28-4` | `ad-stage-b-input/v1` | `ad-stage-b-output/v1` | `subdomains`、`boundedContexts`、`pbcs` | `requirements` | 2 |
 | C | 战术模型 | 是 | `c-2026-12-22-1` | `ad-stage-c-input/v1` | `ad-stage-c-output/v1` | `aggregates` | `requirements`、`pbcs` | 2 |
-| D | 技术投影 | 是 | `d-2026-12-23-6` | `ad-stage-d-input/v1` | `ad-stage-d-output/v1` | `tables`、`apis` | `requirements`、`pbcs`、`aggregates` | 2 |
-| E | AT 推导 | 是 | `e-2026-12-23-1` | `ad-stage-e-input/v1` | `ad-stage-e-output/v1` | `useCases`、`acceptanceScenarios` | `requirements`、`pbcs`、`aggregates`、`tables` | 2 |
+| D | 技术投影 | 是 | `d-2026-12-28-7` | `ad-stage-d-input/v1` | `ad-stage-d-output/v1` | `tables`、`apis` | `requirements`、`pbcs`、`aggregates` | 2 |
+| E | AT 推导 | 是 | `e-2026-12-28-2` | `ad-stage-e-input/v1` | `ad-stage-e-output/v1` | `useCases`、`acceptanceScenarios` | `requirements`、`pbcs`、`aggregates`、`tables` | 2 |
 | F | 整体收敛 | 是 | `f-2026-12-20-5` | `ad-stage-f-input/v1` | `ad-stage-f-output/v1` | `decisions` | `requirements`、`pbcs`、`aggregates`、`tables`、`useCases` | 2 |
 
 每阶段**允许写的块**（JSON 字段名）：

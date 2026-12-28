@@ -92,8 +92,8 @@ const (
 	ADStagePromptVersionA = "a-2026-12-1"
 	ADStagePromptVersionB = "b-2026-12-28-4"
 	ADStagePromptVersionC = "c-2026-12-22-1"
-	ADStagePromptVersionD = "d-2026-12-23-6"
-	ADStagePromptVersionE = "e-2026-12-23-1"
+	ADStagePromptVersionD = "d-2026-12-28-7"
+	ADStagePromptVersionE = "e-2026-12-28-2"
 	ADStagePromptVersionF = "f-2026-12-20-5"
 )
 

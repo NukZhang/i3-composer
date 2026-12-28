@@ -296,17 +296,17 @@ func TestSuperAgentAcceptArtifactRefusedWithoutAct(t *testing.T) {
 
 func TestSuperAgentAcceptArtifactBlockedByUpstream(t *testing.T) {
 	s, _, sessID := gateFixture(t)
-	// PRD 还是草稿、没有已接受的 AD：接受 AT 应被拒并点名缺哪些上游。
+	// PRD 还是草稿：接受 AT 应被拒并点名缺已接受的 PRD（两段式 AD 不再要求先有已接受的 AD）。
 	appendArtifactVersion(t, s, "fee", domain.Version{T: domain.PRD, V: "1.0.1", St: domain.StDraft, MD: "# PRD\n"})
 	appendArtifactVersion(t, s, "fee", domain.Version{T: domain.AD, V: "1.0.1", St: domain.StDraft, MD: "# AD\n"})
-	appendArtifactVersion(t, s, "fee", domain.Version{T: domain.AT, V: "1.0.1", St: domain.StDraft, MD: "# AT\n"})
+	appendArtifactVersion(t, s, "fee", domain.Version{T: domain.AT, V: "1.0.1", St: domain.StDraft, MD: validATDraftMD})
 	req := domain.ProjectSessionRun{SessionID: sessID, ProjectID: "p1", Role: "BA"}
 
 	before := len(mustFacts(t, s, "fee"))
 	beforeSession := sessionFactCount(t, s, sessID)
 	_, err := s.toolAcceptArtifact(t.Context(), req, `{"unitId":"fee","artifact":"AT","version":"1.0.1"}`)
-	if err == nil || !strings.Contains(err.Error(), "PRD") || !strings.Contains(err.Error(), "AD") {
-		t.Fatalf("上游未接受时应点名缺 PRD 与 AD，实际 %v", err)
+	if err == nil || !strings.Contains(err.Error(), "PRD") || strings.Contains(err.Error(), "已接受的 AD") {
+		t.Fatalf("PRD 未接受时应点名缺 PRD 且不再要求 AD，实际 %v", err)
 	}
 	// 缺版本、版本已被取代、没有正文：各自说清原因。
 	if _, err := s.toolAcceptArtifact(t.Context(), req, `{"unitId":"fee","artifact":"PRD"}`); err == nil ||

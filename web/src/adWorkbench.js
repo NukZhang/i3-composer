@@ -841,3 +841,61 @@ export function upstreamDriftBanner(drift) {
     reasons,
   };
 }
+
+/**
+ * 判定 PBCADPanel 是否允许发起 GET /api/artifacts/ad-design。
+ * 单元状态未同步到当前 props.unit 或仍在加载中时，严禁抢跑请求 ad-design，彻底消除切单元 404 与「判不了」闪现。
+ */
+export function resolveUnitADLoadAction({ previewSource, unit, state, stateStatus } = {}) {
+  if (previewSource && previewSource.project && previewSource.pbcId) {
+    return 'preview';
+  }
+  if (!unit) {
+    return 'clear';
+  }
+  if (!state || state.pbc !== unit) {
+    return stateStatus === 'error' ? 'state-error' : 'wait';
+  }
+  const adVersions = state.versions && state.versions.ad;
+  if (!Array.isArray(adVersions) || adVersions.length === 0) {
+    return 'no-ad';
+  }
+  return 'load';
+}
+
+/**
+ * 判定分阶段 AD / PBC 详细 AD 运行提示横幅形态：
+ * - running / queued / pending：绝不展示红字「生成阻塞」；若有阶段中间校验/自动修复信息，以温和中性提示呈现；
+ * - blocked / failed：展示「生成阻塞」告警与具体错误摘要；
+ * - 其他状态（done / not_started / canceled 等）：不展示。
+ */
+export function pbcRunBannerState(run) {
+  if (!run || typeof run !== 'object') {
+    return { kind: 'none', headline: '', detail: '' };
+  }
+  const status = String(run.status || run.state || '').trim().toLowerCase();
+  const detail = String(run.errorSummary || run.detail || '').trim();
+  const stages = listOf(run.stages);
+  const hasCorrection = stages.some((s) => s && (s.state === 'corrected' || Number(s.corrections || 0) > 0));
+
+  if (status === 'running' || status === 'queued' || status === 'pending') {
+    if (detail || hasCorrection) {
+      return {
+        kind: 'recovering',
+        headline: '阶段校验发现待收敛项，正在自动修复中…',
+        detail,
+      };
+    }
+    return { kind: 'none', headline: '', detail: '' };
+  }
+  if (status === 'blocked' || status === 'failed') {
+    if (detail) {
+      return {
+        kind: 'blocked',
+        headline: '生成阻塞：',
+        detail,
+      };
+    }
+  }
+  return { kind: 'none', headline: '', detail: '' };
+}

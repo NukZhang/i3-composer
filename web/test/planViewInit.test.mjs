@@ -170,6 +170,7 @@ test('PlanView setup 真实执行：冷加载进入单元、PRD/AD 切换、换�
   S.editArt = 'ad';
   S.pbcId = 'insp';
   S.state = {
+    pbc: 'insp',
     versions: {
       prd: [{ v: '1.0.1', md: '# PRD', st: 'accepted' }],
       ad: [{ v: '1.0.1', md: '# AD', st: 'accepted' }],
