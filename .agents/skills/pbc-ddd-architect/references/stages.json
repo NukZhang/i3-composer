@@ -19,7 +19,7 @@
       "stage": "B",
       "name": "业务本体与 DDD 战略模型",
       "needsModel": true,
-      "promptVersion": "b-2026-12-23-3",
+      "promptVersion": "b-2026-12-28-4",
       "inputSchema": "ad-stage-b-input/v1",
       "outputSchema": "ad-stage-b-output/v1",
       "requiredBlocks": ["subdomains", "boundedContexts", "pbcs"],

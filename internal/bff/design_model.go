@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -60,6 +61,38 @@ func designStageTokenBudget(truncatedBefore bool) int {
 // 连续达到上限仍不是合法 JSON 时返回 ADStageModelFailure（含尝试次数与累计 tokens），
 // 由 Activity 落 blocked；不在适配层无限重试。
 const designStageMaxAttempts = 3
+
+// designTransientRetryWait 是瞬时网络/超时/429/5xx 错误时同模型重试 1 次前的退避时长（单测可调小）。
+var designTransientRetryWait = 1200 * time.Millisecond
+
+func designFallbackModelName(configuredModel string, rt WorkerRuntime) string {
+	cfg := strings.TrimSpace(configuredModel)
+	if envFB := strings.TrimSpace(os.Getenv("I3_AGENT_FALLBACK_MODEL")); envFB != "" && !strings.EqualFold(envFB, cfg) {
+		return envFB
+	}
+	// 当员工配置覆盖了独立模型（如 deepseek-v4.1-flash）且网关默认模型与之不同时，
+	// 仅在同模型重试仍失败后允许有记录地回退至默认模型，并在阶段事实与前端透明标示。
+	if strings.TrimSpace(rt.Config.ModelOverride) != "" &&
+		strings.TrimSpace(rt.DefaultModel) != "" &&
+		!strings.EqualFold(strings.TrimSpace(rt.DefaultModel), cfg) {
+		return strings.TrimSpace(rt.DefaultModel)
+	}
+	return ""
+}
+
+func waitDesignRetryBackoff(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
 
 // DesignModel 返回分阶段设计的模型端口，由装配层注入 wf.Deps.DesignModel。
 func (s *Server) DesignModel() domain.ADDesignModel { return bffDesignModel{s: s} }
@@ -124,7 +157,14 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 	task := user
 	totalTokens := 0
 	attempts := 0
+	configuredModel := strings.TrimSpace(rt.EffectiveModel)
+	if configuredModel == "" && callModel != nil {
+		configuredModel = strings.TrimSpace(callModel.Name())
+	}
+	fallbackCandidate := designFallbackModelName(configuredModel, rt)
 	modelName := ""
+	fallbackUsed := false
+	fallbackReason := ""
 	truncatedBefore := false
 	var lastErr error
 	spec, _ := domain.ADDesignStageSpecOf(in.Stage)
@@ -132,7 +172,7 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 		attempts = attempt
 		budget := designStageTokenBudget(truncatedBefore)
 		// 固定确定性采样参数（temperature=0, top_p=1, 按输入确定性派生的 seed），
-		// 显著降低相同 BRD 在强制重跑时的结构漂移（#IL5685）。
+		// 显著降低相同 BRD 在强制重跑时的结构漂移（#IL5685）；不兼容推理模型在 agentexec 层安全跳过（#IL6J17）。
 		temp := 0.0
 		topP := 1.0
 		seedDigest := in.Run.BRDDigest
@@ -140,12 +180,40 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 			seedDigest = in.Run.InputFingerprint
 		}
 		seed := designStageSeed(seedDigest, in.Run.Scope, stageLabel, in.Attempt, attempt, spec.PromptVersion)
-		comp, callErr := callModel.CompleteWithOptions(ctx, systemPrompt, task, agentexec.CompletionOptions{
+		opts := agentexec.CompletionOptions{
 			MaxTokens:   budget,
 			Temperature: &temp,
 			TopP:        &topP,
 			Seed:        &seed,
-		})
+		}
+		comp, callErr := callModel.CompleteWithOptions(ctx, systemPrompt, task, opts)
+		// 瞬时故障（超时/断连/HTTP 429/5xx）先在同一配置模型上重试 1 次，避免偶发抖动直接失败或过早降级。
+		if callErr != nil && agentexec.IsRetryableModelError(callErr) && ctx.Err() == nil {
+			if waitErr := waitDesignRetryBackoff(ctx, designTransientRetryWait); waitErr == nil {
+				attempts++
+				comp, callErr = callModel.CompleteWithOptions(ctx, systemPrompt, task, opts)
+			}
+		}
+		// 同模型仍失败且配置了独立回退模型时，透明回退一次并完整记录 configuredModel / actualModel / fallbackReason。
+		if callErr != nil && !errors.Is(callErr, agentexec.ErrOutputTruncated) && ctx.Err() == nil && fallbackCandidate != "" && !fallbackUsed {
+			fbModel := callModel.WithModel(fallbackCandidate)
+			if fbModel != nil {
+				attempts++
+				primaryErr := callErr
+				fbComp, fbErr := fbModel.CompleteWithOptions(ctx, systemPrompt, task, opts)
+				if fbErr == nil {
+					comp = fbComp
+					callErr = nil
+					fallbackUsed = true
+					fallbackReason = domain.SanitizeADDesignDiagnostic(
+						fmt.Sprintf("主模型 %s 调用失败（%v），同模型重试后回退至 %s", configuredModel, primaryErr, fallbackCandidate),
+						180,
+					)
+				} else {
+					callErr = fmt.Errorf("%w；回退模型 %s 同样失败：%v", primaryErr, fallbackCandidate, fbErr)
+				}
+			}
+		}
 		if callErr != nil {
 			if errors.Is(callErr, agentexec.ErrOutputTruncated) {
 				truncatedBefore = true
@@ -208,9 +276,21 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 				if modelName == "" {
 					modelName = callModel.Name()
 				}
+				actualModel := strings.TrimSpace(modelName)
+				if !fallbackUsed && domain.IsModelFallbackMismatch(configuredModel, actualModel) {
+					fallbackUsed = true
+					fallbackReason = fmt.Sprintf("模型网关返回实际模型 %s，与配置模型 %s 不一致", actualModel, configuredModel)
+				}
 				success = true
 				return domain.ADStageOutput{
-					Design: raw, Model: modelName, Tokens: totalTokens, Attempts: attempts,
+					Design:          raw,
+					Model:           actualModel,
+					ConfiguredModel: configuredModel,
+					ActualModel:     actualModel,
+					FallbackUsed:    fallbackUsed,
+					FallbackReason:  fallbackReason,
+					Tokens:          totalTokens,
+					Attempts:        attempts,
 				}, nil
 			}
 		}
@@ -325,7 +405,7 @@ func buildDesignFormatRetryTask(user string, attempt int, reason string) string 
 // 尾部带解释文字（不再用「首个 { 到末个 }」的切片，那会把尾部说明里的大括号一起
 // 吞进来）。取不到或语法不成立时给出具体原因与尾部片段，交给上层做有界重问。
 func designJSON(text string) (json.RawMessage, error) {
-	body := strings.TrimSpace(domain.UnwrapMarkdownFence(text))
+	body := strings.TrimSpace(extractEmbeddedJSONFence(domain.UnwrapMarkdownFence(text)))
 	if body == "" {
 		return nil, fmt.Errorf("模型回答为空")
 	}
@@ -340,22 +420,97 @@ func designJSON(text string) (json.RawMessage, error) {
 			designJSONHeadSnippet(body, 200), designJSONTailSnippet(body, 200))
 	}
 	candidate := body[start:]
-	dec := json.NewDecoder(strings.NewReader(candidate))
-	var raw json.RawMessage
-	if err := dec.Decode(&raw); err != nil {
+	raw, err := decodeFirstJSONObject(candidate)
+	if err != nil {
+		// 确定性轻度容错：仅剥离字符串外部紧邻 `}` / `]` 的非法尾随逗号（常见于 flash 模型），
+		// 不补造缺失字段也不截断有效内容。
+		if cleaned := stripJSONTrailingCommas(candidate); cleaned != candidate {
+			if repaired, rerr := decodeFirstJSONObject(cleaned); rerr == nil {
+				return repaired, nil
+			}
+		}
 		return nil, fmt.Errorf("模型回答不是合法 JSON：%s；尾部片段（≤200 字）：%s",
 			describeDesignJSONError(err), designJSONTailSnippet(candidate, 200))
 	}
+	return raw, nil
+}
+
+func decodeFirstJSONObject(candidate string) (json.RawMessage, error) {
+	dec := json.NewDecoder(strings.NewReader(candidate))
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		return nil, err
+	}
 	trimmed := strings.TrimSpace(string(raw))
 	if !strings.HasPrefix(trimmed, "{") {
-		return nil, fmt.Errorf("模型回答不是 JSON 对象：首个 JSON 值不是对象")
+		return nil, fmt.Errorf("首个 JSON 值不是对象")
 	}
 	var probe map[string]any
 	if err := json.Unmarshal(raw, &probe); err != nil {
-		return nil, fmt.Errorf("模型回答不是 JSON 对象：%v；尾部片段（≤200 字）：%s",
-			err, designJSONTailSnippet(candidate, 200))
+		return nil, err
 	}
 	return json.RawMessage(trimmed), nil
+}
+
+// extractEmbeddedJSONFence 当模型在 ```json 围栏前后附带中文说明时，精准取出围栏内 JSON 正文。
+func extractEmbeddedJSONFence(s string) string {
+	idx := strings.Index(s, "```")
+	if idx < 0 {
+		return s
+	}
+	after := s[idx+3:]
+	nl := strings.IndexByte(after, '\n')
+	if nl < 0 {
+		return s
+	}
+	lang := strings.ToLower(strings.TrimSpace(after[:nl]))
+	if lang != "" && lang != "json" && lang != "jsonc" {
+		return s
+	}
+	rest := after[nl+1:]
+	end := strings.Index(rest, "```")
+	if end >= 0 {
+		return strings.TrimSpace(rest[:end])
+	}
+	return strings.TrimSpace(rest)
+}
+
+// stripJSONTrailingCommas 确定性移除 JSON 字符串字面量之外、紧邻 `}` 或 `]` 前的尾随逗号。
+func stripJSONTrailingCommas(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	inString := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inString {
+			b.WriteByte(ch)
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == '"' {
+				inString = false
+			}
+			continue
+		}
+		if ch == '"' {
+			inString = true
+			b.WriteByte(ch)
+			continue
+		}
+		if ch == ',' {
+			j := i + 1
+			for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r') {
+				j++
+			}
+			if j < len(s) && (s[j] == '}' || s[j] == ']') {
+				continue
+			}
+		}
+		b.WriteByte(ch)
+	}
+	return b.String()
 }
 
 // describeDesignJSONError 把 json.Decoder 的错误翻成可定位的诊断：语法错误带字节位置，

@@ -3,6 +3,7 @@ package wf
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -185,7 +186,13 @@ func (a *Activities) loadPBCDesignContext(
 	}
 	if targetPBCID == "" {
 		bindings := store.ProjectADDesignBindings(facts, in.ProjectID)
-		for _, b := range bindings {
+		bKeys := make([]string, 0, len(bindings))
+		for k := range bindings {
+			bKeys = append(bKeys, k)
+		}
+		sort.Strings(bKeys)
+		for _, k := range bKeys {
+			b := bindings[k]
 			if strings.TrimSpace(b.UnitID) == unitID && strings.TrimSpace(b.PBCID) != "" {
 				targetPBCID = strings.TrimSpace(b.PBCID)
 				if macroRunID == "" {

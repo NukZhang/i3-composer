@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -174,7 +175,13 @@ func (s *Server) collectPBCUpstreamSnapshot(
 				}
 				if snap.PBCID == "" {
 					bindings := store.ProjectADDesignBindings(facts, proj)
-					for _, b := range bindings {
+					bKeys := make([]string, 0, len(bindings))
+					for k := range bindings {
+						bKeys = append(bKeys, k)
+					}
+					sort.Strings(bKeys)
+					for _, k := range bKeys {
+						b := bindings[k]
 						if strings.TrimSpace(b.UnitID) == unit.ID && strings.TrimSpace(b.PBCID) != "" {
 							snap.PBCID = strings.TrimSpace(b.PBCID)
 							if strings.TrimSpace(b.PBCName) != "" {

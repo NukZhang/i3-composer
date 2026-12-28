@@ -91,10 +91,12 @@ type ADOverviewPBC struct {
 	Unit           string `json:"unit,omitempty"`
 	UnitName       string `json:"unitName,omitempty"`
 	Name           string `json:"name"`
-	Responsibility string `json:"responsibility,omitempty"`
-	Boundary       string `json:"boundary,omitempty"`
-	ContextID      string `json:"contextId,omitempty"`
-	Source         string `json:"source"`
+	Responsibility string   `json:"responsibility,omitempty"`
+	Boundary       string   `json:"boundary,omitempty"`
+	ContextID      string   `json:"contextId,omitempty"`
+	ContextName    string   `json:"contextName,omitempty"`
+	ContextNames   []string `json:"contextNames,omitempty"`
+	Source         string   `json:"source"`
 	StageScope     string `json:"stageScope,omitempty"`
 	Version        string `json:"version,omitempty"`
 	Confirmed      bool   `json:"confirmed"`
@@ -583,6 +585,75 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 			Components: []ADComponent{}, Datastores: []ADDatastore{}, Middleware: []ADMiddleware{},
 			Aggregates: []ADOverviewAggregate{},
 		}
+		if in.View.Design != nil {
+			bcNameByID := map[string]string{}
+			bcSubByID := map[string]string{}
+			for _, bc := range in.View.Design.BoundedContexts {
+				bid := strings.TrimSpace(bc.ID)
+				if bid == "" {
+					continue
+				}
+				bcNameByID[bid] = strings.TrimSpace(bc.Name)
+				bcSubByID[bid] = strings.TrimSpace(bc.SubdomainID)
+			}
+			otherPBCContexts := map[string]bool{}
+			for _, p := range in.View.Design.PBCs {
+				pid := strings.TrimSpace(p.ID)
+				cid := strings.TrimSpace(p.ContextID)
+				if cid != "" && pid != "" && pid != strings.TrimSpace(id) {
+					otherPBCContexts[cid] = true
+				}
+			}
+			ctxSeen := map[string]bool{}
+			ctxNames := []string{}
+			addCtx := func(cid string) {
+				cid = strings.TrimSpace(cid)
+				if cid == "" {
+					return
+				}
+				label := bcNameByID[cid]
+				if label == "" {
+					label = cid
+				}
+				if ctxSeen[label] {
+					return
+				}
+				ctxSeen[label] = true
+				ctxNames = append(ctxNames, label)
+			}
+			primaryCID := strings.TrimSpace(contextID)
+			if primaryCID != "" {
+				if n := bcNameByID[primaryCID]; n != "" {
+					card.ContextName = n
+				}
+				addCtx(primaryCID)
+			}
+			if g != nil {
+				for _, agg := range g.Aggregates {
+					addCtx(agg.ContextID)
+				}
+			}
+			// 若同一子域下存在未归属其他 PBC 的同源上下文，一并归集为辅助上下文标签。
+			if primarySub := bcSubByID[primaryCID]; primarySub != "" {
+				extra := []string{}
+				for _, bc := range in.View.Design.BoundedContexts {
+					bid := strings.TrimSpace(bc.ID)
+					if bid == "" || bid == primaryCID || otherPBCContexts[bid] {
+						continue
+					}
+					if strings.TrimSpace(bc.SubdomainID) == primarySub {
+						extra = append(extra, bid)
+					}
+				}
+				sort.Strings(extra)
+				for _, bid := range extra {
+					addCtx(bid)
+				}
+			}
+			if len(ctxNames) > 0 {
+				card.ContextNames = ctxNames
+			}
+		}
 		if g != nil {
 			card.Components = nonNilADComponents(g.Components)
 			card.Datastores = nonNilADDatastores(g.Datastores)
@@ -718,8 +789,9 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 			return k
 		}
 		match, n := "", 0
-		for ck, c := range cards {
-			if c.ID == local || c.Name == local {
+		for _, ck := range cardKeys {
+			c := cards[ck]
+			if c != nil && (c.ID == local || c.Name == local) {
 				match = ck
 				n++
 			}
@@ -778,6 +850,48 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 	subs := []adOverviewSubRec{}
 	eventDecls := []adOverviewEventDecl{}
 	apiDecls := []adOverviewAPIDecl{}
+	type adStrategicDepAgg struct {
+		FromKey      string
+		ToKey        string
+		Unit         string
+		HasDeclared  bool
+		HasMapping   bool
+		MappingKinds map[string]bool
+		OtherLabels  map[string]bool
+	}
+	strategicDeps := map[string]*adStrategicDepAgg{}
+	recordStrategicDep := func(fromKey, toKey, unit string, declared, mapping bool, mappingKind, otherLabel string) {
+		if fromKey == "" || toKey == "" || fromKey == toKey {
+			return
+		}
+		pairKey := fromKey + "\x00" + toKey
+		agg := strategicDeps[pairKey]
+		if agg == nil {
+			agg = &adStrategicDepAgg{
+				FromKey:      fromKey,
+				ToKey:        toKey,
+				Unit:         unit,
+				MappingKinds: map[string]bool{},
+				OtherLabels:  map[string]bool{},
+			}
+			strategicDeps[pairKey] = agg
+		}
+		if agg.Unit == "" && unit != "" {
+			agg.Unit = unit
+		}
+		if declared {
+			agg.HasDeclared = true
+		}
+		if mapping {
+			agg.HasMapping = true
+			if cn := adContextMappingKindCN(mappingKind); cn != "" {
+				agg.MappingKinds[cn] = true
+			}
+		}
+		if ol := strings.TrimSpace(otherLabel); ol != "" {
+			agg.OtherLabels[ol] = true
+		}
+	}
 	runConceptKey := map[string]string{}
 	runConceptIdx := map[string]int{}
 	runConceptRelSeen := map[string]bool{}
@@ -969,7 +1083,11 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 				})
 			}
 		}
-		// 5) 显式 PBC 依赖与单元级依赖先收集，等全部单元证据到齐再解析。
+		// 5) 显式 PBC 依赖与宏观上下文映射统一按「下游/依赖方 fromKey → 上游/被依赖方 toKey」归并去重：
+		//    - DependsOnPBCIDs：当前 PBC（依赖方）→ 目标 PBC（被依赖方）；
+		//    - ContextMappings：DDD 中 FromContextID 为上游（提供方）、ToContextID 为下游（消费方/依赖方），
+		//      下游依赖上游，因此统一折算为 toContextId 对应 PBC（fromKey）→ fromContextId 对应 PBC（toKey），
+		//      消除同一对 PBC 生成反向重复边，并保留更丰富的中文映射模式标签。
 		for _, g := range view.PBCGroups {
 			fromKey := resolveKey(unit, g.PBC.ID)
 			if _, ok := cards[fromKey]; !ok {
@@ -980,14 +1098,9 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 				if _, ok := cards[toKey]; !ok {
 					continue
 				}
-				addDep(ADOverviewDependency{
-					Kind: "depends_on", FromKey: fromKey, FromName: names[fromKey],
-					ToKey: toKey, ToName: names[toKey], Label: "声明依赖", Unit: unit,
-				})
+				recordStrategicDep(fromKey, toKey, unit, true, false, "", "")
 			}
 		}
-		// 宏观战略层上下文映射兜底（#IL5UIB）：当阶段一宏观 AD 绑定到各单元后（尚无东西向 API），
-		// 按 ContextMappings 的 fromContextId → toContextId 还原跨 PBC 战略依赖边，避免总览图退化为孤立节点。
 		if design != nil && len(design.ContextMappings) > 0 {
 			ctxToCards := map[string][]string{}
 			for _, ck := range cardKeys {
@@ -996,24 +1109,17 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 				}
 			}
 			for _, m := range design.ContextMappings {
-				fromCtx := strings.TrimSpace(m.FromContextID)
-				toCtx := strings.TrimSpace(m.ToContextID)
-				if fromCtx == "" || toCtx == "" || fromCtx == toCtx {
+				upstreamCtx := strings.TrimSpace(m.FromContextID)
+				downstreamCtx := strings.TrimSpace(m.ToContextID)
+				if upstreamCtx == "" || downstreamCtx == "" || upstreamCtx == downstreamCtx {
 					continue
 				}
-				lbl := "上下文映射"
-				if k := strings.TrimSpace(m.Kind); k != "" {
-					lbl = "上下文映射 · " + k
-				}
-				for _, fk := range ctxToCards[fromCtx] {
-					for _, tk := range ctxToCards[toCtx] {
+				for _, fk := range ctxToCards[downstreamCtx] {
+					for _, tk := range ctxToCards[upstreamCtx] {
 						if fk == tk {
 							continue
 						}
-						addDep(ADOverviewDependency{
-							Kind: "depends_on", FromKey: fk, FromName: names[fk],
-							ToKey: tk, ToName: names[tk], Label: lbl, Unit: unit,
-						})
+						recordStrategicDep(fk, tk, unit, false, true, m.Kind, "")
 					}
 				}
 			}
@@ -1041,10 +1147,7 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 					if toKeys := matchTargetCards(cards, cardKeys, targetUnit); len(toKeys) > 0 {
 						fromKeys := unitCards[unit]
 						if len(fromKeys) == 1 {
-							addDep(ADOverviewDependency{
-								Kind: "depends_on", FromKey: fromKeys[0], FromName: names[fromKeys[0]],
-								ToKey: toKeys[0], ToName: names[toKeys[0]], Label: ref, Unit: unit,
-							})
+							recordStrategicDep(fromKeys[0], toKeys[0], unit, true, false, "", ref)
 						}
 					}
 				}
@@ -1209,6 +1312,42 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 				Unit: unit, UnitName: in.UnitName, ScopeKey: designID, ScopeName: in.UnitName,
 				Code: "COVERAGE_MISSING", Path: "structure." + missing, Severity: ADSeverityWarn,
 				Text: "未登记设计块：" + missing,
+			})
+		}
+	}
+
+	// 6a) 输出合并去重后的跨 PBC 战略依赖（按 pairKey 确定性排序）。
+	if len(strategicDeps) > 0 {
+		pairKeys := make([]string, 0, len(strategicDeps))
+		for pk := range strategicDeps {
+			pairKeys = append(pairKeys, pk)
+		}
+		sort.Strings(pairKeys)
+		for _, pk := range pairKeys {
+			agg := strategicDeps[pk]
+			lbl := "战略依赖"
+			if len(agg.MappingKinds) > 0 {
+				kinds := make([]string, 0, len(agg.MappingKinds))
+				for k := range agg.MappingKinds {
+					kinds = append(kinds, k)
+				}
+				sort.Strings(kinds)
+				lbl = "战略依赖 · " + strings.Join(kinds, "、")
+			} else if len(agg.OtherLabels) > 0 {
+				others := make([]string, 0, len(agg.OtherLabels))
+				for o := range agg.OtherLabels {
+					others = append(others, o)
+				}
+				sort.Strings(others)
+				lbl = strings.Join(others, "、")
+			} else if agg.HasMapping {
+				lbl = "战略依赖 · 上下文映射"
+			} else if agg.HasDeclared {
+				lbl = "战略依赖 · 声明依赖"
+			}
+			addDep(ADOverviewDependency{
+				Kind: "depends_on", FromKey: agg.FromKey, FromName: names[agg.FromKey],
+				ToKey: agg.ToKey, ToName: names[agg.ToKey], Label: lbl, Unit: agg.Unit,
 			})
 		}
 	}
@@ -1641,14 +1780,14 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 	})
 	sort.SliceStable(out.Dependencies, func(i, j int) bool {
 		a, b := out.Dependencies[i], out.Dependencies[j]
-		if a.Kind != b.Kind {
-			return a.Kind < b.Kind
-		}
 		if a.FromKey != b.FromKey {
 			return a.FromKey < b.FromKey
 		}
 		if a.ToKey != b.ToKey {
 			return a.ToKey < b.ToKey
+		}
+		if a.Kind != b.Kind {
+			return a.Kind < b.Kind
 		}
 		if a.Label != b.Label {
 			return a.Label < b.Label
@@ -1844,6 +1983,37 @@ func adDesignParticipantNames(c ADContract) map[string]string {
 		}
 	}
 	return out
+}
+
+// adContextMappingKindCN 将常见 DDD 上下文映射模式转为可读中文标签。
+func adContextMappingKindCN(kind string) string {
+	raw := strings.TrimSpace(kind)
+	if raw == "" {
+		return ""
+	}
+	norm := strings.ToLower(strings.NewReplacer("-", "_", " ", "_").Replace(raw))
+	switch norm {
+	case "customer_supplier", "customer/supplier", "cs":
+		return "客户/供应方"
+	case "conformist", "cf":
+		return "遵奉者"
+	case "acl", "anti_corruption_layer", "anticorruptionlayer":
+		return "防腐层"
+	case "open_host", "open_host_service", "ohs":
+		return "开放主机"
+	case "published_language", "pl":
+		return "发布语言"
+	case "shared_kernel", "sk":
+		return "共享内核"
+	case "partnership":
+		return "合作关系"
+	case "separate_ways":
+		return "各行其道"
+	case "upstream_downstream", "u_d":
+		return "上下游协作"
+	default:
+		return raw
+	}
 }
 
 func nonNilADComponents(in []ADComponent) []ADComponent {

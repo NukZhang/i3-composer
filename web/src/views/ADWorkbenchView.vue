@@ -74,6 +74,9 @@ const graph = computed(() => overviewGraph(overview.value));
 const sources = computed(() => overviewSources(overview.value));
 const checks = computed(() => overviewChecks(overview.value));
 const concepts = computed(() => overviewConcepts(overview.value));
+const actorCount = computed(() => Object.keys((overview.value && overview.value.actorNames) || {}).length);
+const highlightedCandidateKey = ref('');
+let highlightTimer = null;
 const relations = computed(() => overviewConceptRelations(overview.value));
 const sequences = computed(() => overviewSequences(overview.value));
 const diagnostics = computed(() => (overview.value && overview.value.diagnostics) || []);
@@ -91,6 +94,7 @@ const runMode = computed(() => designRunModeMeta(designRun.value));
 const runRows = computed(() => designRunDetailRows(designRun.value));
 const runStages = computed(() => designRunStages(designRun.value));
 const runError = computed(() => (designRun.value && designRun.value.errorSummary) || '');
+const runFallbackNotice = computed(() => (designRun.value && designRun.value.fallbackUsed && designRun.value.fallbackNotice) || '');
 const runSuggestion = computed(() => (designRun.value && designRun.value.suggestion) || '');
 const runBrdChange = computed(() => (designRun.value && designRun.value.brdChanged ? designRun.value.brdChangeText || 'BRD 已变更，请重新校验后再发起' : ''));
 const brdUnconfirmed = computed(() => !!(brdMeta.value && brdMeta.value.confirmed === false));
@@ -210,7 +214,13 @@ watch(() => runStatus.value.status, (st) => {
     }, 2000);
   }
 }, { immediate: true });
-onBeforeUnmount(stopRunPoll);
+onBeforeUnmount(() => {
+  stopRunPoll();
+  if (highlightTimer) {
+    clearTimeout(highlightTimer);
+    highlightTimer = null;
+  }
+});
 
 async function startDesignRun(resume, forceRegenerate = false, mode = '') {
   if (runBusy.value) return;
@@ -371,8 +381,28 @@ function enterPBC(card, tabKey) {
   refresh();
 }
 
+function gotoBindCandidate(card) {
+  const cand = candidateOf(card);
+  const key = (cand && (cand.key || cand.pbcId)) || (card && (card.key || card.id)) || '';
+  highlightedCandidateKey.value = key;
+  if (highlightTimer) clearTimeout(highlightTimer);
+  highlightTimer = setTimeout(() => {
+    highlightedCandidateKey.value = '';
+    highlightTimer = null;
+  }, 2600);
+  if (typeof document !== 'undefined') {
+    const sel = key
+      ? `[data-testid="ad-candidate-card"][data-pbc-key="${key}"], [data-testid="ad-candidate-card"][data-pbc-id="${(card && card.id) || key}"]`
+      : '[data-testid="ad-overview-candidates"]';
+    const target = document.querySelector(sel) || document.querySelector('[data-testid="ad-overview-candidates"]');
+    if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+}
+
 function kindLabel(kind) {
-  return { api: '接口调用', event: '事件流向', depends_on: '声明依赖' }[kind] || kind || '依赖';
+  return { api: '接口调用', event: '事件流向', depends_on: '战略依赖' }[kind] || kind || '依赖';
 }
 </script>
 
@@ -463,6 +493,9 @@ function kindLabel(kind) {
     <div v-if="macroNextStep" class="ad-two-stage-bar info" data-testid="ad-macro-next-step">
       <span class="small">{{ macroNextStep }}</span>
     </div>
+    <div v-if="runFallbackNotice" class="ad-two-stage-bar warn" data-testid="ad-design-run-fallback">
+      <span class="small"><b>模型回退提示：</b>{{ runFallbackNotice }}</span>
+    </div>
 
     <div v-if="!designRun" class="small muted" data-testid="ad-design-run-loading">
       {{ loading ? '正在读取设计运行状态…' : '判不了：还没有读到设计运行状态' }}
@@ -514,8 +547,12 @@ function kindLabel(kind) {
             </span>
             <b class="small">{{ st.stage ? st.stage + ' · ' + (st.label || designRunStageLabel(st.stage)) : '阶段' }}</b>
             <span class="small muted">{{ st.at || '—' }}</span>
-            <span v-if="st.model" class="mono small muted">{{ st.model }}</span>
+            <span v-if="st.fallbackUsed && st.configuredModel && st.actualModel" class="tag t-warn" style="font-size: 9px" :title="st.fallbackReason || '触发模型回退'" data-testid="ad-design-run-stage-fallback">
+              回退：{{ st.configuredModel }} → {{ st.actualModel }}
+            </span>
+            <span v-else-if="st.model" class="mono small muted">{{ st.model }}</span>
             <span v-if="st.tokens" class="small muted">tokens {{ st.tokens }}</span>
+            <span v-if="st.fallbackUsed && st.fallbackReason" class="small muted">{{ st.fallbackReason }}</span>
             <span v-if="st.detail" class="small">{{ st.detail }}</span>
             <div v-for="(iss, ii) in st.issues" :key="'iss-' + st.key + '-' + ii" class="small ad-run-issue">
               <span class="mono">{{ iss.code }}</span> {{ iss.text }}
@@ -608,7 +645,10 @@ function kindLabel(kind) {
           <ADSystemGraph
             :graph="graph"
             :endpoints="overview.endpoints || []"
+            :actor-count="actorCount"
+            :concept-count="concepts.length"
             @enter-pbc="enterPBC"
+            @goto-bind="gotoBindCandidate"
           />
 
           <div v-if="candidates.length" class="ov-zone" style="margin-top: 8px" data-testid="ad-overview-candidates">
@@ -618,6 +658,7 @@ function kindLabel(kind) {
                 v-for="cand in candidates"
                 :key="'cand-' + cand.key"
                 class="ov-pbc"
+                :class="{ 'ov-pbc-highlight': highlightedCandidateKey && (highlightedCandidateKey === cand.key || highlightedCandidateKey === cand.pbcId) }"
                 data-testid="ad-candidate-card"
                 :data-pbc-key="cand.key"
                 :data-pbc-id="cand.pbcId"
@@ -879,6 +920,11 @@ function kindLabel(kind) {
 .ov-pbc {
   border: 1px solid var(--ad-line, #e1e6ee); border-radius: 9px; padding: 9px 11px;
   background: var(--ad-paper, #fff); min-width: 0;
+  transition: border-color .2s ease, box-shadow .2s ease;
+}
+.ov-pbc-highlight {
+  border-color: var(--ad-strategic, #6d4ec7);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ad-strategic, #6d4ec7) 26%, transparent);
 }
 .ov-pbc .tag { font-size: 10px; }
 @media (max-width: 1000px) {

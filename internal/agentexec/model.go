@@ -16,6 +16,68 @@ import (
 // ErrOutputTruncated 表示模型输出达到 max_tokens 上限提前截断（finish_reason=="length"）（#IL281E）。
 var ErrOutputTruncated = errors.New("模型输出达到 max_tokens 上限被截断")
 
+// ModelCallError 记录 HTTP 模型调用的状态码与可重试分类，
+// 便于上层对瞬时网络/超时/限流/5xx 做同模型有界重试，区分于不可重试的配置错误。
+type ModelCallError struct {
+	StatusCode int
+	Retryable  bool
+	Err        error
+}
+
+func (e *ModelCallError) Error() string {
+	if e == nil || e.Err == nil {
+		return "模型调用失败"
+	}
+	return e.Err.Error()
+}
+
+func (e *ModelCallError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// IsRetryableModelError 判一次模型调用失败是否属于瞬时故障（超时/断连/HTTP 429/5xx）。
+func IsRetryableModelError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var mce *ModelCallError
+	if errors.As(err, &mce) {
+		return mce.Retryable
+	}
+	return false
+}
+
+// ModelSupportsSamplingControls 判模型是否支持显式下发 temperature / top_p / seed / thinking:disabled。
+// 已知不兼容的推理模型（如 OpenAI o1/o3/o4、DeepSeek R1/reasoner、QwQ、*-thinking）安全跳过，
+// 避免触发网关 HTTP 400 报错（#IL6J17）。
+func ModelSupportsSamplingControls(modelName string) bool {
+	m := strings.ToLower(strings.TrimSpace(modelName))
+	if m == "" {
+		return true
+	}
+	// 去掉 provider 前缀（如 openai/o3-mini、deepseek/deepseek-reasoner）
+	if idx := strings.LastIndex(m, "/"); idx >= 0 && idx+1 < len(m) {
+		m = m[idx+1:]
+	}
+	if m == "o1" || strings.HasPrefix(m, "o1-") ||
+		m == "o3" || strings.HasPrefix(m, "o3-") ||
+		m == "o4" || strings.HasPrefix(m, "o4-") ||
+		strings.HasPrefix(m, "qwq") {
+		return false
+	}
+	for _, token := range []string{"reasoner", "-r1", "_r1", "thinking"} {
+		if strings.Contains(m, token) {
+			return false
+		}
+	}
+	if m == "r1" || strings.HasPrefix(m, "deepseek-r1") {
+		return false
+	}
+	return true
+}
 // OutputTruncatedError 是 HTTP 后端因 finish_reason=length 截断时的结构化错误，
 // 保留实际消耗的 tokens 与模型名，同时通过 Unwrap 兼容 errors.Is(err, ErrOutputTruncated)（#IL53N2）。
 type OutputTruncatedError struct {
@@ -56,7 +118,7 @@ func NewChatModel(baseURL, key, name string) (*ChatModel, error) {
 	u.Path = strings.TrimRight(u.Path, "/") + "/chat/completions"
 	return &ChatModel{endpoint: u.String(), key: strings.TrimSpace(key), name: strings.TrimSpace(name),
 		client: &http.Client{
-			Timeout: 240 * time.Second,
+			Timeout: 300 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -383,28 +445,39 @@ func (m *ChatModel) completeMessagesWithOptions(ctx context.Context, messages []
 	if maxTokens <= 0 {
 		maxTokens = 4096
 	}
-	buildPayload := func(includeSeed bool) map[string]any {
+	allowSampling := ModelSupportsSamplingControls(m.name)
+	buildPayload := func(includeSampling, includeSeed bool) map[string]any {
 		p := map[string]any{
 			"model":      m.name,
 			"messages":   messages,
 			"max_tokens": maxTokens,
-			"thinking":   map[string]string{"type": "disabled"},
 		}
-		if opts.Temperature != nil {
-			p["temperature"] = *opts.Temperature
-		}
-		if opts.TopP != nil {
-			p["top_p"] = *opts.TopP
-		}
-		if includeSeed && opts.Seed != nil {
-			p["seed"] = *opts.Seed
+		if includeSampling {
+			p["thinking"] = map[string]string{"type": "disabled"}
+			if opts.Temperature != nil {
+				p["temperature"] = *opts.Temperature
+			}
+			if opts.TopP != nil {
+				p["top_p"] = *opts.TopP
+			}
+			if includeSeed && opts.Seed != nil {
+				p["seed"] = *opts.Seed
+			}
 		}
 		return p
 	}
-	comp, statusCode, err := m.doCompleteMessages(ctx, buildPayload(true), maxTokens)
-	if err != nil && statusCode == http.StatusBadRequest && opts.Seed != nil {
+	comp, statusCode, err := m.doCompleteMessages(ctx, buildPayload(allowSampling, allowSampling), maxTokens)
+	if err != nil && statusCode == http.StatusBadRequest && allowSampling && opts.Seed != nil {
 		// 部分 OpenAI 兼容网关不认 seed 字段会返回 HTTP 400：自动剥离 seed 回退一次，保留 temperature 与 top_p。
-		fb, _, fbErr := m.doCompleteMessages(ctx, buildPayload(false), maxTokens)
+		fb, fbCode, fbErr := m.doCompleteMessages(ctx, buildPayload(true, false), maxTokens)
+		if fbErr == nil {
+			return fb, nil
+		}
+		statusCode, err = fbCode, fbErr
+	}
+	if err != nil && statusCode == http.StatusBadRequest && allowSampling && (opts.Temperature != nil || opts.TopP != nil) {
+		// 少数推理模型或自定义网关拒收 temperature / top_p / thinking 字段：安全剥离采样控制再试一次，避免 HTTP 400 误杀。
+		fb, _, fbErr := m.doCompleteMessages(ctx, buildPayload(false, false), maxTokens)
 		if fbErr == nil {
 			return fb, nil
 		}
@@ -426,11 +499,19 @@ func (m *ChatModel) doCompleteMessages(ctx context.Context, payload map[string]a
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := m.client.Do(req)
 	if err != nil {
-		return Completion{}, 0, errors.New("模型接口连接失败或超时")
+		if ctx.Err() != nil {
+			return Completion{}, 0, ctx.Err()
+		}
+		return Completion{}, 0, &ModelCallError{Retryable: true, Err: errors.New("模型接口连接失败或超时")}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return Completion{}, resp.StatusCode, fmt.Errorf("模型接口返回 HTTP %d", resp.StatusCode)
+		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500
+		return Completion{}, resp.StatusCode, &ModelCallError{
+			StatusCode: resp.StatusCode,
+			Retryable:  retryable,
+			Err:        fmt.Errorf("模型接口返回 HTTP %d", resp.StatusCode),
+		}
 	}
 	var result struct {
 		ID      string `json:"id"`
@@ -444,10 +525,10 @@ func (m *ChatModel) doCompleteMessages(ctx context.Context, payload map[string]a
 		} `json:"usage"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
-		return Completion{}, resp.StatusCode, errors.New("无法读取模型回复")
+		return Completion{}, resp.StatusCode, &ModelCallError{StatusCode: resp.StatusCode, Retryable: true, Err: errors.New("无法读取模型回复")}
 	}
 	if len(result.Choices) == 0 || result.ID == "" || result.Model == "" {
-		return Completion{}, resp.StatusCode, errors.New("模型回复缺少产出或调用信息")
+		return Completion{}, resp.StatusCode, &ModelCallError{StatusCode: resp.StatusCode, Retryable: true, Err: errors.New("模型回复缺少产出或调用信息")}
 	}
 	choice := result.Choices[0]
 	redact := func(s string) string { return strings.ReplaceAll(s, m.key, "[已隐藏]") }

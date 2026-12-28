@@ -105,9 +105,9 @@ var adContractObjects = map[string]adContractObjectDoc{
 		GoName: "ADContextMapping", Sample: ADContextMapping{}, Meta: true, IDPrefix: "MAP",
 		Fields: []adContractFieldDoc{
 			adField("id", "string", true, "稳定 ID，前缀 `MAP`，如 `MAP-001`"),
-			adField("fromContextId", "string", true, "关系起点上下文 ID（字段名是 `fromContextId`，不是 from/to）"),
-			adField("toContextId", "string", true, "关系终点上下文 ID（字段名是 `toContextId`，不是 from/to）"),
-			adField("kind", "string", false, "可选，映射类型，如 `customer_supplier` / `conformist` / `acl`"),
+			adField("fromContextId", "string", true, "上游上下文 ID（提供方/权威数据源/Upstream；字段名是 `fromContextId`，不是 from/to）"),
+			adField("toContextId", "string", true, "下游上下文 ID（消费方/依赖方/Downstream，即下游依赖上游；字段名是 `toContextId`，不是 from/to）"),
+			adField("kind", "string", false, "可选，DDD 映射模式：`customer_supplier` / `conformist` / `acl` / `open_host` / `published_language` / `shared_kernel` / `partnership`"),
 		},
 	},
 	"pbc": {
@@ -119,7 +119,7 @@ var adContractObjects = map[string]adContractObjectDoc{
 			adField("boundary", "string", false, "可选，边界说明"),
 			adField("contextId", "string", true, "必填引用：归属的限界上下文 ID（字段名是 `contextId`，不是 boundedContextId；缺失报 `PBC_CONTEXT_MISSING`）"),
 			adField("deploymentId", "string", false, "可选引用：部署单元 ID"),
-			adField("dependsOnPbcIds", "string[]", false, "可选引用数组：依赖的其他 PBC ID"),
+			adField("dependsOnPbcIds", "string[]", false, "可选引用数组：当前 PBC（依赖方/下游）所依赖的上游 PBC ID（与 contextMappings 的上游→下游方向互补一致）"),
 		},
 	},
 	"concept": {

@@ -12,6 +12,7 @@ export const GRAPH_KIND_LABEL = {
   entry: '入口调用',
   api: '调用',
   event: '异步事件',
+  depends_on: '战略依赖',
 };
 
 function listOf(v) {
@@ -58,19 +59,31 @@ export function groupSystemEdges(data) {
     g.count = g.items.length;
   }
   const apiMap = new Map();
+  const strategicRawMap = new Map();
   for (const d of listOf(data && data.deps)) {
-    if (!d || d.kind !== 'api') continue;
+    if (!d) continue;
     const from = String(d.fromKey || '');
     const to = String(d.toKey || '');
     if (!from || !to || from === to) continue;
     const key = from + '\u0000' + to;
-    if (!apiMap.has(key)) {
-      apiMap.set(key, { kind: 'api', from, to, items: [], labels: [], count: 0 });
+    if (d.kind === 'api') {
+      if (!apiMap.has(key)) {
+        apiMap.set(key, { kind: 'api', from, to, items: [], labels: [], count: 0 });
+      }
+      const g = apiMap.get(key);
+      g.items.push(d);
+      g.labels.push(String(d.label || `${d.method || ''} ${d.path || ''}`.trim()));
+      g.count = g.items.length;
+    } else if (d.kind === 'depends_on') {
+      if (!strategicRawMap.has(key)) {
+        strategicRawMap.set(key, { kind: 'depends_on', from, to, items: [], labels: [], count: 0 });
+      }
+      const g = strategicRawMap.get(key);
+      g.items.push(d);
+      const lbl = String(d.label || '战略依赖').trim();
+      if (lbl && !g.labels.includes(lbl)) g.labels.push(lbl);
+      g.count = g.items.length;
     }
-    const g = apiMap.get(key);
-    g.items.push(d);
-    g.labels.push(String(d.label || `${d.method || ''} ${d.path || ''}`.trim()));
-    g.count = g.items.length;
   }
   const eventMap = new Map();
   for (const f of listOf(data && data.flows)) {
@@ -86,11 +99,22 @@ export function groupSystemEdges(data) {
     g.labels.push(String(f.topic || ''));
     g.count = g.items.length;
   }
+  // 阶段二详细 AD 已存在正式 api / event 边的一对 PBC 不再叠加宏观战略依赖线，避免画布叠线；
+  // 宏观态或尚未产出详细跨 PBC 接口/事件的 PBC 对则完整保留战略依赖连线。
+  const detailedPairs = new Set();
+  for (const g of [...apiMap.values(), ...eventMap.values()]) {
+    detailedPairs.add(g.from + '\u0000' + g.to);
+    detailedPairs.add(g.to + '\u0000' + g.from);
+  }
+  const strategic = [...strategicRawMap.values()]
+    .filter((g) => !detailedPairs.has(g.from + '\u0000' + g.to))
+    .sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
   return {
     entries: [...entryMap.values()],
     externalApis: [...externalApiMap.values()],
     apis: [...apiMap.values()],
     events: [...eventMap.values()],
+    strategic,
   };
 }
 
@@ -221,7 +245,8 @@ export function buildSystemGraph(data, options = {}) {
     endpointByName.set(name, node);
   });
 
-  // PBC 卡片高度按域内服务/资源数量紧凑计算并统一样高，避免单服务卡片大片空白。
+  // PBC 卡片高度按域内服务/资源数量紧凑计算并统一样高，避免单服务卡片大片空白；
+  // 宏观骨架态（服务=0、资源=0）需预留状态标签、2–3 行职责摘要、上下文标签与底部引导按钮空间。
   const svcStart = 50;
   const svcH = 24;
   const svcStep = 27;
@@ -232,13 +257,19 @@ export function buildSystemGraph(data, options = {}) {
   for (const p of pbcs) {
     const svcs = listOf(p.components);
     const ress = [...listOf(p.datastores), ...listOf(p.middleware)];
+    if (svcs.length === 0 && ress.length === 0) {
+      const ctxCount = listOf(p.contextNames).length || (p.contextName || p.contextId ? 1 : 0);
+      const macroH = ctxCount > 0 ? 182 : 162;
+      cardH = Math.max(cardH, macroH);
+      continue;
+    }
     const h = svcStart + svcs.length * svcStep + resStartPad + ress.length * resStep + 28;
     cardH = Math.max(cardH, h);
   }
   const extStackH = extNames.length ? (extNames.length * extH + (extNames.length - 1) * extRowGap) : 0;
   cardH = Math.max(cardH, extStackH);
-  const topArea = epTop + rows * epH + (rows - 1) * epGap;
-  const pbcY = topArea + 36;
+  const topArea = endpoints.length ? (epTop + rows * epH + (rows - 1) * epGap) : 0;
+  const pbcY = endpoints.length ? (topArea + 36) : 14;
   const externalNodes = [];
   const externalByKey = new Map();
   const extStartY = Math.round(pbcY + (cardH - extStackH) / 2);
@@ -279,11 +310,16 @@ export function buildSystemGraph(data, options = {}) {
       x: 10, y: svcStart + services.length * svcStep + resStartPad + j * resStep,
       w: cardW - 20, h: resH,
     }));
+    const contextNames = listOf(p.contextNames).filter(Boolean);
+    if (!contextNames.length && (p.contextName || p.contextId)) {
+      contextNames.push(String(p.contextName || p.contextId));
+    }
+    const macroSkeleton = services.length === 0 && resources.length === 0;
     const node = {
       id: 'pbc:' + p.key, key: p.key, type: 'pbc', name: names.get(p.key) || p.key,
       index: i + 1, record: p, x, y, w: cardW, h: cardH,
       cx: x + cardW / 2, cy: y + cardH / 2,
-      services, resources,
+      services, resources, contextNames, macroSkeleton,
     };
     pbcNodes.push(node);
     pbcByKey.set(p.key, node);
@@ -325,7 +361,7 @@ export function buildSystemGraph(data, options = {}) {
     else extLaneEdges.push(g);
   }
   const bottomY = pbcY + cardH;
-  const pbcEdges = [...edges.apis, ...edges.events].filter((g) => pbcByKey.has(g.from) && pbcByKey.has(g.to));
+  const pbcEdges = [...edges.apis, ...edges.events, ...listOf(edges.strategic)].filter((g) => pbcByKey.has(g.from) && pbcByKey.has(g.to));
   const allLaneEdges = [...pbcEdges, ...extLaneEdges];
   for (const g of allLaneEdges) {
     const a = pbcByKey.get(g.from) || externalByKey.get(g.from);
@@ -409,7 +445,11 @@ export function buildSystemGraph(data, options = {}) {
       lane: g.lane || 0,
       labelX: Math.round((g.startX + g.endX) / 2),
       labelY: Math.round(cy),
-      label: g.external ? `东西向集成 × ${g.count}` : `${GRAPH_KIND_LABEL[g.kind] || g.kind} × ${g.count}`,
+      label: g.external
+        ? `东西向集成 × ${g.count}`
+        : (g.kind === 'depends_on' && g.labels.length === 1
+          ? g.labels[0]
+          : `${GRAPH_KIND_LABEL[g.kind] || g.kind} × ${g.count}`),
     });
   }
 

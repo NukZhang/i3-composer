@@ -8,8 +8,10 @@ import { buildSystemGraph, GRAPH_KIND_LABEL } from '../adOverviewGraph.js';
 const props = defineProps({
   graph: { type: Object, default: () => ({ pbcs: [], entryEdges: [], deps: [], flows: [] }) },
   endpoints: { type: Array, default: () => [] },
+  actorCount: { type: Number, default: 0 },
+  conceptCount: { type: Number, default: 0 },
 });
-const emit = defineEmits(['enter-pbc']);
+const emit = defineEmits(['enter-pbc', 'goto-bind']);
 
 const layout = computed(() => buildSystemGraph(props.graph, { endpoints: props.endpoints }));
 const selectedNode = ref(null); // { type: 'pbc'|'endpoint'|'external', key }
@@ -17,7 +19,7 @@ const selectedEdge = ref(''); // edge id
 const hoveredNode = ref(null); // { type: 'pbc'|'endpoint'|'external', key }
 const hoveredEdge = ref(''); // edge id
 const animateFlow = ref(true);
-const visibleKinds = reactive({ entry: true, api: true, event: true });
+const visibleKinds = reactive({ entry: true, api: true, event: true, depends_on: true });
 const viewport = ref(null);
 const scale = ref(1);
 const pan = ref({ x: 0, y: 0 });
@@ -98,6 +100,22 @@ function clearSelection() {
 }
 function enterPBC(pbc) {
   emit('enter-pbc', pbc.record || pbc);
+}
+function gotoBind(pbc) {
+  emit('goto-bind', pbc.record || pbc);
+}
+const hasMacroSkeleton = computed(() => layout.value.pbcNodes.some((n) => n.macroSkeleton || !n.record.unit));
+const isMacroView = computed(() => layout.value.endpointNodes.length === 0 && layout.value.pbcNodes.length > 0 && (props.actorCount > 0 || hasMacroSkeleton.value));
+function pbcSkeletonBadge(node) {
+  if (!node.record || !node.record.unit) return '宏观骨架 · 待绑定';
+  return '已绑定 · 待生成详细 AD';
+}
+function pbcVisibleContexts(node) {
+  return (node.contextNames || []).slice(0, 2);
+}
+function pbcExtraContextCount(node) {
+  const list = node.contextNames || [];
+  return list.length > 2 ? list.length - 2 : 0;
 }
 function fit() {
   const el = viewport.value;
@@ -198,6 +216,12 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
 
 <template>
   <div class="ad-sysgraph" data-testid="ad-system-graph">
+    <div v-if="isMacroView" class="ad-macro-stage-bar" data-testid="ad-graph-macro-banner">
+      <span class="ad-macro-pill">阶段一 · 宏观战略视图</span>
+      <span class="small">
+        已识别 <b>{{ layout.pbcNodes.length }}</b> 个 PBC<template v-if="actorCount > 0">、<b>{{ actorCount }}</b> 个业务参与方</template><template v-if="conceptCount > 0">、<b>{{ conceptCount }}</b> 个概念</template>；端入口、域内服务/存储与接口连线将在绑定交付单元并生成各 PBC 详细 AD（C–F）后自动汇聚。
+      </span>
+    </div>
     <div class="ad-graph-bar">
       <div class="ad-graph-legend">
         <button
@@ -227,6 +251,16 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
           title="点击切换显示/隐藏异步事件连线"
           @click="toggleKind('event')"
         ><i /> 异步事件 <b>{{ edgeCountByKind('event') }}</b></button>
+        <button
+          v-if="edgeCountByKind('depends_on') > 0"
+          type="button"
+          class="lg-btn depends_on"
+          :class="{ off: !visibleKinds.depends_on }"
+          :aria-pressed="visibleKinds.depends_on"
+          data-testid="ad-graph-filter-depends_on"
+          title="点击切换显示/隐藏跨 PBC 战略依赖（宏观上下文映射 / 声明依赖）连线"
+          @click="toggleKind('depends_on')"
+        ><i /> 战略依赖 <b>{{ edgeCountByKind('depends_on') }}</b></button>
       </div>
       <span class="spacer" />
       <button
@@ -279,6 +313,9 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
             <marker id="ad-arrow-event" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
               <path class="arrow-fill event" d="M0 0L7 3.5L0 7Z" />
             </marker>
+            <marker id="ad-arrow-depends_on" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+              <path class="arrow-fill depends_on" d="M0 0L7 3.5L0 7Z" />
+            </marker>
           </defs>
           <g
             v-for="e in visibleEdges"
@@ -301,12 +338,12 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
               class="ad-sys-edge-line"
               :d="e.d"
               fill="none"
-              :stroke-dasharray="e.kind === 'event' ? '6 4' : null"
+              :stroke-dasharray="e.kind === 'event' ? '6 4' : (e.kind === 'depends_on' ? '5 3' : null)"
               :marker-end="`url(#ad-arrow-${e.kind})`"
             />
-            <!-- 流动光点/虚线叠层：聚焦或开启异步动效时直观展示调用与事件流向 -->
+            <!-- 流动光点/虚线叠层：聚焦或开启异步/战略依赖动效时直观展示调用与依赖流向 -->
             <path
-              v-if="animateFlow && (edgeHighlighted(e) || e.kind === 'event')"
+              v-if="animateFlow && (edgeHighlighted(e) || e.kind === 'event' || e.kind === 'depends_on')"
               class="ad-sys-edge-flow"
               :class="[e.kind, { strong: edgeHighlighted(e) }]"
               :d="e.d"
@@ -384,22 +421,31 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
           v-for="n in layout.pbcNodes"
           :key="n.id"
           class="ad-graph-node pbc"
-          :class="{ selected: nodeActive(n), dim: nodeDim(n) }"
+          :class="{ selected: nodeActive(n), dim: nodeDim(n), 'pbc-macro-skeleton': n.macroSkeleton }"
           :style="{ left: n.x + 'px', top: n.y + 'px', width: n.w + 'px', height: n.h + 'px' }"
           data-testid="ad-overview-pbc"
           :data-pbc-key="n.key"
           :data-unit="n.record.unit || ''"
+          :data-macro-skeleton="n.macroSkeleton ? '1' : '0'"
           :data-graph-node="'pbc:' + n.key"
           :title="(n.name || '') + (n.record.responsibility ? ' · ' + n.record.responsibility : '')"
           @mouseenter="hoveredNode = { type: 'pbc', key: n.key }"
           @mouseleave="hoveredNode && hoveredNode.key === n.key && (hoveredNode = null)"
           @click.stop="selectNode(n)"
-          @dblclick.stop="enterPBC(n)"
+          @dblclick.stop="n.record.unit ? enterPBC(n) : gotoBind(n)"
         >
           <div class="pbc-head">
             <div class="pbc-title">
               <span class="pbc-sub">PBC {{ String(n.index || 1).padStart(2, '0') }} · {{ pbcSourceText(n.record) }}</span>
               <b>{{ n.name }}</b>
+            </div>
+          </div>
+          <div v-if="n.macroSkeleton" class="pbc-macro-body" data-testid="ad-graph-macro-body">
+            <span class="pbc-macro-badge" :class="n.record.unit ? 'bound' : 'unbound'">{{ pbcSkeletonBadge(n) }}</span>
+            <p class="pbc-macro-resp" data-testid="ad-graph-macro-resp">{{ n.record.responsibility || '未登记职责' }}</p>
+            <div v-if="pbcVisibleContexts(n).length" class="pbc-macro-ctxs" data-testid="ad-graph-macro-ctxs">
+              <span v-for="ctx in pbcVisibleContexts(n)" :key="ctx" class="pbc-ctx-chip" :title="ctx">{{ ctx }}</span>
+              <span v-if="pbcExtraContextCount(n) > 0" class="pbc-ctx-chip more">+{{ pbcExtraContextCount(n) }}</span>
             </div>
           </div>
           <div
@@ -422,13 +468,21 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
             :title="r.name"
           >{{ r.resKind === 'middleware' ? '⇢' : '▱' }} {{ r.name }}</div>
           <button
+            v-if="n.record.unit"
             type="button"
             class="pbc-enter"
-            :disabled="!n.record.unit"
-            :title="n.record.unit ? '打开该 PBC 的 PBC AD' : '没有对应交付单元，无法下钻'"
+            title="打开该 PBC 的 PBC AD"
             data-testid="ad-overview-enter-pbc"
             @click.stop="enterPBC(n)"
           >进入 PBC AD ↘</button>
+          <button
+            v-else
+            type="button"
+            class="pbc-enter pbc-bind-guide"
+            title="跳转到下方候选 PBC 绑定区完成显式绑定"
+            data-testid="ad-overview-goto-bind"
+            @click.stop="gotoBind(n)"
+          >前往下方绑定 ↓</button>
         </div>
       </div>
     </div>
@@ -437,9 +491,9 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
       <div class="ad-graph-inspector" data-testid="ad-graph-inspector">
         <template v-if="selectedEdgeData">
           <div class="row wrap" style="gap: 6px">
-            <span class="tag" :class="selectedEdgeData.kind === 'event' ? 't-warn' : 't-info'" style="font-size: 9px">{{ kindLabel(selectedEdgeData.kind) }}</span>
+            <span class="tag" :class="selectedEdgeData.kind === 'event' ? 't-warn' : selectedEdgeData.kind === 'depends_on' ? 't-strategic' : 't-info'" style="font-size: 9px">{{ kindLabel(selectedEdgeData.kind) }}</span>
             <b class="small">{{ selectedEdgeData.fromName }} → {{ selectedEdgeData.toName }}</b>
-            <span class="small muted">{{ selectedEdgeData.count }} 条</span>
+            <span class="small muted">{{ selectedEdgeData.kind === 'depends_on' ? '依赖关系' : selectedEdgeData.count + ' 条' }}</span>
           </div>
           <div v-for="(lb, i) in selectedEdgeData.labels" :key="'el-' + i" class="small mono" data-testid="ad-graph-edge-detail">{{ lb }}</div>
         </template>
@@ -500,6 +554,18 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
   to { stroke-dashoffset: 0; }
 }
 .ad-sysgraph { min-width: 0; border: 0; border-radius: 0; background: transparent; padding: 0; }
+.ad-macro-stage-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 6px 10px; margin-bottom: 6px; border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ad-strategic, #6d4ec7) 30%, var(--ad-line, #e1e6ee));
+  background: var(--ad-strategic-soft, #f3effe);
+  color: var(--ad-ink, #232a35); font-size: 11.5px; line-height: 1.45;
+}
+.ad-macro-pill {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;
+  background: color-mix(in srgb, var(--ad-strategic, #6d4ec7) 16%, transparent);
+  color: var(--ad-strategic, #6d4ec7); font-size: 10.5px; font-weight: 600; white-space: nowrap;
+}
 .ad-graph-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 .ad-graph-legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; }
 .lg-btn {
@@ -514,6 +580,7 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
 .lg-btn i { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--ad-accent, #c45120); }
 .lg-btn.api i { border-top-color: var(--ad-blue, #236da8); }
 .lg-btn.event i { border-top: 2px dashed var(--ad-event, #5b8fc4); }
+.lg-btn.depends_on i { border-top: 2px dashed var(--ad-strategic, #6d4ec7); }
 .btn-flow-on { border-color: color-mix(in srgb, var(--ad-accent, #c45120) 45%, var(--ad-line, #e1e6ee)); color: var(--ad-accent, #c45120); }
 .ad-sys-viewport {
   position: relative; overflow: hidden; border: 1px solid var(--ad-line, #e1e6ee); border-radius: 10px;
@@ -529,6 +596,7 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
 .ad-sys-edge.entry .ad-sys-edge-line { stroke: var(--ad-accent, #d96738); }
 .ad-sys-edge.api .ad-sys-edge-line { stroke: var(--ad-blue, #236da8); }
 .ad-sys-edge.event .ad-sys-edge-line { stroke: var(--ad-event, #5b8fc4); stroke-dasharray: 6 4; }
+.ad-sys-edge.depends_on .ad-sys-edge-line { stroke: var(--ad-strategic, #6d4ec7); stroke-dasharray: 5 3; opacity: .88; }
 .ad-sys-edge-flow {
   stroke-width: 1.8; stroke-dasharray: 5 7; opacity: .55; pointer-events: none;
   animation: ad-dash-flow 1.2s linear infinite;
@@ -537,13 +605,21 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
 .ad-sys-edge-flow.entry { stroke: var(--ad-accent, #d96738); }
 .ad-sys-edge-flow.api { stroke: var(--ad-blue, #236da8); }
 .ad-sys-edge-flow.event { stroke: var(--ad-event, #5b8fc4); }
+.ad-sys-edge-flow.depends_on { stroke: var(--ad-strategic, #6d4ec7); opacity: .45; }
 .ad-sys-pulse { pointer-events: none; filter: drop-shadow(0 0 3px currentColor); }
 .ad-sys-pulse.entry { fill: var(--ad-accent, #d96738); color: var(--ad-accent, #d96738); }
 .ad-sys-pulse.api { fill: var(--ad-blue, #236da8); color: var(--ad-blue, #236da8); }
 .ad-sys-pulse.event { fill: var(--ad-event, #5b8fc4); color: var(--ad-event, #5b8fc4); }
+.ad-sys-pulse.depends_on { fill: var(--ad-strategic, #6d4ec7); color: var(--ad-strategic, #6d4ec7); }
 .arrow-fill.entry { fill: var(--ad-accent, #d96738); }
 .arrow-fill.api { fill: var(--ad-blue, #236da8); }
 .arrow-fill.event { fill: var(--ad-event, #5b8fc4); }
+.arrow-fill.depends_on { fill: var(--ad-strategic, #6d4ec7); }
+.t-strategic {
+  background: var(--ad-strategic-soft, #f3effe);
+  color: var(--ad-strategic, #6d4ec7);
+  border-color: color-mix(in srgb, var(--ad-strategic, #6d4ec7) 35%, transparent);
+}
 .ad-sys-edge.dim { opacity: 0.12; }
 .ad-sys-edge.highlighted .ad-sys-edge-line,
 .ad-sys-edge.selected .ad-sys-edge-line { stroke-width: 2.4; opacity: 1; }
@@ -583,6 +659,40 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
 .ad-graph-node.selected { outline: 2px solid var(--ad-accent, #c45120); outline-offset: 1px; z-index: 3; box-shadow: 0 6px 18px rgba(217, 103, 56, .16); }
 .ad-graph-node.dim { opacity: 0.24; }
 .pbc-head { position: absolute; left: 0; top: 0; right: 0; padding: 7px 10px 0; box-sizing: border-box; }
+.pbc-macro-body {
+  position: absolute; left: 10px; right: 10px; top: 46px; bottom: 28px;
+  display: flex; flex-direction: column; gap: 5px; overflow: hidden;
+}
+.pbc-macro-badge {
+  align-self: flex-start; font-size: 9.5px; font-weight: 600; line-height: 1.3;
+  padding: 1px 6px; border-radius: 999px; white-space: nowrap;
+}
+.pbc-macro-badge.unbound {
+  background: var(--ad-strategic-soft, #f3effe);
+  color: var(--ad-strategic, #6d4ec7);
+  border: 1px solid color-mix(in srgb, var(--ad-strategic, #6d4ec7) 32%, transparent);
+}
+.pbc-macro-badge.bound {
+  background: var(--ad-ice, #edf5fc);
+  color: var(--ad-blue, #236da8);
+  border: 1px solid color-mix(in srgb, var(--ad-blue, #236da8) 30%, transparent);
+}
+.pbc-macro-resp {
+  margin: 0; font-size: 11px; line-height: 1.42; color: var(--ad-dim, #647082);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  word-break: break-word;
+}
+.pbc-macro-ctxs {
+  display: flex; flex-wrap: wrap; gap: 4px; margin-top: auto;
+}
+.pbc-ctx-chip {
+  display: inline-block; max-width: 100%; padding: 1px 6px; border-radius: 4px;
+  background: var(--ad-wash, #f7f8fa); border: 1px solid var(--ad-line, #e1e6ee);
+  color: var(--ad-ink, #232a35); font-size: 10px; line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pbc-ctx-chip.more { color: var(--ad-dim, #647082); font-weight: 600; }
+.pbc-bind-guide { color: var(--ad-strategic, #6d4ec7); }
 .pbc-title { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .pbc-title b { font-size: 14.5px; font-weight: 650; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ad-ink, #232a35); }
 .pbc-sub { font-size: 10.5px; line-height: 1.3; color: var(--ad-dim, #647082); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

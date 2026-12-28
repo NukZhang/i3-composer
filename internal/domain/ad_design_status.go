@@ -99,9 +99,13 @@ type ADDesignStageSummary struct {
 	At            string                 `json:"at,omitempty"`
 	PromptVersion string                 `json:"promptVersion,omitempty"`
 	SchemaID      string                 `json:"schemaId,omitempty"`
-	Detail        string                 `json:"detail,omitempty"`
-	Model         string                 `json:"model,omitempty"`
-	Tokens        int                    `json:"tokens,omitempty"`
+	Detail          string                 `json:"detail,omitempty"`
+	Model           string                 `json:"model,omitempty"`
+	ConfiguredModel string                 `json:"configuredModel,omitempty"`
+	ActualModel     string                 `json:"actualModel,omitempty"`
+	FallbackUsed    bool                   `json:"fallbackUsed,omitempty"`
+	FallbackReason  string                 `json:"fallbackReason,omitempty"`
+	Tokens          int                    `json:"tokens,omitempty"`
 	ModelAttempts int                    `json:"modelAttempts,omitempty"`
 	Corrections   int                    `json:"corrections,omitempty"`
 	Attempt       int                    `json:"attempt,omitempty"`
@@ -118,9 +122,13 @@ type ADDesignStageStatusInput struct {
 	At            string
 	PromptVersion string
 	SchemaID      string
-	Detail        string
-	Model         string
-	Tokens        int
+	Detail          string
+	Model           string
+	ConfiguredModel string
+	ActualModel     string
+	FallbackUsed    bool
+	FallbackReason  string
+	Tokens          int
 	ModelAttempts int
 	Corrections   int
 	Attempt       int
@@ -188,8 +196,10 @@ type ADDesignRunSummary struct {
 	CurrentBRDDigest  string                 `json:"currentBrdDigest,omitempty"`
 	BRDChanged        bool                   `json:"brdChanged,omitempty"`
 	BRDChangeText     string                 `json:"brdChangeText,omitempty"`
-	Model             string                 `json:"model,omitempty"`
-	SpecVersion       string                 `json:"specVersion,omitempty"`
+	Model              string                 `json:"model,omitempty"`
+	FallbackUsed       bool                   `json:"fallbackUsed,omitempty"`
+	FallbackNotice     string                 `json:"fallbackNotice,omitempty"`
+	SpecVersion        string                 `json:"specVersion,omitempty"`
 	SkillVersion       string                 `json:"skillVersion,omitempty"`
 	SkillDigest        string                 `json:"skillDigest,omitempty"`
 	InputFingerprint   string                 `json:"inputFingerprint,omitempty"`
@@ -315,18 +325,58 @@ func BuildADDesignRunSummary(in ADDesignRunStatusInput) ADDesignRunSummary {
 		}
 	}
 	out.Stages = make([]ADDesignStageSummary, 0, len(in.Stages))
+	fallbackNotices := make([]string, 0, 2)
+	fallbackSeen := map[string]bool{}
 	for _, s := range in.Stages {
+		cfgModel := strings.TrimSpace(s.ConfiguredModel)
+		actModel := strings.TrimSpace(s.ActualModel)
+		if actModel == "" {
+			actModel = strings.TrimSpace(s.Model)
+		}
+		fbUsed := s.FallbackUsed
+		fbReason := SanitizeADDesignDiagnostic(s.FallbackReason, 180)
+		// 兼容旧账本或续跑换模型：运行启动配置的模型与阶段实际完成模型不一致时同样透明标出。
+		if !fbUsed && s.State == "finished" && actModel != "" {
+			refCfg := cfgModel
+			if refCfg == "" {
+				refCfg = strings.TrimSpace(in.Model)
+			}
+			if refCfg != "" && IsModelFallbackMismatch(refCfg, actModel) {
+				cfgModel = refCfg
+				fbUsed = true
+				if fbReason == "" {
+					fbReason = "实际执行模型与配置模型不一致"
+				}
+			}
+		}
 		st := ADDesignStageSummary{
 			Stage: s.Stage, Label: ADDesignStageLabel(s.Stage),
 			State: s.State, StateText: ADDesignStageStateText(s.State),
 			Seq: s.Seq, At: s.At, PromptVersion: s.PromptVersion, SchemaID: s.SchemaID,
-			Detail: SanitizeADDesignDiagnostic(s.Detail, 240),
-			Model:  s.Model, Tokens: s.Tokens, ModelAttempts: s.ModelAttempts,
+			Detail:          SanitizeADDesignDiagnostic(s.Detail, 240),
+			Model:           s.Model,
+			ConfiguredModel: cfgModel,
+			ActualModel:     actModel,
+			FallbackUsed:    fbUsed,
+			FallbackReason:  fbReason,
+			Tokens:          s.Tokens, ModelAttempts: s.ModelAttempts,
 			Corrections: s.Corrections, Attempt: s.Attempt,
 			TargetIDs:  append([]string(nil), s.TargetIDs...),
 			IssueCount: len(s.Issues), Issues: adIssueSummaries(s.Issues),
 		}
+		if fbUsed && cfgModel != "" && actModel != "" {
+			noticeKey := s.Stage + "|" + cfgModel + "|" + actModel
+			if !fallbackSeen[noticeKey] {
+				fallbackSeen[noticeKey] = true
+				msg := fmt.Sprintf("阶段 %s 已从 %s 回退至 %s（输出粒度可能偏精简）", s.Stage, cfgModel, actModel)
+				fallbackNotices = append(fallbackNotices, msg)
+			}
+		}
 		out.Stages = append(out.Stages, st)
+	}
+	if len(fallbackNotices) > 0 {
+		out.FallbackUsed = true
+		out.FallbackNotice = strings.Join(fallbackNotices, "；")
 	}
 	out.Detail = SanitizeADDesignDiagnostic(in.Detail, 360)
 	out.ErrorSummary = adErrorSummary(out)
