@@ -372,7 +372,113 @@ export function apiList(view, pbcId, direction) {
   return { items: own, unlabeled, pbc, known: !!view && !!(apis.northSouth || apis.eastWest) };
 }
 
-export function apiDetailRows(api, resolveName = null) {
+function formatContractValue(val) {
+  if (val == null) return '';
+  if (typeof val === 'string') return val.trim();
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  try {
+    return JSON.stringify(val);
+  } catch {
+    return String(val);
+  }
+}
+
+export function findApiSpec(view, api) {
+  if (!view || !api) return null;
+  const specs = listOf(view.design && view.design.apiSpecs);
+  if (!specs.length) return null;
+  const endpoint = `${api.method || ''} ${api.path || ''}`.trim();
+  return specs.find((s) => (api.id && (s.apiId === api.id || s.id === api.id))
+    || (endpoint && s.apiId === endpoint)
+    || (api.path && s.path === api.path && (!api.method || !s.method || s.method === api.method))) || null;
+}
+
+export function findEventSpec(view, ev) {
+  if (!view || !ev) return null;
+  const specs = listOf(view.design && view.design.eventSpecs);
+  if (!specs.length) return null;
+  return specs.find((s) => (ev.topic && s.topic === ev.topic)
+    || (ev.id && (s.eventId === ev.id || s.id === ev.id))) || null;
+}
+
+// apiTrace 只按 design.traceLinks 中的稳定 ID 汇总与该接口相关的需求、聚合、表和验收用例，不按名称猜。
+export function apiTrace(view, pbcId, api) {
+  const empty = { requirements: [], aggregates: [], tables: [], at: [] };
+  if (!view || !api || !api.id) return empty;
+  const design = view.design || {};
+  const traces = listOf(design.traceLinks);
+  if (!traces.length) return empty;
+  const reqIds = new Set();
+  const aggIds = new Set();
+  const tblIds = new Set();
+  const ucIds = new Set();
+  const atIds = new Set();
+  const aid = api.id;
+  for (const l of traces) {
+    if (!l) continue;
+    const fType = String(l.fromType || '');
+    const tType = String(l.toType || '');
+    if (fType === 'api' && l.fromId === aid) {
+      if (tType === 'requirement') reqIds.add(l.toId);
+      if (tType === 'aggregate') aggIds.add(l.toId);
+      if (tType === 'table') tblIds.add(l.toId);
+      if (tType === 'useCase') ucIds.add(l.toId);
+      if (tType === 'acceptanceScenario') atIds.add(l.toId);
+    } else if (tType === 'api' && l.toId === aid) {
+      if (fType === 'requirement') reqIds.add(l.fromId);
+      if (fType === 'aggregate') aggIds.add(l.fromId);
+      if (fType === 'table') tblIds.add(l.fromId);
+      if (fType === 'useCase') ucIds.add(l.fromId);
+      if (fType === 'acceptanceScenario') atIds.add(l.fromId);
+    }
+  }
+  // 若接口通过 requirement 关联到聚合/表/用例，沿显式 traceLinks 展开一跳（仅同需求真实登记的引用）。
+  if (reqIds.size) {
+    for (const l of traces) {
+      if (!l) continue;
+      if (l.fromType === 'requirement' && reqIds.has(l.fromId)) {
+        if (l.toType === 'aggregate') aggIds.add(l.toId);
+        if (l.toType === 'table') tblIds.add(l.toId);
+        if (l.toType === 'useCase') ucIds.add(l.toId);
+        if (l.toType === 'acceptanceScenario') atIds.add(l.toId);
+      }
+    }
+  }
+  if (ucIds.size) {
+    for (const l of traces) {
+      if (!l) continue;
+      if (l.fromType === 'useCase' && ucIds.has(l.fromId) && l.toType === 'acceptanceScenario') {
+        atIds.add(l.toId);
+      }
+    }
+  }
+  const group = activePBCGroup(view, pbcId);
+  const reqPool = listOf(design.requirements);
+  const aggPool = listOf((group && group.aggregates) || design.aggregates);
+  const tblPool = listOf((group && group.tables) || design.tables);
+  const atPool = listOf(design.acceptanceScenarios);
+  return {
+    requirements: reqPool.filter((r) => r && r.id && reqIds.has(r.id)),
+    aggregates: aggPool.filter((a) => a && a.id && aggIds.has(a.id)),
+    tables: tblPool.filter((t) => t && t.id && tblIds.has(t.id)),
+    at: atPool.filter((s) => s && s.id && atIds.has(s.id)),
+  };
+}
+
+export function filterCatalogItems(items, query, kind = 'api') {
+  const list = listOf(items);
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return list;
+  return list.filter((item) => {
+    if (!item) return false;
+    const fields = kind === 'event'
+      ? [item.name, item.topic, item.id, item.payload, ...listOf(item.consumers)]
+      : [item.name, item.method, item.path, item.id, item.request, item.response, ...listOf(item.consumers)];
+    return fields.some((f) => String(f || '').toLowerCase().includes(q));
+  });
+}
+
+export function apiDetailRows(api, resolveName = null, extra = null) {
   if (!api) return [];
   const directionText = api.direction === 'north_south' ? '南北向'
     : api.direction === 'east_west' ? '东西向' : '未标方向';
@@ -387,19 +493,55 @@ export function apiDetailRows(api, resolveName = null) {
   };
   const consumers = listOf(api.consumers).map(fmt).filter(Boolean).join('、');
   const providers = [api.providerPbcId, api.providerComponentId].map(fmt).filter(Boolean).join(' / ');
-  return [
+  const errors = listOf(api.errors)
+    .map((e) => {
+      if (typeof e === 'string') return e.trim();
+      if (!e) return '';
+      const code = e.code != null ? String(e.code).trim() : '';
+      const meaning = e.meaning ? String(e.meaning).trim() : '';
+      return [code, meaning].filter(Boolean).join(' ');
+    })
+    .filter(Boolean)
+    .join('、');
+  const spec = (extra && extra.apiSpec) || null;
+  const authVal = formatContractValue(api.auth || (spec && (spec.auth || spec.authPolicy)));
+  const idempVal = formatContractValue(api.idempotency || (spec && (spec.idempotency || spec.idempotencyKey)));
+  const rows = [
     { label: '名称', value: api.name || '未登记' },
-    { label: '方法与路径', value: `${api.method || '—'} ${api.path || ''}`.trim() },
+    { label: '方法与路径', value: `${api.method || '—'} ${api.path || ''}`.trim(), mono: true },
     { label: '调用方 / 消费方', value: consumers || '未登记' },
     { label: '实现方', value: providers || '未登记' },
     { label: '方向', value: directionText },
-    { label: '请求 Schema', value: api.request || api.schema || '未登记' },
-    { label: '响应 Schema', value: api.response || '未登记' },
-    { label: '错误码', value: listOf(api.errors).map((e) => e.code + (e.meaning ? ' ' + e.meaning : '')).join('、') || '未登记' },
-    { label: '鉴权', value: '未登记（契约无此字段）' },
-    { label: '幂等', value: '未登记（契约无此字段）' },
+    { label: '请求 Schema', value: formatContractValue(api.request) || formatContractValue(api.schema) || '未登记' },
+    { label: '响应 Schema', value: formatContractValue(api.response) || '未登记' },
+    { label: '错误码', value: errors || '未登记' },
+    { label: '鉴权', value: authVal || '未登记（契约无此字段）' },
+    { label: '幂等', value: idempVal || '未登记（契约无此字段）' },
     { label: '契约版本', value: api.version || '未登记' },
   ];
+  const trace = (extra && extra.trace) || null;
+  if (trace) {
+    if (listOf(trace.aggregates).length) {
+      rows.push({
+        label: '关联聚合',
+        value: trace.aggregates.map((a) => `${a.name || a.id}（${a.id}）`).join('、'),
+      });
+    }
+    if (listOf(trace.tables).length) {
+      rows.push({
+        label: '关联物理表',
+        value: trace.tables.map((t) => (t.cnName ? `${t.cnName}（${t.name || t.id}）` : (t.name || t.id))).join('、'),
+      });
+    }
+    if (listOf(trace.at).length) {
+      rows.push({
+        label: '关联验收用例',
+        value: trace.at.slice(0, 6).map((s) => `${s.id} ${s.name || ''}`.trim()).join('；')
+          + (trace.at.length > 6 ? ` 等 ${trace.at.length} 条` : ''),
+      });
+    }
+  }
+  return rows;
 }
 
 export function eventList(view, pbcId) {
@@ -415,16 +557,35 @@ export function eventList(view, pbcId) {
   };
 }
 
-export function eventDetailRows(ev) {
+export function eventDetailRows(ev, resolveName = null, extra = null) {
   if (!ev) return [];
+  const fmt = (id) => {
+    const raw = String(id || '').trim();
+    if (!raw) return '';
+    if (typeof resolveName === 'function') {
+      const name = String(resolveName(raw) || '').trim();
+      if (name && name !== raw) return `${name}（${raw}）`;
+    }
+    return raw;
+  };
+  const producers = [ev.producerPbcId, ev.producerComponentId].map(fmt).filter(Boolean).join(' / ');
+  const consumers = listOf(ev.consumers).map(fmt).filter(Boolean).join('、');
+  const spec = (extra && extra.eventSpec) || null;
+  const deliveryParts = [];
+  if (spec) {
+    if (spec.retryPolicy) deliveryParts.push(`重试：${spec.retryPolicy}`);
+    if (spec.idempotencyKey) deliveryParts.push(`幂等键：${spec.idempotencyKey}`);
+    if (spec.orderingKey) deliveryParts.push(`保序键：${spec.orderingKey}`);
+    if (spec.dlqTopic) deliveryParts.push(`死信：${spec.dlqTopic}`);
+  }
   return [
     { label: '事件名称', value: ev.name || ev.id || '未登记' },
-    { label: 'Topic', value: ev.topic || '未登记' },
+    { label: 'Topic', value: ev.topic || '未登记', mono: true },
     { label: '方向', value: ev.direction === 'sub' || ev.direction === 'subscribe' || ev.direction === '订阅' ? '订阅' : ev.direction ? '发布' : '未标方向' },
-    { label: 'Payload', value: ev.payload || '未登记' },
-    { label: '生产者', value: [ev.producerPbcId, ev.producerComponentId].filter(Boolean).join(' / ') || '未登记' },
-    { label: '消费者', value: listOf(ev.consumers).join('、') || '未登记' },
-    { label: '投递策略', value: '未登记（契约无此字段）' },
+    { label: 'Payload', value: formatContractValue(ev.payload) || '未登记' },
+    { label: '生产者', value: producers || '未登记' },
+    { label: '消费者', value: consumers || '未登记' },
+    { label: '投递策略', value: deliveryParts.join(' · ') || '未登记（契约无此字段）' },
     { label: '契约版本', value: ev.version || '未登记' },
   ];
 }

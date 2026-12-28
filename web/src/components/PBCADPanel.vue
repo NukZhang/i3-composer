@@ -33,10 +33,14 @@ import {
   aggregateTrace,
   apiDetailRows,
   apiList,
+  apiTrace,
   checkSeverityText,
   designCheckRows,
   eventDetailRows,
   eventList,
+  filterCatalogItems,
+  findApiSpec,
+  findEventSpec,
   listOf,
   pbcArchitecture,
   pbcDesignInputChips,
@@ -78,6 +82,8 @@ const TABS = [
 const view = ref(null);
 const error = ref('');
 const busy = ref(false);
+const adLoading = ref(false);
+const loadedUnit = ref('');
 const pbcId = ref('');
 const tab = ref('arch');
 // 从「PBC 架构」连线/标签进入接口或事件详情后，详情页展示「返回 PBC 架构」。
@@ -99,6 +105,12 @@ const pinnedDomainFocus = ref(null);
 const selApiId = ref('');
 const selEventId = ref('');
 const selSeqId = ref('');
+const apiSearch = ref('');
+const eventSearch = ref('');
+const apiDirEl = ref(null);
+const apiDetailEl = ref(null);
+const eventDirEl = ref(null);
+const eventDetailEl = ref(null);
 const openPhysical = ref({});
 const domainDetail = ref(null);
 const editDrawer = ref(null);
@@ -133,11 +145,36 @@ const hasUnitAD = computed(() => {
   if (!unitStateMatches.value) return null;
   return Array.isArray(S.state.versions && S.state.versions.ad) && S.state.versions.ad.length > 0;
 });
+const latestUnitADVersion = computed(() => {
+  if (props.previewSource || !unitStateMatches.value) return '';
+  const list = listOf(S.state && S.state.versions && S.state.versions.ad);
+  if (!list.length) return '';
+  const last = list[list.length - 1];
+  return (last && last.v) || '';
+});
 const isLegacyMacroSkeleton = computed(() => !props.previewSource && isMacroSkeleton.value);
+// 严格互斥三态（#IL6RAQ）：
+//   状态 A（加载中）：单元状态未同步，或已确认存在 AD / 候选预览但 ad-design 仍在拉取且尚无当前单元视图；
+//     此期间仅展示轻量骨架屏，严禁误闪现「尚未生成 PBC 详细 AD」卡片与生成按钮。
+//   状态 B（待生成 / 存量旧骨架）：单元状态已就绪、未处于加载中，且明确 hasUnitAD===false 或返回 macro_skeleton；
+//   状态 C（已加载详细 AD）：已拿到当前单元详细 AD，展示完整 8 页签。
+const isAdViewLoading = computed(() => {
+  if (unitStateLoading.value) return true;
+  if (view.value) return false;
+  if (adLoading.value) return true;
+  return (unitLoadAction.value === 'load' || unitLoadAction.value === 'preview') && !error.value;
+});
 // 无 AD 版本或存量 macro_skeleton 骨架态时隐藏半截 coverage/未授权/设计检查与 8 个空白页签，
 // 统一呈现清爽的阶段二引导卡；只读候选预览（previewSource）与真实详细 AD 正常展示完整视图。
-const showDetailedView = computed(() => !!view.value && !isLegacyMacroSkeleton.value);
+const showDetailedView = computed(() => !!view.value && !isLegacyMacroSkeleton.value && !isAdViewLoading.value);
 const macroBound = computed(() => !!(pbcDesign.value && pbcDesign.value.macroBound));
+const showMacroPendingBadge = computed(() => (
+  !props.previewSource
+  && !isAdViewLoading.value
+  && !showDetailedView.value
+  && (hasUnitAD.value === false || isLegacyMacroSkeleton.value)
+  && (macroBound.value || isMacroSkeleton.value)
+));
 const macroBoundarySummary = computed(() => {
   const pd = pbcDesign.value;
   if (!pd) return null;
@@ -164,8 +201,11 @@ const pbcRunRunning = computed(() => {
 });
 const pbcRunBanner = computed(() => pbcRunBannerState(pbcRun.value));
 const showPbcStage2Card = computed(() => {
-  if (props.previewSource || !pbcDesign.value) return false;
-  return !showDetailedView.value || pbcRunRunning.value || (pbcRun.value && (pbcRun.value.status === 'blocked' || pbcRun.value.status === 'failed'));
+  if (props.previewSource || !pbcDesign.value || isAdViewLoading.value) return false;
+  if (pbcRunRunning.value || (pbcRun.value && (pbcRun.value.status === 'blocked' || pbcRun.value.status === 'failed'))) {
+    return true;
+  }
+  return !showDetailedView.value && (hasUnitAD.value === false || isLegacyMacroSkeleton.value);
 });
 const canTriggerPbcDetail = computed(() => {
   const pd = pbcDesign.value;
@@ -372,13 +412,43 @@ const outboundEventFlows = computed(() => {
 });
 const actions = computed(() => (view.value && view.value.actions) || {});
 const etag = computed(() => (view.value && view.value.etag) || '');
+const activeApiSource = computed(() => (tab.value === 'api-ew' ? ewApis.value : nsApis.value));
+const filteredApis = computed(() => filterCatalogItems(activeApiSource.value.items, apiSearch.value, 'api'));
+const filteredUnlabeledApis = computed(() => filterCatalogItems(activeApiSource.value.unlabeled, apiSearch.value, 'api'));
+const totalActiveApis = computed(() => activeApiSource.value.items.length + activeApiSource.value.unlabeled.length);
 const selectedApi = computed(() => {
-  const list = tab.value === 'api-ew' ? ewApis.value.items : nsApis.value.items;
-  return list.find((a) => apiKey(a) === selApiId.value) || list[0] || null;
+  const all = [...activeApiSource.value.items, ...activeApiSource.value.unlabeled];
+  const hit = all.find((a) => apiKey(a) === selApiId.value);
+  if (hit) return hit;
+  return filteredApis.value[0] || filteredUnlabeledApis.value[0] || all[0] || null;
 });
+const selectedApiRows = computed(() => {
+  if (!selectedApi.value) return [];
+  return apiDetailRows(selectedApi.value, resolveEntityName, {
+    apiSpec: findApiSpec(view.value, selectedApi.value),
+    trace: apiTrace(view.value, pbcId.value, selectedApi.value),
+  });
+});
+const filteredEvents = computed(() => ({
+  published: filterCatalogItems(evs.value.published, eventSearch.value, 'event'),
+  subscribed: filterCatalogItems(evs.value.subscribed, eventSearch.value, 'event'),
+  unlabeled: filterCatalogItems(evs.value.unlabeled, eventSearch.value, 'event'),
+}));
+const totalEventsCount = computed(() => (
+  evs.value.published.length + evs.value.subscribed.length + evs.value.unlabeled.length
+));
 const selectedEvent = computed(() => {
   const all = [...evs.value.published, ...evs.value.subscribed, ...evs.value.unlabeled];
-  return all.find((e) => eventKey(e) === selEventId.value) || all[0] || null;
+  const hit = all.find((e) => eventKey(e) === selEventId.value);
+  if (hit) return hit;
+  const visible = [...filteredEvents.value.published, ...filteredEvents.value.subscribed, ...filteredEvents.value.unlabeled];
+  return visible[0] || all[0] || null;
+});
+const selectedEventRows = computed(() => {
+  if (!selectedEvent.value) return [];
+  return eventDetailRows(selectedEvent.value, resolveEntityName, {
+    eventSpec: findEventSpec(view.value, selectedEvent.value),
+  });
 });
 const selectedSeq = computed(() => {
   const list = seqs.value.items;
@@ -399,11 +469,47 @@ watch(systemSeqs, (list) => {
 
 function apiKey(a) {
   if (!a) return '';
-  return a.id || `${a.method || ''} ${a.path || ''}`;
+  return a.id || [a.method || '', a.path || '', a.name || ''].filter(Boolean).join(' ');
 }
 function eventKey(e) {
   if (!e) return '';
   return e.id || `${e.topic || ''}|${e.direction || ''}`;
+}
+function httpMethodTone(method) {
+  const m = String(method || '').trim().toUpperCase();
+  if (m === 'GET') return 'm-get';
+  if (m === 'POST') return 'm-post';
+  if (m === 'PUT' || m === 'PATCH') return 'm-put';
+  if (m === 'DELETE') return 'm-delete';
+  return 'm-other';
+}
+function resetDetailScroll(elRef) {
+  nextTick(() => {
+    const el = elRef && elRef.value;
+    if (el && typeof el.scrollTop === 'number') el.scrollTop = 0;
+  });
+}
+function scrollActiveDirItemIntoView(dirRef) {
+  nextTick(() => {
+    const dir = dirRef && dirRef.value;
+    if (!dir || typeof dir.querySelector !== 'function') return;
+    const active = dir.querySelector('.dir-item.on');
+    if (active && typeof active.scrollIntoView === 'function') {
+      active.scrollIntoView({ block: 'nearest' });
+    }
+  });
+}
+function selectApi(a) {
+  if (!a) return;
+  externalApiDetail.value = null;
+  selApiId.value = apiKey(a);
+  resetDetailScroll(apiDetailEl);
+}
+function selectEvent(e) {
+  if (!e) return;
+  externalEventDetail.value = null;
+  selEventId.value = eventKey(e);
+  resetDetailScroll(eventDetailEl);
 }
 function itemKey(o, i) {
   return (o && (o.id || o.name)) || `item-${i}`;
@@ -416,10 +522,18 @@ async function load() {
   const action = unitLoadAction.value;
   const preview = props.previewSource;
   if (action === 'preview' && preview && preview.project && preview.pbcId) {
+    const previewKey = `preview:${preview.project}:${preview.pbcId}:${preview.runId || ''}`;
+    if (loadedUnit.value !== previewKey) {
+      view.value = null;
+      error.value = '';
+      loadedUnit.value = '';
+    }
+    adLoading.value = true;
     try {
       const out = await api.adOverviewCandidate(preview.project, preview.pbcId, preview.runId);
       if (seq !== loadSeq) return;
       view.value = out;
+      loadedUnit.value = previewKey;
       error.value = '';
       const gs = pbcGroupsOf(out);
       pbcId.value = gs.length ? ((gs[0].pbc || {}).id || '') : (preview.pbcId || '');
@@ -430,26 +544,41 @@ async function load() {
     } catch (e) {
       if (seq !== loadSeq) return;
       view.value = null;
+      loadedUnit.value = '';
       error.value = e.message;
+    } finally {
+      if (seq === loadSeq) adLoading.value = false;
     }
     return;
   }
   if (action === 'clear' || action === 'wait' || action === 'no-ad') {
     // 单元未就绪（等待 /api/state）或已确认尚无 AD 版本时，严禁抢跑发起 GET /api/artifacts/ad-design。
+    adLoading.value = false;
     view.value = null;
+    loadedUnit.value = '';
     error.value = '';
     return;
   }
   if (action === 'state-error') {
+    adLoading.value = false;
     view.value = null;
+    loadedUnit.value = '';
     error.value = '单元状态加载失败，请刷新重试';
     return;
   }
   const targetUnit = props.unit;
+  // 切换单元时立即清空旧单元视图，回到状态 A 骨架屏，杜绝残留旧单元内容或误闪「尚未生成」空态。
+  if (loadedUnit.value !== targetUnit) {
+    view.value = null;
+    error.value = '';
+    loadedUnit.value = '';
+  }
+  adLoading.value = true;
   try {
     const out = await api.adDesign(targetUnit);
     if (seq !== loadSeq || props.unit !== targetUnit) return;
     view.value = out;
+    loadedUnit.value = targetUnit;
     error.value = '';
     const gs = pbcGroupsOf(out);
     if (!gs.some((g) => (g.pbc || {}).id === pbcId.value)) {
@@ -468,7 +597,10 @@ async function load() {
   } catch (e) {
     if (seq !== loadSeq || props.unit !== targetUnit) return;
     view.value = null;
+    loadedUnit.value = '';
     error.value = e.message;
+  } finally {
+    if (seq === loadSeq && props.unit === targetUnit) adLoading.value = false;
   }
 }
 
@@ -477,13 +609,33 @@ watch(
   () => { load(); },
   { immediate: true },
 );
-watch(selApiId, () => {});
-watch(() => [tab.value, nsApis.value.items.length, ewApis.value.items.length], () => {
-  const list = tab.value === 'api-ew' ? ewApis.value.items : nsApis.value.items;
-  if (list.length && !list.some((a) => apiKey(a) === selApiId.value)) {
-    selApiId.value = apiKey(list[0]);
-  }
+watch(() => [tab.value, currentPbcID.value], () => {
+  apiSearch.value = '';
+  eventSearch.value = '';
 });
+watch(() => [tab.value, currentPbcID.value, nsApis.value.items, nsApis.value.unlabeled, ewApis.value.items, ewApis.value.unlabeled], () => {
+  const src = tab.value === 'api-ew' ? ewApis.value : nsApis.value;
+  const all = [...src.items, ...src.unlabeled];
+  if (!all.length) {
+    selApiId.value = '';
+    return;
+  }
+  if (!all.some((a) => apiKey(a) === selApiId.value)) {
+    selApiId.value = apiKey(all[0]);
+    resetDetailScroll(apiDetailEl);
+  }
+}, { immediate: true });
+watch(() => [tab.value, currentPbcID.value, evs.value.published, evs.value.subscribed, evs.value.unlabeled], () => {
+  const all = [...evs.value.published, ...evs.value.subscribed, ...evs.value.unlabeled];
+  if (!all.length) {
+    selEventId.value = '';
+    return;
+  }
+  if (!all.some((e) => eventKey(e) === selEventId.value)) {
+    selEventId.value = eventKey(all[0]);
+    resetDetailScroll(eventDetailEl);
+  }
+}, { immediate: true });
 watch(domainFlow, () => {
   if (domainDetail.value) {
     const found = domainFlow.value.aggregates.find((g) => g.key === domainDetail.value.aggregateKey);
@@ -625,10 +777,18 @@ function backToOverview() {
   S.view = 'ad';
 }
 function openTab(key) {
+  const prev = tab.value;
   tab.value = key;
   archReturn.value = false;
   externalApiDetail.value = null;
   externalEventDetail.value = null;
+  if (key !== prev && (key === 'api-ns' || key === 'api-ew')) {
+    selApiId.value = '';
+    resetDetailScroll(apiDetailEl);
+  }
+  if (key !== prev && key === 'event') {
+    resetDetailScroll(eventDetailEl);
+  }
 }
 function backToArch() {
   tab.value = 'arch';
@@ -646,11 +806,14 @@ function focusArchApi(payload) {
     || cands.find((a) => a.method === api.method && a.path === api.path)
   );
   if (hit) {
+    apiSearch.value = '';
     selApiId.value = apiKey(hit);
     tab.value = hit.direction === 'east_west' ? 'api-ew' : 'api-ns';
     externalApiDetail.value = null;
     externalEventDetail.value = null;
     archReturn.value = true;
+    scrollActiveDirItemIntoView(apiDirEl);
+    resetDetailScroll(apiDetailEl);
     return;
   }
   const dep = (payload && payload.edge && payload.edge.dep) || {};
@@ -685,8 +848,11 @@ function focusArchEvent(payload) {
     else hit = evs.value.published.find((x) => x.topic === topic) || all.find((x) => x.topic === topic) || null;
   }
   if (hit) {
+    eventSearch.value = '';
     selEventId.value = eventKey(hit);
     externalEventDetail.value = null;
+    scrollActiveDirItemIntoView(eventDirEl);
+    resetDetailScroll(eventDetailEl);
   } else {
     externalEventDetail.value = {
       name: (event && event.name) || (row && row.name) || topic || '未登记事件',
@@ -1400,7 +1566,12 @@ function onErResize() { nextTick(computeErEdges); }
       <span v-html="icon('layers')" />
       <h3>PBC AD · {{ currentPBC.name || (pbcDesign && pbcDesign.pbcName) || '本单元' }}</h3>
       <span
-        v-if="!previewSource && !showDetailedView && (macroBound || isMacroSkeleton)"
+        v-if="isAdViewLoading"
+        class="tag t-gray"
+        data-testid="ad-pbc-loading-tag"
+      >{{ latestUnitADVersion ? `正在加载 AD ${latestUnitADVersion}…` : '正在加载 AD…' }}</span>
+      <span
+        v-else-if="showMacroPendingBadge"
         class="tag"
         :class="isMacroSkeleton ? 't-warn' : 't-info'"
         data-testid="ad-pbc-macro-skeleton-tag"
@@ -1458,7 +1629,7 @@ function onErResize() { nextTick(computeErEdges); }
               <span class="muted">职责边界：</span>{{ macroBoundarySummary.responsibility }}
             </div>
             <div v-if="macroBoundarySummary.boundary" class="small muted">
-              <span>非职责边界：</span>{{ macroBoundarySummary.boundary }}
+              <span>对外边界：</span>{{ macroBoundarySummary.boundary }}
             </div>
             <div v-if="macroBoundarySummary.contextNames.length" class="pbc-macro-summary-ctxs" data-testid="pbc-ad-macro-contexts">
               <span v-for="ctx in macroBoundarySummary.contextNames" :key="ctx" class="pbc-macro-ctx-chip">{{ ctx }}</span>
@@ -1546,8 +1717,26 @@ function onErResize() { nextTick(computeErEdges); }
     <div v-if="view && (view.candidate || view.source === 'design_draft')" class="small ad-candidate-note" data-testid="ad-pbc-candidate-note">
       候选 PBC · 设计草案（只读）：来自完成的设计快照；尚未绑定交付单元，绑定不会自动确认或授权。
     </div>
-    <div v-if="unitStateLoading" class="small muted pbc-ad-loading" data-testid="ad-pbc-loading">
-      正在加载单元状态…
+    <div v-if="isAdViewLoading" class="pbc-ad-loading" role="status" aria-live="polite" data-testid="ad-pbc-loading">
+      <div class="pbc-ad-loading-head small muted">
+        <span class="spin" aria-hidden="true" />
+        <span>
+          <template v-if="unitStateLoading">正在加载单元状态…</template>
+          <template v-else>正在加载 PBC 详细 AD 结构视图{{ latestUnitADVersion ? `（AD ${latestUnitADVersion}）` : '' }}…</template>
+        </span>
+      </div>
+      <div class="pbc-ad-skel-tabs" aria-hidden="true">
+        <span v-for="n in 6" :key="'skt-' + n" class="pbc-ad-skel-pill" />
+      </div>
+      <div class="pbc-ad-skel-grid" aria-hidden="true">
+        <div class="pbc-ad-skel-col">
+          <span v-for="n in 5" :key="'skl-' + n" class="pbc-ad-skel-line" />
+        </div>
+        <div class="pbc-ad-skel-main">
+          <span class="pbc-ad-skel-title" />
+          <span v-for="n in 5" :key="'skr-' + n" class="pbc-ad-skel-line" />
+        </div>
+      </div>
     </div>
     <div v-else-if="error && !showPbcStage2Card" class="small ad-warn" data-testid="ad-pbc-error">
       判不了：{{ error }}
@@ -2386,44 +2575,92 @@ function onErResize() { nextTick(computeErEdges); }
           >＋ 新增接口</button>
         </div>
         <template v-if="!externalApiDetail">
-        <div class="ad-catalog">
-          <div class="ad-directory" data-testid="ad-api-catalog">
-            <template v-for="src in [tab === 'api-ew' ? ewApis : nsApis]" :key="'dir-' + tab">
-              <div class="dir-group">
-                <strong class="small">{{ currentPBC.name || '本单元' }} <small class="muted">{{ tab === 'api-ns' ? nsApis.items.length : ewApis.items.length }} 条</small></strong>
+        <div class="ad-catalog" data-testid="ad-api-split">
+          <div ref="apiDirEl" class="ad-directory" data-testid="ad-api-catalog">
+            <div v-if="totalActiveApis > 6" class="dir-search-wrap">
+              <input
+                :value="apiSearch"
+                type="search"
+                class="ad-input dir-search-input"
+                :placeholder="`筛选${tab === 'api-ns' ? '南北向' : '东西向'}接口（名称 / 路径 / 方法）`"
+                data-testid="ad-api-search"
+                @input="apiSearch = $event && $event.target ? $event.target.value : ''"
+              />
+              <button
+                v-if="apiSearch"
+                type="button"
+                class="dir-search-clear"
+                title="清空筛选"
+                @click="apiSearch = ''"
+              >×</button>
+            </div>
+            <div class="dir-group">
+              <strong class="small dir-group-head">
+                <span>{{ currentPBC.name || '本单元' }}</span>
+                <small class="muted">
+                  <template v-if="apiSearch.trim()">{{ filteredApis.length }} / {{ activeApiSource.items.length }} 条</template>
+                  <template v-else>{{ activeApiSource.items.length }} 条</template>
+                </small>
+              </strong>
+              <button
+                v-for="(a, i) in filteredApis"
+                :key="'ai-' + tab + '-' + itemKey(a, i)"
+                type="button"
+                class="dir-item"
+                :class="{ on: selectedApi && apiKey(selectedApi) === apiKey(a) }"
+                :aria-current="selectedApi && apiKey(selectedApi) === apiKey(a) ? 'true' : undefined"
+                data-testid="ad-api-item"
+                :data-api="apiKey(a)"
+                @click="selectApi(a)"
+              >
+                <span class="dir-item-line">
+                  <i class="mono api-method-pill" :class="httpMethodTone(a.method)">{{ a.method || 'API' }}</i>
+                  <span class="dir-item-title">{{ a.name || a.path }}</span>
+                </span>
+                <span v-if="a.path && a.name" class="dir-item-sub mono">{{ a.path }}</span>
+              </button>
+              <div v-if="!activeApiSource.items.length" class="small muted" style="padding: 4px">
+                {{ tab === 'api-ns' ? '没有登记南北向接口' : '没有登记东西向接口（跨 PBC 协作没有登记）' }}
+              </div>
+              <div v-else-if="!filteredApis.length && !filteredUnlabeledApis.length" class="small muted" style="padding: 6px 4px">
+                未匹配到包含「{{ apiSearch }}」的接口
+              </div>
+              <div v-if="filteredUnlabeledApis.length" class="dir-group" style="margin-top: 8px">
+                <strong class="small" style="color: var(--warn-2)">未标方向（判不了）{{ filteredUnlabeledApis.length }}</strong>
                 <button
-                  v-for="(a, i) in src.items"
-                  :key="'ai-' + itemKey(a, i)"
+                  v-for="(a, i) in filteredUnlabeledApis"
+                  :key="'un-' + tab + '-' + itemKey(a, i)"
                   type="button"
                   class="dir-item"
                   :class="{ on: selectedApi && apiKey(selectedApi) === apiKey(a) }"
+                  :aria-current="selectedApi && apiKey(selectedApi) === apiKey(a) ? 'true' : undefined"
                   data-testid="ad-api-item"
                   :data-api="apiKey(a)"
-                  @click="selApiId = apiKey(a)"
+                  @click="selectApi(a)"
                 >
-                  <i class="mono">{{ a.method || 'API' }}</i> {{ a.name || a.path }}
+                  <span class="dir-item-line">
+                    <i class="mono api-method-pill" :class="httpMethodTone(a.method)">{{ a.method || 'API' }}</i>
+                    <span class="dir-item-title">{{ a.name || a.path }}</span>
+                  </span>
                 </button>
-                <div v-if="!src.items.length" class="small muted" style="padding: 4px">
-                  {{ tab === 'api-ns' ? '没有登记南北向接口' : '没有登记东西向接口（跨 PBC 协作没有登记）' }}
-                </div>
-                <div v-if="src.unlabeled.length" class="dir-group">
-                  <strong class="small" style="color: var(--warn-2)">未标方向（判不了）{{ src.unlabeled.length }}</strong>
-                  <div v-for="(a, i) in src.unlabeled" :key="'un-' + itemKey(a, i)" class="small muted">· {{ a.method }} {{ a.path }} {{ a.name || '' }}</div>
-                </div>
               </div>
-            </template>
-          </div>
-          <article v-if="selectedApi" class="ad-detail" data-testid="ad-api-detail" :data-api="apiKey(selectedApi)">
-            <div class="row wrap" style="gap: 6px">
-              <button v-if="archReturn" type="button" class="btn tiny" data-testid="ad-arch-back" @click="backToArch">← 返回 PBC 架构</button>
-              <span class="tag t-gray mono" style="font-size: 9px">{{ selectedApi.method || '—' }}</span>
-              <b>{{ selectedApi.name || selectedApi.path }}</b>
-              <span class="spacer" style="flex: 1" />
-              <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-api-edit" @click="openEdit('api', selectedApi)">编辑</button>
-              <button type="button" class="btn tiny danger" :disabled="readonly" data-testid="ad-api-delete" @click="deleteById('api', selectedApi)">删除</button>
             </div>
-            <div v-for="row in apiDetailRows(selectedApi, resolveEntityName)" :key="'af-' + row.label" class="ad-field-row">
-              <small class="muted">{{ row.label }}</small><span>{{ row.value }}</span>
+          </div>
+          <article ref="apiDetailEl" v-if="selectedApi" class="ad-detail" data-testid="ad-api-detail" :data-api="apiKey(selectedApi)">
+            <div class="ad-detail-head">
+              <div class="row wrap" style="gap: 8px; align-items: center">
+                <button v-if="archReturn" type="button" class="btn tiny" data-testid="ad-arch-back" @click="backToArch">← 返回 PBC 架构</button>
+                <span class="api-method-badge mono" :class="httpMethodTone(selectedApi.method)">{{ selectedApi.method || '—' }}</span>
+                <b class="ad-detail-title">{{ selectedApi.name || selectedApi.path }}</b>
+                <span v-if="selectedApi.id" class="tag t-gray mono" style="font-size: 10px">{{ selectedApi.id }}</span>
+                <span class="spacer" style="flex: 1" />
+                <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-api-edit" @click="openEdit('api', selectedApi)">编辑</button>
+                <button type="button" class="btn tiny danger" :disabled="readonly" data-testid="ad-api-delete" @click="deleteById('api', selectedApi)">删除</button>
+              </div>
+              <div v-if="selectedApi.path" class="ad-detail-endpoint mono">{{ (selectedApi.method || '—') + ' ' + selectedApi.path }}</div>
+            </div>
+            <div v-for="row in selectedApiRows" :key="'af-' + row.label" class="ad-field-row">
+              <small class="muted">{{ row.label }}</small><span :class="{ mono: row.mono }">{{ row.value }}</span>
             </div>
             <div class="contract-governance" data-testid="ad-contract-governance">
               <div class="row wrap" style="gap: 8px">
@@ -2482,58 +2719,118 @@ function onErResize() { nextTick(computeErEdges); }
           <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-add-sub" @click="openEdit('event', null, 'sub')">＋ 订阅</button>
         </div>
         <template v-if="!externalEventDetail">
-        <div class="ad-catalog">
-          <div class="ad-directory" data-testid="ad-event-catalog">
-            <div class="dir-group">
-              <strong class="small">发布（{{ evs.published.length }}）</strong>
+        <div class="ad-catalog" data-testid="ad-event-split">
+          <div ref="eventDirEl" class="ad-directory" data-testid="ad-event-catalog">
+            <div v-if="totalEventsCount > 6" class="dir-search-wrap">
+              <input
+                :value="eventSearch"
+                type="search"
+                class="ad-input dir-search-input"
+                placeholder="筛选事件（名称 / Topic / Payload）"
+                data-testid="ad-event-search"
+                @input="eventSearch = $event && $event.target ? $event.target.value : ''"
+              />
               <button
-                v-for="(e, i) in evs.published"
+                v-if="eventSearch"
+                type="button"
+                class="dir-search-clear"
+                title="清空筛选"
+                @click="eventSearch = ''"
+              >×</button>
+            </div>
+            <div class="dir-group">
+              <strong class="small dir-group-head">
+                <span>发布</span>
+                <small class="muted">
+                  <template v-if="eventSearch.trim()">{{ filteredEvents.published.length }} / {{ evs.published.length }}</template>
+                  <template v-else>{{ evs.published.length }}</template>
+                </small>
+              </strong>
+              <button
+                v-for="(e, i) in filteredEvents.published"
                 :key="'ep-' + itemKey(e, i)"
                 type="button"
                 class="dir-item"
                 :class="{ on: selectedEvent && eventKey(selectedEvent) === eventKey(e) }"
+                :aria-current="selectedEvent && eventKey(selectedEvent) === eventKey(e) ? 'true' : undefined"
                 data-testid="ad-event-item"
                 :data-topic="e.topic || ''"
-                @click="selEventId = eventKey(e)"
-              ><small class="tag t-gray" style="font-size: 9px">发布</small> {{ e.topic || e.name || e.id }}</button>
+                @click="selectEvent(e)"
+              >
+                <span class="dir-item-line">
+                  <small class="tag t-gray" style="font-size: 9px">发布</small>
+                  <span class="dir-item-title">{{ e.name || e.topic || e.id }}</span>
+                </span>
+                <span v-if="e.topic && e.name" class="dir-item-sub mono">{{ e.topic }}</span>
+              </button>
               <div v-if="!evs.published.length" class="small muted" style="padding: 4px">没有登记发布事件</div>
             </div>
             <div class="dir-group">
-              <strong class="small">订阅（{{ evs.subscribed.length }}）</strong>
+              <strong class="small dir-group-head">
+                <span>订阅</span>
+                <small class="muted">
+                  <template v-if="eventSearch.trim()">{{ filteredEvents.subscribed.length }} / {{ evs.subscribed.length }}</template>
+                  <template v-else>{{ evs.subscribed.length }}</template>
+                </small>
+              </strong>
               <button
-                v-for="(e, i) in evs.subscribed"
+                v-for="(e, i) in filteredEvents.subscribed"
                 :key="'es-' + itemKey(e, i)"
                 type="button"
                 class="dir-item"
                 :class="{ on: selectedEvent && eventKey(selectedEvent) === eventKey(e) }"
+                :aria-current="selectedEvent && eventKey(selectedEvent) === eventKey(e) ? 'true' : undefined"
                 data-testid="ad-event-item"
                 :data-topic="e.topic || ''"
-                @click="selEventId = eventKey(e)"
-              ><small class="tag t-warn" style="font-size: 9px">订阅</small> {{ e.topic || e.name || e.id }}</button>
+                @click="selectEvent(e)"
+              >
+                <span class="dir-item-line">
+                  <small class="tag t-warn" style="font-size: 9px">订阅</small>
+                  <span class="dir-item-title">{{ e.name || e.topic || e.id }}</span>
+                </span>
+                <span v-if="e.topic && e.name" class="dir-item-sub mono">{{ e.topic }}</span>
+              </button>
               <div v-if="!evs.subscribed.length" class="small muted" style="padding: 4px">没有登记订阅事件</div>
             </div>
-            <div v-if="evs.unlabeled.length" class="dir-group">
-              <strong class="small" style="color: var(--warn-2)">未标方向（判不了）{{ evs.unlabeled.length }}</strong>
+            <div v-if="filteredEvents.unlabeled.length" class="dir-group">
+              <strong class="small" style="color: var(--warn-2)">未标方向（判不了）{{ filteredEvents.unlabeled.length }}</strong>
               <button
-                v-for="(e, i) in evs.unlabeled"
+                v-for="(e, i) in filteredEvents.unlabeled"
                 :key="'eu-' + itemKey(e, i)"
                 type="button"
                 class="dir-item"
+                :class="{ on: selectedEvent && eventKey(selectedEvent) === eventKey(e) }"
+                :aria-current="selectedEvent && eventKey(selectedEvent) === eventKey(e) ? 'true' : undefined"
                 data-testid="ad-event-item"
-                @click="selEventId = eventKey(e)"
+                :data-topic="e.topic || ''"
+                @click="selectEvent(e)"
               >{{ e.topic || e.name || e.id }}</button>
             </div>
-          </div>
-          <article v-if="selectedEvent" class="ad-detail" data-testid="ad-event-detail" :data-topic="selectedEvent.topic || ''">
-            <div class="row wrap" style="gap: 6px">
-              <button v-if="archReturn" type="button" class="btn tiny" data-testid="ad-arch-back" @click="backToArch">← 返回 PBC 架构</button>
-              <b>{{ selectedEvent.name || selectedEvent.topic || selectedEvent.id }}</b>
-              <span class="spacer" style="flex: 1" />
-              <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-event-edit" @click="openEdit('event', selectedEvent)">编辑</button>
-              <button type="button" class="btn tiny danger" :disabled="readonly" data-testid="ad-event-delete" @click="deleteById('event', selectedEvent)">删除</button>
+            <div
+              v-if="eventSearch.trim() && !filteredEvents.published.length && !filteredEvents.subscribed.length && !filteredEvents.unlabeled.length"
+              class="small muted"
+              style="padding: 6px 4px"
+            >
+              未匹配到包含「{{ eventSearch }}」的事件
             </div>
-            <div v-for="row in eventDetailRows(selectedEvent)" :key="'ef-' + row.label" class="ad-field-row">
-              <small class="muted">{{ row.label }}</small><span>{{ row.value }}</span>
+          </div>
+          <article ref="eventDetailEl" v-if="selectedEvent" class="ad-detail" data-testid="ad-event-detail" :data-topic="selectedEvent.topic || ''">
+            <div class="ad-detail-head">
+              <div class="row wrap" style="gap: 8px; align-items: center">
+                <button v-if="archReturn" type="button" class="btn tiny" data-testid="ad-arch-back" @click="backToArch">← 返回 PBC 架构</button>
+                <span class="tag" :class="selectedEvent.direction === 'sub' || selectedEvent.direction === 'subscribe' ? 't-warn' : 't-info'" style="font-size: 10px">
+                  {{ selectedEvent.direction === 'sub' || selectedEvent.direction === 'subscribe' ? '订阅' : selectedEvent.direction ? '发布' : '未标方向' }}
+                </span>
+                <b class="ad-detail-title">{{ selectedEvent.name || selectedEvent.topic || selectedEvent.id }}</b>
+                <span v-if="selectedEvent.id" class="tag t-gray mono" style="font-size: 10px">{{ selectedEvent.id }}</span>
+                <span class="spacer" style="flex: 1" />
+                <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-event-edit" @click="openEdit('event', selectedEvent)">编辑</button>
+                <button type="button" class="btn tiny danger" :disabled="readonly" data-testid="ad-event-delete" @click="deleteById('event', selectedEvent)">删除</button>
+              </div>
+              <div v-if="selectedEvent.topic" class="ad-detail-endpoint mono">{{ selectedEvent.topic }}</div>
+            </div>
+            <div v-for="row in selectedEventRows" :key="'ef-' + row.label" class="ad-field-row">
+              <small class="muted">{{ row.label }}</small><span :class="{ mono: row.mono }">{{ row.value }}</span>
             </div>
             <div class="contract-governance" data-testid="ad-event-governance">
               <div class="row wrap" style="gap: 8px">
@@ -3736,29 +4033,177 @@ function onErResize() { nextTick(computeErEdges); }
 .er-col-tag.pk { background: color-mix(in srgb, var(--ok, #16a34a) 16%, transparent); color: var(--ok, #15803d); }
 .er-col-tag.fk { background: color-mix(in srgb, var(--ad-blue, #236da8) 16%, transparent); color: var(--ad-blue, #236da8); }
 .er-table > .small.muted { padding: 4px 9px; overflow-wrap: anywhere; word-break: break-word; line-height: 1.4; }
+/* 主从分栏目录与详情（#IL6RAQ）：约束在单视口高度内并双栏独立滚动，
+   避免长接口/事件清单撑高容器导致右侧详情滚出视口上方、呈现大面积空白。 */
 .ad-catalog {
-  display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
+  display: flex;
+  align-items: stretch;
+  max-height: clamp(460px, calc(100vh - 220px), 740px);
+  min-height: 420px;
   border: 1px solid var(--ad-line, var(--line-e));
   border-radius: 10px;
   overflow: hidden;
   background: var(--ad-paper, var(--bg-card));
 }
-.ad-directory { background: var(--ad-wash, var(--bg-inset)); padding: 10px; border-right: 1px solid var(--ad-line, var(--line-e)); min-width: 0; }
+.ad-directory {
+  flex: 0 0 284px;
+  width: 284px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--ad-wash, var(--bg-inset));
+  padding: 10px;
+  border-right: 1px solid var(--ad-line, var(--line-e));
+}
+.dir-search-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--ad-wash, var(--bg-inset));
+  padding-bottom: 8px;
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+}
+.dir-search-input {
+  width: 100%;
+  padding-right: 24px;
+  font-size: 11.5px;
+}
+.dir-search-clear {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(calc(-50% - 4px));
+  border: 0;
+  background: transparent;
+  color: var(--ad-dim, var(--tx-7));
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 4px;
+}
+.dir-search-clear:hover { color: var(--ad-ink, var(--tx-2)); }
 .dir-group { margin-bottom: 10px; }
 .dir-group strong { display: block; padding: 5px 6px; font-size: 12.5px; color: var(--ad-ink, var(--tx-2)); }
+.dir-group-head { display: flex !important; align-items: center; justify-content: space-between; gap: 6px; }
 .dir-item {
-  display: block; width: 100%; text-align: left; border: 0; background: transparent;
-  padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--ad-ink, var(--tx-2));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 7px 9px;
+  margin-bottom: 2px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--ad-ink, var(--tx-2));
+  overflow-wrap: anywhere;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+.dir-item:hover {
+  background: color-mix(in srgb, var(--ad-accent, #c45120) 7%, var(--ad-paper, var(--bg-el)));
+  color: var(--ad-ink, var(--tx-1));
+}
+.dir-item.on {
+  background: var(--ad-soft, var(--bg-el));
+  border-color: color-mix(in srgb, var(--ad-accent, #c45120) 35%, transparent);
+  box-shadow: inset 3px 0 0 var(--ad-accent, #c45120);
+  color: var(--ad-accent, #c45120);
+}
+.dir-item.on .dir-item-title { font-weight: 600; }
+.dir-item-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.dir-item-title { flex: 1; min-width: 0; line-height: 1.35; }
+.dir-item-sub {
+  font-size: 10.5px;
+  color: var(--ad-dim, var(--tx-7));
+  padding-left: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.api-method-pill {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  flex: 0 0 auto;
+  min-width: 34px;
+  letter-spacing: 0.02em;
+}
+.api-method-pill.m-get { color: var(--ad-blue, var(--info)); }
+.api-method-pill.m-post { color: var(--ok, #16a34a); }
+.api-method-pill.m-put { color: var(--warn, #d97706); }
+.api-method-pill.m-delete { color: var(--err, #dc2626); }
+.api-method-pill.m-other { color: var(--ad-dim, var(--tx-7)); }
+.api-method-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--ad-line, var(--line-e));
+  background: var(--ad-wash, var(--bg-inset));
+}
+.api-method-badge.m-get {
+  color: var(--ad-blue, var(--info));
+  background: color-mix(in srgb, var(--ad-blue, #236da8) 12%, var(--ad-paper, #fff));
+  border-color: color-mix(in srgb, var(--ad-blue, #236da8) 34%, transparent);
+}
+.api-method-badge.m-post {
+  color: var(--ok, #16a34a);
+  background: color-mix(in srgb, var(--ok, #16a34a) 12%, var(--ad-paper, #fff));
+  border-color: color-mix(in srgb, var(--ok, #16a34a) 34%, transparent);
+}
+.api-method-badge.m-put {
+  color: var(--warn, #d97706);
+  background: color-mix(in srgb, var(--warn, #d97706) 12%, var(--ad-paper, #fff));
+  border-color: color-mix(in srgb, var(--warn, #d97706) 34%, transparent);
+}
+.api-method-badge.m-delete {
+  color: var(--err, #dc2626);
+  background: color-mix(in srgb, var(--err, #dc2626) 12%, var(--ad-paper, #fff));
+  border-color: color-mix(in srgb, var(--err, #dc2626) 34%, transparent);
+}
+.ad-detail {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 24px;
+  font-size: 13.5px;
+  background: var(--ad-paper, var(--bg-card));
+}
+.ad-detail-head {
+  padding-bottom: 12px;
+  margin-bottom: 2px;
+}
+.ad-detail-title { font-size: 17px; color: var(--ad-ink, var(--tx-2)); line-height: 1.3; }
+.ad-detail-endpoint {
+  margin-top: 6px;
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ad-blue, var(--info));
+  background: var(--ad-wash, var(--bg-inset));
+  border: 1px solid var(--ad-line, var(--line-e));
   overflow-wrap: anywhere;
 }
-.dir-item.on, .dir-item:hover { background: var(--ad-soft, var(--bg-el)); color: var(--ad-accent, #c45120); }
-.dir-item i { font-style: normal; color: var(--ad-blue, var(--info)); font-size: 11px; }
-.ad-detail { padding: 22px 24px; min-width: 0; font-size: 13.5px; }
-.ad-detail > .row b { font-size: 17px; color: var(--ad-ink, var(--tx-2)); }
 .ad-field-row {
-  display: grid; grid-template-columns: 145px minmax(0, 1fr); gap: 10px;
-  padding: 11px 0; border-top: 1px solid var(--ad-line, var(--line-e)); font-size: 13px; white-space: pre-wrap; align-items: baseline;
+  display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px;
+  padding: 10px 0; border-top: 1px solid var(--ad-line, var(--line-e)); font-size: 13px; white-space: pre-wrap; align-items: baseline;
+  overflow-wrap: anywhere;
 }
 .ad-field-row small { font-size: 12px; color: var(--ad-dim, var(--tx-7)); }
 .contract-governance {
@@ -3817,10 +4262,15 @@ function onErResize() { nextTick(computeErEdges); }
   font-family: "SF Mono", Menlo, monospace; font-size: 11px; color: var(--ad-ink, var(--tx-4));
   white-space: pre-wrap;
 }
+@media (max-width: 1180px) {
+  .ad-directory { flex: 0 0 232px; width: 232px; }
+  .ad-detail { padding: 16px 18px; }
+  .ad-field-row { grid-template-columns: 118px minmax(0, 1fr); }
+}
 @media (max-width: 820px) {
-  .ad-catalog { grid-template-columns: 1fr; }
-  .ad-directory { border-right: 0; border-bottom: 1px solid var(--ad-line, var(--line-e)); }
-  .ad-detail { padding: 14px; }
+  .ad-catalog { flex-direction: column; max-height: none; min-height: 0; }
+  .ad-directory { flex: 0 0 auto; width: 100%; max-height: 220px; border-right: 0; border-bottom: 1px solid var(--ad-line, var(--line-e)); }
+  .ad-detail { flex: 1 1 auto; overflow-y: visible; padding: 14px; }
   .ad-field { grid-template-columns: 1fr; }
   .ad-field-row { grid-template-columns: 1fr; gap: 3px; }
   .ad-drawer { width: 100vw; max-width: 100vw; border-left: 0; padding: 14px; }
@@ -3840,11 +4290,57 @@ function onErResize() { nextTick(computeErEdges); }
   font-size: 11.5px;
 }
 .pbc-ad-loading {
-  border: 1px dashed var(--ad-line, var(--line-e));
+  border: 1px solid var(--ad-line, var(--line-e));
   background: var(--ad-wash, var(--bg-inset));
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin: 4px 0 8px;
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin: 6px 0 10px;
+}
+.pbc-ad-loading-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--ad-dim, var(--tx-7));
+}
+.pbc-ad-skel-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--ad-line, var(--line-e));
+}
+.pbc-ad-skel-pill,
+.pbc-ad-skel-line,
+.pbc-ad-skel-title {
+  display: block;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ad-ink, #647082) 10%, var(--ad-paper, var(--bg-card)));
+  animation: pbc-ad-skel-pulse 1.4s ease-in-out infinite;
+}
+.pbc-ad-skel-pill { width: 66px; height: 18px; }
+.pbc-ad-skel-grid {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 14px;
+}
+.pbc-ad-skel-col,
+.pbc-ad-skel-main {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.pbc-ad-skel-title { width: 42%; height: 18px; }
+.pbc-ad-skel-line { width: 100%; height: 13px; }
+.pbc-ad-skel-col .pbc-ad-skel-line:nth-child(even) { width: 82%; }
+.pbc-ad-skel-main .pbc-ad-skel-line:nth-child(odd) { width: 86%; }
+@keyframes pbc-ad-skel-pulse {
+  0%, 100% { opacity: 0.52; }
+  50% { opacity: 0.92; }
+}
+@media (max-width: 820px) {
+  .pbc-ad-skel-grid { grid-template-columns: 1fr; }
 }
 .pbc-run-recovering {
   border: 1px solid color-mix(in srgb, var(--ad-blue, #236da8) 32%, var(--ad-line, var(--line-e)));
