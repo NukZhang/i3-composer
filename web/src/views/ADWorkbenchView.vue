@@ -665,7 +665,7 @@ function kindLabel(kind) {
               >
                 <div class="row wrap" style="gap: 6px">
                   <b>{{ cand.pbcName || cand.pbcId }}</b>
-                  <span class="tag t-gray" style="font-size: 9px">设计草案（只读）</span>
+                  <span v-if="!cand.bound" class="tag t-gray" style="font-size: 9px">设计草案（只读）</span>
                   <span class="tag t-info" style="font-size: 9px" data-testid="ad-overview-candidate-tag">候选 PBC</span>
                   <span v-if="cand.bound" class="tag t-ok" style="font-size: 9px">已绑定</span>
                 </div>
@@ -689,10 +689,18 @@ function kindLabel(kind) {
                     @click="openPreview(cand)"
                   >只读预览</button>
                   <button
+                    v-if="cand.bound && cand.unitId"
+                    type="button"
+                    class="btn small primary"
+                    data-testid="ad-overview-candidate-enter-pbc"
+                    @click="enterPBC({ unit: cand.unitId, id: cand.pbcId, name: cand.pbcName })"
+                  >进入 PBC AD ↘</button>
+                  <button
+                    v-else
                     type="button"
                     class="btn small primary"
                     :disabled="bindBusy || !cand.canBind"
-                    :title="cand.bindBlocked || '显式确认绑定为真实交付单元并写入结构草稿（不自动确认、不自动授权）'"
+                    :title="cand.bindBlocked || (isMacroCandidate(cand) ? '显式确认绑定为真实交付单元（仅记录宏观边界绑定，不生成 AD 草稿）' : '显式确认绑定为真实交付单元并写入结构草稿（不自动确认、不自动授权）')"
                     data-testid="ad-overview-bind-pbc"
                     @click="bindCandidate(cand)"
                   >确认绑定交付单元</button>

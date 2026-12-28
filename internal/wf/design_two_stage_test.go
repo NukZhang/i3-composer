@@ -150,6 +150,9 @@ func TestDesignPBCDetailInjectsPRDATProtoAndWritesUnitDraft(t *testing.T) {
 	if !ok || adVer.Structured == nil {
 		t.Fatalf("完成后应写入单元 AD 结构化草稿：%+v", uv.Versions[domain.AD])
 	}
+	if adVer.V != "1.0.1" {
+		t.Fatalf("无前置骨架草稿时首版详细 AD 应自然落为 1.0.1，实得 %q", adVer.V)
+	}
 	if adVer.Structured.StageScope != domain.ADStageScopePBCDetail {
 		t.Fatalf("StageScope 应为 pbc_detail，实得 %q", adVer.Structured.StageScope)
 	}
@@ -168,5 +171,100 @@ func TestDesignPBCDetailInjectsPRDATProtoAndWritesUnitDraft(t *testing.T) {
 	}
 	if !hasPRDRef || !hasATRef {
 		t.Fatalf("单元 AD 草稿 DF 应包含 PRD 1.0.2 与 AT 1.0.1：%+v", adVer.DF)
+	}
+}
+
+func TestDesignPBCDetailResolvesBindingWithoutPriorADDraft(t *testing.T) {
+	log, acts, m, _ := newDesignFixture(t)
+	proj := "p1"
+	ctx := t.Context()
+
+	// 先跑完两次宏观运行，确保即使存在更新的宏观快照，也优先遵循单元绑定事实指向的 RunID。
+	m.reply[domain.ADDesignStageB] = fixtureB
+	macroOld := wf.DesignRunInput{
+		RunID: "adrun-z-first", ProjectID: proj, Scope: domain.ADDesignScopeSystem,
+		Mode: domain.ADDesignModeMacro, BRDVersion: "0.1",
+	}
+	if _, err := acts.DesignStageA(ctx, wf.DesignStageInput{DesignRunInput: macroOld, Stage: "A", OpID: "m1/A"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acts.DesignStageB(ctx, wf.DesignStageInput{DesignRunInput: macroOld, Stage: "B", OpID: "m1/B"}); err != nil {
+		t.Fatal(err)
+	}
+	macroNew := wf.DesignRunInput{
+		RunID: "adrun-a-second", ProjectID: proj, Scope: domain.ADDesignScopeSystem,
+		Mode: domain.ADDesignModeMacro, BRDVersion: "0.1",
+	}
+	if _, err := acts.DesignStageA(ctx, wf.DesignStageInput{DesignRunInput: macroNew, Stage: "A", OpID: "m2/A"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acts.DesignStageB(ctx, wf.DesignStageInput{DesignRunInput: macroNew, Stage: "B", OpID: "m2/B"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 创建自定义名称单元，只写 FactADDesignPBCBound（不写 AD 1.0.1 骨架）和 PRD 1.0.1。
+	unitID := "pbc-custom-bound"
+	if err := log.Ensure(ctx, unitID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, "units", store.FactUnitCreated, "PA", store.Unit{
+		ID: unitID, Name: "自定义名称单元", Code: "PBC-CUSTOM", Kind: "pbc", Proj: proj,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, store.ADDesignLedger, store.FactADDesignPBCBound, "PA", store.ADDesignBinding{
+		ProjectID: proj, RunID: "adrun-z-first", PBCID: "PBC-001", PBCName: "验收",
+		UnitID: unitID, UnitName: "自定义名称单元",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, unitID, store.FactArtifactDrafted, "BA", domain.Version{
+		T: domain.PRD, V: "1.0.1", St: domain.StAccepted, Source: domain.SourceManual,
+		MD: "# 自定义名称单元 PRD\n- 完工验收闭环",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	m.reply[domain.ADDesignStageC] = fixtureC
+	m.reply[domain.ADDesignStageD] = fixtureD
+	m.reply[domain.ADDesignStageE] = fixtureE
+	m.reply[domain.ADDesignStageF] = fixtureF
+	// 不显式传 PBCID 与 MacroRunID，验证 loadPBCDesignContext 仅凭 FactADDesignPBCBound 精准锁定。
+	pbcIn := wf.DesignRunInput{
+		RunID: "adrun-pbc-from-binding", ProjectID: proj, Scope: "pbc:" + unitID,
+		Mode: domain.ADDesignModePBCDetail, UnitID: unitID, BRDVersion: "0.1",
+	}
+	for _, st := range []string{"C", "D", "E", "F"} {
+		step := wf.DesignStageInput{DesignRunInput: pbcIn, Stage: st, OpID: "pbcb/" + st}
+		var res wf.DesignStageResult
+		var err error
+		switch st {
+		case "C":
+			res, err = acts.DesignStageC(ctx, step)
+		case "D":
+			res, err = acts.DesignStageD(ctx, step)
+		case "E":
+			res, err = acts.DesignStageE(ctx, step)
+		case "F":
+			res, err = acts.DesignStageF(ctx, step)
+		}
+		if err != nil || res.State != wf.DesignStageDone {
+			t.Fatalf("仅凭绑定事实执行阶段 %s 应完成：err=%v res=%+v", st, err, res)
+		}
+	}
+	unitFacts, err := log.Load(ctx, unitID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uv, err := store.Project(unitID, unitFacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adVer, ok := domain.LatestVersion(uv.Versions, domain.AD)
+	if !ok || adVer.V != "1.0.1" || adVer.Structured == nil || adVer.Structured.SourceVersions == nil {
+		t.Fatalf("应直接产出首版详细 AD 1.0.1：%+v", uv.Versions[domain.AD])
+	}
+	if adVer.Structured.SourceVersions.MacroRunID != "adrun-z-first" {
+		t.Fatalf("应优先锁定绑定事实指向的 adrun-z-first，实得 %q", adVer.Structured.SourceVersions.MacroRunID)
 	}
 }

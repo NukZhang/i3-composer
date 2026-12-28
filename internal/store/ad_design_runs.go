@@ -78,6 +78,39 @@ func ProjectADDesignBindings(facts []Fact, proj string) map[string]ADDesignBindi
 	return out
 }
 
+// UnitADDesignBinding 按账本事实顺序查找某项目下指定交付单元最近一次有效的候选 PBC 绑定。
+// 与 ProjectADDesignBindings 的 map 遍历不同，此处严格遵循事实出现顺序（后者覆盖前者），
+// 避免多轮宏观运行重跑后按 runId 字典序误命中旧运行。
+func UnitADDesignBinding(facts []Fact, proj, unitID string) (ADDesignBinding, bool) {
+	proj = strings.TrimSpace(proj)
+	unitID = strings.TrimSpace(unitID)
+	if unitID == "" {
+		return ADDesignBinding{}, false
+	}
+	var latest ADDesignBinding
+	found := false
+	for _, f := range facts {
+		if f.Type != FactADDesignPBCBound {
+			continue
+		}
+		var b ADDesignBinding
+		if err := json.Unmarshal(f.Payload, &b); err != nil {
+			continue
+		}
+		if proj != "" && strings.TrimSpace(b.ProjectID) != proj {
+			continue
+		}
+		if strings.TrimSpace(b.RunID) == "" || strings.TrimSpace(b.PBCID) == "" {
+			continue
+		}
+		if strings.TrimSpace(b.UnitID) == unitID {
+			latest = b
+			found = true
+		}
+	}
+	return latest, found
+}
+
 // ADDesignLedger 是设计运行与项目 BRD 所在的账本名。
 const ADDesignLedger = "projects"
 

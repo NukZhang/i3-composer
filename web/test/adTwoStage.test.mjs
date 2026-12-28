@@ -44,11 +44,24 @@ test('designRunModeMeta 与 designRunStartBody 支持 macro / full / pbc_detail 
   assert.equal(map['设计模式'], '项目宏观 AD（A–B 拆解 PBC）');
 });
 
-test('candidateBindText 区分宏观战略骨架绑定与全量草稿绑定', () => {
-  const macroText = candidateBindText({ unitName: '空间域', isMacroSkeleton: true, stageScope: 'macro_skeleton' });
-  assert.match(macroText, /战略骨架/);
-  assert.match(macroText, /空间域/);
-  assert.match(macroText, /PRD \/ AT/);
+test('candidateBindText 区分宏观无 AD 绑定、历史战略骨架与全量草稿绑定', () => {
+  const newMacroText = candidateBindText({ unitName: '物联接入域', macroBound: true, adVersion: '', alreadyBound: false });
+  assert.match(newMacroText, /物联接入域/);
+  assert.match(newMacroText, /未生成 AD 草稿/);
+  assert.match(newMacroText, /PRD \/ AT/);
+
+  const repeatMacroText = candidateBindText({ unitName: '物联接入域', macroBound: true, adVersion: '', alreadyBound: true });
+  assert.match(repeatMacroText, /已绑定交付单元/);
+  assert.match(repeatMacroText, /物联接入域/);
+
+  const legacyMacroText = candidateBindText({ unitName: '空间域', isMacroSkeleton: true, stageScope: 'macro_skeleton' });
+  assert.match(legacyMacroText, /战略骨架/);
+  assert.match(legacyMacroText, /空间域/);
+  assert.match(legacyMacroText, /PRD \/ AT/);
+
+  const fullText = candidateBindText({ unitName: '受理域', adVersion: '1.0.1', alreadyBound: false });
+  assert.match(fullText, /已绑定并写入草稿/);
+  assert.match(fullText, /AD 1\.0\.1/);
 });
 
 test('pbcDesignInputChips 准确展示上游宏观 AD / PRD / AT / 原型就绪状态', () => {
@@ -136,13 +149,19 @@ test('ADWorkbenchView 与 PBCADPanel 包含两段式 AD 关键交互入口', () 
   assert.match(ovSrc, /生成项目宏观 AD（拆解 PBC）/);
   assert.match(ovSrc, /ad-design-run-start-full/);
   assert.match(ovSrc, /ad-macro-next-step/);
+  assert.match(ovSrc, /ad-overview-candidate-enter-pbc/);
 
   const pbcSrc = fs.readFileSync(new URL('../src/components/PBCADPanel.vue', import.meta.url), 'utf8');
   assert.match(pbcSrc, /pbc-ad-upstream-drift/);
   assert.match(pbcSrc, /pbc-ad-two-stage/);
+  assert.match(pbcSrc, /pbc-ad-macro-boundary/);
   assert.match(pbcSrc, /pbc-ad-inputs/);
   assert.match(pbcSrc, /基于 PRD \/ AT 生成 PBC 详细 AD/);
   assert.match(pbcSrc, /pbc-ad-stage-progress/);
+
+  const planSrc = fs.readFileSync(new URL('../src/views/PlanView.vue', import.meta.url), 'utf8');
+  assert.match(planSrc, /plan-latest-version/);
+  assert.match(planSrc, /待生成详细 AD/);
 });
 
 test('空态 macro_skeleton PBC 架构盒高度充足且空态文案不重叠（#IL5VF2）', () => {
