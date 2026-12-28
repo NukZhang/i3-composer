@@ -15,6 +15,7 @@ import * as adSequence from '../src/adSequence.js';
 import * as adErRouter from '../src/adErRouter.js';
 import { icon } from '../src/icons.js';
 import { S, refreshUnit } from '../src/store.js';
+import { resolvePrototypeViewState, shouldShowNativeFrameMask } from '../src/prototypeView.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const readSrc = (rel) => fs.readFileSync(path.resolve(__dirname, '../src', rel), 'utf8');
@@ -29,7 +30,7 @@ function compileSFC(filename, source, moduleMap) {
     id,
     filename,
     source: descriptor.template.content,
-    compilerOptions: { bindingMetadata: script.bindings },
+    compilerOptions: { bindingMetadata: script.bindings, hoistStatic: false },
   });
   const resolveImport = (spec) => {
     if (spec === 'vue') return Vue;
@@ -68,7 +69,17 @@ function compileSFC(filename, source, moduleMap) {
 }
 
 function createMemoryHost() {
-  const makeNode = (type, tag) => ({ type, tag, props: {}, children: [], text: '', parent: null });
+  const makeNode = (type, tag) => ({
+    type,
+    tag,
+    props: {},
+    children: [],
+    text: '',
+    parent: null,
+    options: [],
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  });
   const insert = (child, parent, anchor) => {
     if (child.parent) remove(child);
     child.parent = parent;
@@ -95,6 +106,11 @@ function createMemoryHost() {
     },
     insert,
     remove,
+    insertStaticContent: (content, parent, anchor) => {
+      const n = { type: 'text', text: String(content), parent: null };
+      insert(n, parent, anchor);
+      return [n, n];
+    },
     parentNode: (node) => node.parent,
     nextSibling: (node) => {
       const p = node.parent;
@@ -335,4 +351,92 @@ test('[P1-3] ImportedPrototype 支持 .zip 上传与孤立 HTML 相对资源未�
   assert.match(src, /支持 \.html \/ \.zip \/ 图片 \/ PDF/);
   assert.match(src, /data-testid="prototype-relative-assets-warning"/);
   assert.match(src, /relativeAssetsWarning/);
+});
+
+test('[原型加载体验] resolvePrototypeViewState 与 shouldShowNativeFrameMask 严格区分加载态、空态与渲染遮罩', () => {
+  assert.equal(resolvePrototypeViewState({ loading: true, loadError: false, selected: null }), 'loading');
+  assert.equal(resolvePrototypeViewState({ loading: false, loadError: true, selected: null }), 'error');
+  assert.equal(resolvePrototypeViewState({ loading: false, loadError: false, selected: null }), 'empty');
+  assert.equal(resolvePrototypeViewState({ loading: true, loadError: false, selected: { seq: 3 } }), 'ready');
+
+  assert.equal(shouldShowNativeFrameMask({ interactive: true, selectedSeq: 3, loadedSeq: null }), true);
+  assert.equal(shouldShowNativeFrameMask({ interactive: true, selectedSeq: 4, loadedSeq: 3 }), true);
+  assert.equal(shouldShowNativeFrameMask({ interactive: true, selectedSeq: 4, loadedSeq: 4 }), false);
+  assert.equal(shouldShowNativeFrameMask({ interactive: false, selectedSeq: 4, loadedSeq: null }), false);
+});
+
+test('[原型加载体验] ImportedPrototype 在加载中展示骨架屏而非空卡片，就绪后 iframe 叠加渲染遮罩并在 @load 后淡入', async () => {
+  const origWindow = globalThis.window;
+  globalThis.window = { addEventListener: () => {}, removeEventListener: () => {} };
+  const host = createMemoryHost();
+  const stubPreview = Vue.defineComponent({ render: () => Vue.h('div', { class: 'stub-preview' }) });
+  const storeState = Vue.reactive({ pbcId: 'u-proto', acts: ['acceptProto'] });
+  const propsRef = Vue.reactive({
+    unit: 'u-proto',
+    imports: [],
+    annotations: [],
+    canWrite: true,
+    canUploadDelivery: true,
+    loading: true,
+    loadError: false,
+  });
+
+  const ImportedPrototype = compileSFC('ImportedPrototype.vue', readSrc('components/ImportedPrototype.vue'), {
+    './PrototypeImportPreview.vue': { default: stubPreview },
+    '../api.js': {
+      MAX_PROTOTYPE_IMPORT_BYTES: 20 * 1024 * 1024,
+      api: { nativePrototypeURL: (u, seq) => `/api/prototype-imports/${seq}/native?pbc=${u}` },
+    },
+    '../store.js': { S: storeState, currentUnit: () => ({ id: 'u-proto', registrySeq: 1 }), refresh: async () => {}, refreshUnit: async () => {}, toast: () => {} },
+    '../prototypeView.js': { resolvePrototypeViewState, shouldShowNativeFrameMask },
+  });
+
+  const app = host.renderer.createApp(Vue.defineComponent({
+    setup() {
+      return () => Vue.h(ImportedPrototype, { ...propsRef });
+    },
+  }));
+  try {
+    app.mount(host.root);
+    await flushPromises();
+    assert.ok(host.findByTestId(host.root, 'prototype-loading-skeleton'), '加载中必须展示骨架屏');
+    assert.equal(host.findByTestId(host.root, 'prototype-empty-guide'), null, '加载中严禁显示尚未上传空态');
+
+    // 数据返回并包含交互式 HTML 导入：骨架屏消失，出现 iframe 渲染遮罩，触发 @load 后遮罩消失
+    propsRef.loading = false;
+    propsRef.imports = [{ seq: 7, fileName: 'park.html', mediaType: 'text/html', by: 'PA', at: '2026-12-28 20:00' }];
+    await flushPromises();
+    assert.equal(host.findByTestId(host.root, 'prototype-loading-skeleton'), null);
+    assert.ok(host.findByTestId(host.root, 'prototype-native-loading'), 'iframe 初次加载应叠加渲染遮罩');
+    const iframe = host.findByTestId(host.root, 'prototype-native-frame');
+    assert.ok(iframe && typeof iframe.props.onLoad === 'function', 'iframe 必须绑定 @load 处理');
+    iframe.props.onLoad();
+    await flushPromises();
+    assert.equal(host.findByTestId(host.root, 'prototype-native-loading'), null, 'iframe @load 触发后应平滑收起渲染遮罩');
+
+    // 切换到新版本后重新叠加渲染遮罩，新 iframe @load 触发后再次淡入
+    propsRef.imports = [
+      { seq: 8, fileName: 'park-v2.html', mediaType: 'text/html', by: 'PA', at: '2026-12-28 20:10' },
+      { seq: 7, fileName: 'park.html', mediaType: 'text/html', by: 'PA', at: '2026-12-28 20:00' },
+    ];
+    propsRef.preferredSeq = 8;
+    // 清空上一版本模拟：换用新 seq 后选中的是 seq=8（因 lastSeq 仍为 7，改由新版本列表测试：移除旧 seq 切到 8）
+    propsRef.imports = [{ seq: 8, fileName: 'park-v2.html', mediaType: 'text/html', by: 'PA', at: '2026-12-28 20:10' }];
+    await flushPromises();
+    assert.ok(host.findByTestId(host.root, 'prototype-native-loading'), '切换到其他原型版本应重新叠加渲染遮罩');
+    host.findByTestId(host.root, 'prototype-native-frame').props.onLoad();
+    await flushPromises();
+    assert.equal(host.findByTestId(host.root, 'prototype-native-loading'), null, '新版本 @load 触发后应收起渲染遮罩');
+  } finally {
+    app.unmount();
+    globalThis.window = origWindow;
+  }
+});
+
+test('[原型加载体验] ProtoView 切单元立即优先 refreshUnit 并展示版本线骨架屏', () => {
+  const src = readSrc('views/ProtoView.vue');
+  assert.match(src, /refreshUnit\(\)/);
+  assert.match(src, /data-testid="prototype-versions-skeleton"/);
+  assert.match(src, /data-testid="prototype-unitbar-loading"/);
+  assert.match(src, /正在加载原型与版本信息/);
 });

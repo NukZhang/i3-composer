@@ -3,9 +3,11 @@ package bff
 import (
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -171,5 +173,89 @@ func TestPrototypeStandaloneHTMLDetectsMissingRelativeAssets(t *testing.T) {
 	}
 	if !strings.Contains(meta.RelativeAssetsWarning, ".zip") || !strings.Contains(meta.RelativeAssetsWarning, "assets/proto.css") {
 		t.Fatalf("relativeAssetsWarning 应包含清晰指引与缺失示例，实得 %q", meta.RelativeAssetsWarning)
+	}
+}
+
+func TestPrototypeImportGzipCompressionAndETag304(t *testing.T) {
+	_, _, handler, _ := prototypeReviewFixture(t)
+	// 构造真实体积较大的 HTML 原型，验证 gzip 显著压缩且解压后完全一致。
+	var big strings.Builder
+	big.WriteString("<!doctype html><html><head><style>.card{padding:12px;border:1px solid #ddd;}</style></head><body><h1>智慧园区原型</h1>")
+	for i := 0; i < 600; i++ {
+		big.WriteString("<div class=\"card\">设备台账监控行条目：编号 DEV-0001 状态 运行中 位置 A栋3层</div>\n")
+	}
+	big.WriteString("</body></html>")
+	rawHTML := []byte(big.String())
+
+	up := uploadPrototypeFixture(t, handler, "?pbc=fee", "large.html", rawHTML, RolePA)
+	reviewStatus(t, up, http.StatusCreated)
+	var meta store.PrototypeImport
+	if err := json.Unmarshal(up.Body.Bytes(), &meta); err != nil {
+		t.Fatal(err)
+	}
+
+	frameHeaders := map[string]string{
+		"Sec-Fetch-Dest":  "iframe",
+		"Sec-Fetch-Mode":  "navigate",
+		"Sec-Fetch-Site":  "same-origin",
+		"Accept-Encoding": "gzip, deflate, br",
+	}
+	nativePath := "/api/prototype-imports/" + strconv.Itoa(meta.Seq) + "/native?pbc=fee"
+	resp := prototypeReviewRequest(handler, http.MethodGet, nativePath, nil, "", RoleBA, frameHeaders)
+	reviewStatus(t, resp, http.StatusOK)
+
+	if got := resp.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("HTML 响应应启用 gzip 压缩，实得 Content-Encoding=%q", got)
+	}
+	if cc := resp.Header().Get("Cache-Control"); cc != prototypeCacheControl {
+		t.Fatalf("Cache-Control 应为 %q，实得 %q", prototypeCacheControl, cc)
+	}
+	vary := strings.Join(resp.Header().Values("Vary"), ", ")
+	if !strings.Contains(vary, "Accept-Encoding") {
+		t.Fatalf("Vary 应包含 Accept-Encoding，实得 %q", vary)
+	}
+	etag := resp.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("原型预览响应必须带 ETag")
+	}
+	if resp.Body.Len() >= len(rawHTML)/3 {
+		t.Fatalf("gzip 压缩效果不足：raw=%d, compressed=%d", len(rawHTML), resp.Body.Len())
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(resp.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip 解压失败：%v", err)
+	}
+	plain, err := io.ReadAll(gr)
+	_ = gr.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(plain, []byte("智慧园区原型")) || !bytes.Contains(plain, nativeAnnotationScript) {
+		t.Fatalf("gzip 解压后正文与交互批注脚本不完整")
+	}
+
+	// 携带 If-None-Match 命中强 ETag 应返回 304 Not Modified 且空响应体
+	condHeaders := map[string]string{
+		"Sec-Fetch-Dest":  "iframe",
+		"Sec-Fetch-Mode":  "navigate",
+		"Sec-Fetch-Site":  "same-origin",
+		"Accept-Encoding": "gzip",
+		"If-None-Match":   etag,
+	}
+	resp304 := prototypeReviewRequest(handler, http.MethodGet, nativePath, nil, "", RoleBA, condHeaders)
+	reviewStatus(t, resp304, http.StatusNotModified)
+	if resp304.Body.Len() != 0 {
+		t.Fatalf("304 响应体必须为空，实得 %d 字节", resp304.Body.Len())
+	}
+
+	// 下载态（attachment）与内联态（inline）ETag 必须不同，避免缓存串味
+	dlResp := prototypeReviewRequest(handler, http.MethodGet, nativePath, nil, "", RoleBA, map[string]string{
+		"Sec-Fetch-Dest": "document",
+		"Sec-Fetch-Mode": "navigate",
+		"Sec-Fetch-Site": "none",
+	})
+	reviewStatus(t, dlResp, http.StatusOK)
+	if dlResp.Header().Get("ETag") == etag {
+		t.Fatalf("inline 与 attachment 的 ETag 不应冲突：%q", etag)
 	}
 }

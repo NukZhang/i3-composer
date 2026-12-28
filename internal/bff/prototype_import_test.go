@@ -230,7 +230,8 @@ func TestPrototypeImportReadOnlyReview(t *testing.T) {
 				h := response.Header()
 				if !strings.HasPrefix(h.Get("Content-Disposition"), ctx.want) || !bytes.Equal(response.Body.Bytes(), file.data) ||
 					h.Get("Content-Security-Policy") != csp || h.Get("X-Frame-Options") != "SAMEORIGIN" ||
-					h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Cache-Control") != "no-store" {
+					h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Cache-Control") != prototypeCacheControl ||
+					h.Get("ETag") == "" {
 					t.Fatalf("HTML response for %v (want %s): %v", ctx.headers, ctx.want, h)
 				}
 			}
@@ -606,8 +607,9 @@ func TestNativeHTMLPreviewKeepsOriginalAndScopesScriptPermission(t *testing.T) {
 	if !bytes.Contains(delivered, nativeAnnotationScript) ||
 		!bytes.Equal(bytes.Replace(delivered, nativeAnnotationScript, nil, 1), source) ||
 		!strings.HasPrefix(native.Header().Get("Content-Disposition"), "inline") ||
-		native.Header().Get("Cache-Control") != "no-store" {
-		t.Fatal("交互预览只应在无缓存的原件内加入批注脚本")
+		native.Header().Get("Cache-Control") != prototypeCacheControl ||
+		native.Header().Get("ETag") == "" {
+		t.Fatal("交互预览只应在带私有缓存与 ETag 的原件内加入批注脚本")
 	}
 	csp := native.Header().Get("Content-Security-Policy")
 	if !strings.Contains(csp, "sandbox allow-scripts allow-forms") || strings.Contains(csp, "allow-same-origin") ||
