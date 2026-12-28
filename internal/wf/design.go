@@ -330,6 +330,7 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 	corrections := 0
 	modelName, tokens := "", 0
 	modelAttempts := 0
+	var stageMeta stageModelMeta
 
 	if stage == domain.ADDesignStageA {
 		// A 阶段不调模型：由确定性解析产出业务事实。模型在这里只会引入编造。
@@ -392,6 +393,7 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 		}}, "调用模型失败", modelName, modelAttempts, tokens)
 	}
 	modelName, tokens, modelAttempts = accumulateStageModel(modelName, tokens, modelAttempts, out)
+	stageMeta.merge(out)
 	patch, err := domain.ParseADStageDesign(out.Design)
 	if err != nil {
 		return a.blockDesignStageWithStats(ctx, log, in, stage, spec, base, []domain.DesignIssue{{
@@ -401,6 +403,9 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 		}}, "模型输出不可解析", modelName, modelAttempts, tokens)
 	}
 	merged := domain.MergeADDesignStage(base, patch, allowed)
+	if stage == domain.ADDesignStageB {
+		merged = domain.NormalizeStageBContract(base, merged)
+	}
 	issues = domain.ValidateADDesignStage(stage, merged)
 
 	// 有界定点修正：只带诊断与目标对象，最多 MaxFixRounds 轮。超限停在 blocked。
@@ -426,6 +431,7 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 			}}, fmt.Sprintf("第 %d 轮修正调用模型失败", corrections), modelName, modelAttempts, tokens)
 		}
 		modelName, tokens, modelAttempts = accumulateStageModel(modelName, tokens, modelAttempts, out)
+		stageMeta.merge(out)
 		patch, perr := domain.ParseADStageDesign(out.Design)
 		if perr != nil {
 			return a.blockDesignStageWithStats(ctx, log, in, stage, spec, merged, []domain.DesignIssue{{
@@ -435,6 +441,9 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 			}}, fmt.Sprintf("第 %d 轮修正输出不可解析", corrections), modelName, modelAttempts, tokens)
 		}
 		merged = domain.MergeADDesignStage(merged, patch, allowed)
+		if stage == domain.ADDesignStageB {
+			merged = domain.NormalizeStageBContract(base, merged)
+		}
 		issues = domain.ValidateADDesignStage(stage, merged)
 	}
 
@@ -443,7 +452,7 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 			fmt.Sprintf("阶段 %s 经 %d 轮定点修正仍有阻断项", stage, corrections),
 			modelName, modelAttempts, tokens)
 	}
-	if err := a.finishDesignStage(ctx, log, in, stage, spec, merged, issues, corrections, modelName, tokens, modelAttempts); err != nil {
+	if err := a.finishDesignStageWithMeta(ctx, log, in, stage, spec, merged, issues, corrections, modelName, tokens, modelAttempts, stageMeta); err != nil {
 		return DesignStageResult{}, err
 	}
 	if stage == finalStage {
@@ -576,16 +585,49 @@ func (a *Activities) blockDesignStageWithStats(ctx context.Context, log *store.S
 	return DesignStageResult{State: DesignStageBlocked, Stage: stage, Detail: detail}, nil
 }
 
+type stageModelMeta struct {
+	ConfiguredModel string
+	ActualModel     string
+	FallbackUsed    bool
+	FallbackReason  string
+}
+
+func (m *stageModelMeta) merge(out domain.ADStageOutput) {
+	if s := strings.TrimSpace(out.ConfiguredModel); s != "" {
+		m.ConfiguredModel = s
+	}
+	if s := strings.TrimSpace(out.ActualModel); s != "" {
+		m.ActualModel = s
+	} else if s := strings.TrimSpace(out.Model); s != "" {
+		m.ActualModel = s
+	}
+	if out.FallbackUsed {
+		m.FallbackUsed = true
+		if r := strings.TrimSpace(out.FallbackReason); r != "" {
+			m.FallbackReason = r
+		}
+	}
+}
+
 // finishDesignStage 落这一阶段的完成事实（含结束时的累积快照）。
 func (a *Activities) finishDesignStage(ctx context.Context, log *store.Store, in DesignStageInput,
 	stage string, spec domain.ADDesignStageSpec, design domain.ADContract,
 	issues []domain.DesignIssue, corrections int, model string, tokens, modelAttempts int, subStages ...domain.ADDesignSubStageStat) error {
+	return a.finishDesignStageWithMeta(ctx, log, in, stage, spec, design, issues, corrections, model, tokens, modelAttempts, stageModelMeta{}, subStages...)
+}
+
+func (a *Activities) finishDesignStageWithMeta(ctx context.Context, log *store.Store, in DesignStageInput,
+	stage string, spec domain.ADDesignStageSpec, design domain.ADContract,
+	issues []domain.DesignIssue, corrections int, model string, tokens, modelAttempts int, meta stageModelMeta, subStages ...domain.ADDesignSubStageStat) error {
 	_, err := log.AppendOp(ctx, store.ADDesignLedger, in.OpID,
 		store.FactADDesignStageFinished, designAgentID(in.AgentID), domain.ADDesignStageFact{
 			RunID: in.RunID, ProjectID: in.ProjectID, Stage: stage, State: "finished",
 			At: now(), PromptVersion: spec.PromptVersion, SchemaID: spec.OutputSchema,
 			SkillVersion: domain.ArchitectSkillVersion, SkillDigest: domain.ArchitectSkillDigest,
-			Corrections: corrections, ModelAttempts: modelAttempts, Model: model, Tokens: tokens,
+			Corrections: corrections, ModelAttempts: modelAttempts, Model: model,
+			ConfiguredModel: meta.ConfiguredModel, ActualModel: meta.ActualModel,
+			FallbackUsed: meta.FallbackUsed, FallbackReason: meta.FallbackReason,
+			Tokens: tokens,
 			Issues: issues, Design: designPtr(design),
 			SubStages: subStages,
 		})
@@ -644,6 +686,7 @@ func (a *Activities) designStageDSplit(ctx context.Context, log *store.Store, in
 	fixBudget := spec.MaxFixRounds
 
 	modelName, totalTokens, totalAttempts, totalCorrections := "", 0, 0, 0
+	var stageMeta stageModelMeta
 	subStats := make([]domain.ADDesignSubStageStat, 0, 3)
 
 	// ---- 子步骤 D1：基础设施与物理数据投影 ----
@@ -687,6 +730,7 @@ func (a *Activities) designStageDSplit(ctx context.Context, log *store.Store, in
 			}}, "D1 调用模型失败", modelName, totalAttempts, totalTokens, subStats...)
 		}
 		d1Model, d1Tok, d1Att = accumulateStageModel(d1Model, d1Tok, d1Att, out)
+		stageMeta.merge(out)
 		patch, err := domain.ParseADStageDesign(out.Design)
 		if err != nil {
 			totalAttempts += d1Att
@@ -735,6 +779,7 @@ func (a *Activities) designStageDSplit(ctx context.Context, log *store.Store, in
 				}}, "D1 修正调用模型失败", modelName, totalAttempts, totalTokens, subStats...)
 			}
 			d1Model, d1Tok, d1Att = accumulateStageModel(d1Model, d1Tok, d1Att, out)
+			stageMeta.merge(out)
 			if p2, perr := domain.ParseADStageDesign(out.Design); perr == nil {
 				d1Merged = domain.MergeADDesignStage(d1Merged, p2, d1Allowed)
 				d1Issues = domain.ValidateADDesignStageD1(d1Merged)
@@ -797,6 +842,7 @@ func (a *Activities) designStageDSplit(ctx context.Context, log *store.Store, in
 		}}, "D2 调用模型失败", modelName, totalAttempts, totalTokens, subStats...)
 	}
 	d2Model, d2Tok, d2Att = accumulateStageModel(d2Model, d2Tok, d2Att, out)
+	stageMeta.merge(out)
 	totalAttempts += d2Att
 	totalTokens += d2Tok
 	if d2Model != "" {
@@ -868,6 +914,7 @@ func (a *Activities) designStageDSplit(ctx context.Context, log *store.Store, in
 			}}, fmt.Sprintf("第 %d 轮修正调用模型失败", totalCorrections), modelName, totalAttempts, totalTokens, subStats...)
 		}
 		fixModel, fixTok, fixAtt := accumulateStageModel("", 0, 0, out)
+		stageMeta.merge(out)
 		totalAttempts += fixAtt
 		totalTokens += fixTok
 		if fixModel != "" {
@@ -906,7 +953,7 @@ func (a *Activities) designStageDSplit(ctx context.Context, log *store.Store, in
 			fmt.Sprintf("阶段 D 经 %d 轮定点修正仍有阻断项", totalCorrections),
 			modelName, totalAttempts, totalTokens, subStats...)
 	}
-	if err := a.finishDesignStage(ctx, log, in, stage, spec, merged, issues, totalCorrections, modelName, totalTokens, totalAttempts, subStats...); err != nil {
+	if err := a.finishDesignStageWithMeta(ctx, log, in, stage, spec, merged, issues, totalCorrections, modelName, totalTokens, totalAttempts, stageMeta, subStats...); err != nil {
 		return DesignStageResult{}, err
 	}
 	return DesignStageResult{OK: true, State: DesignStageDone, Stage: stage, Corrections: totalCorrections}, nil

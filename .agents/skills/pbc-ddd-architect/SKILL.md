@@ -22,7 +22,7 @@ description: 把一份 BRD 按产品级 EBC、PBC、DDD 和 GinCode 七维规则
 
 | 项 | 值 | 权威来源 |
 |---|---|---|
-| Skill 版本 | `1.1.1` | 本目录 `VERSION` |
+| Skill 版本 | `1.1.2` | 本目录 `VERSION` |
 | 设计规范版本 | `ad-spec-2026-12-1` | `internal/domain/ad_design_run.go` 的 `ADDesignSpecVersion` |
 | 设计 Schema 版本 | `2` | `ADContractSchemaVersion`；文件 `docs/ad-design-model-v2.schema.json` |
 
@@ -61,7 +61,7 @@ description: 把一份 BRD 按产品级 EBC、PBC、DDD 和 GinCode 七维规则
 | 阶段 | 中文名 | 调模型 | 提示模板 | 输入 Schema | 输出 Schema | 必产块（空即阻断） | 必须保留的更早阶段块 | 修正轮上限 |
 |---|---|---|---|---|---|---|---|---|
 | A | BRD 归一 | 否 | `a-2026-12-1` | `ad-stage-a-input/v1` | `ad-stage-a-output/v1` | `requirements` | — | 0 |
-| B | 业务本体与 DDD 战略模型 | 是 | `b-2026-12-23-3` | `ad-stage-b-input/v1` | `ad-stage-b-output/v1` | `subdomains`、`boundedContexts`、`pbcs` | `requirements` | 2 |
+| B | 业务本体与 DDD 战略模型 | 是 | `b-2026-12-28-4` | `ad-stage-b-input/v1` | `ad-stage-b-output/v1` | `subdomains`、`boundedContexts`、`pbcs` | `requirements` | 2 |
 | C | 战术模型 | 是 | `c-2026-12-22-1` | `ad-stage-c-input/v1` | `ad-stage-c-output/v1` | `aggregates` | `requirements`、`pbcs` | 2 |
 | D | 技术投影 | 是 | `d-2026-12-23-6` | `ad-stage-d-input/v1` | `ad-stage-d-output/v1` | `tables`、`apis` | `requirements`、`pbcs`、`aggregates` | 2 |
 | E | AT 推导 | 是 | `e-2026-12-23-1` | `ad-stage-e-input/v1` | `ad-stage-e-output/v1` | `useCases`、`acceptanceScenarios` | `requirements`、`pbcs`、`aggregates`、`tables` | 2 |

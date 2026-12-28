@@ -74,6 +74,12 @@ func ADDesignPrompt(in ADStageInput) (system, user string, ok bool) {
 	if contract := adStageFieldContractTextForBlocks(allow); contract != "" {
 		b.WriteString("\n" + contract + "\n")
 	}
+	if in.Stage == ADDesignStageB {
+		anchors := ExtractStageBCoverageAnchors(in.BRDText, in.Base)
+		if rendered := RenderStageBCoverageAnchors(anchors); rendered != "" {
+			b.WriteString(rendered)
+		}
+	}
 
 	snapBase := in.Base
 	if in.Stage == ADDesignStageD && (subStage != "" || len(in.Base.Aggregates) > 16) {
@@ -168,13 +174,21 @@ func adDesignStageInstructionFor(stage, subStage string) string {
 func adDesignStageInstruction(stage string) string {
 	switch stage {
 	case ADDesignStageB:
-		return `本阶段任务：
-1. 从业务事实里识别顶层领域（domains），再划分子域（subdomains，kind 取 core/supporting/generic）。
-2. 为每个子域给出限界上下文（boundedContexts），并写上下文映射（contextMappings，端点写上下文 ID）。
-3. 由业务能力推导 PBC 候选（pbcs）：职责、边界、所属上下文；PBC 是部署边界，不要求与子域一一对应。遵循 GinCode 规模门禁：一次运行默认面向单一产品级 EBC（若 BRD 覆盖多个独立产品价值，须在 openQuestions 写明 EBC 拆分建议而非硬拼），项目 PBC 常规 1–4 个、上限 5 个（第 5 个须在边界说明复核理由、严禁产出 ≥6 个，亦不得为凑上限而把不同业务决策硬合并为「综合服务」）。
-4. 给出领域概念（concepts）与概念关系（conceptRelations）：每个概念必须填写四色原型语义 color（严禁留空，只取枚举值）：moment_interval（时标与凭证，如合同/工单/巡检计划/告警/抄表记录/账单/作业许可）、role（角色，如租户/运维人员/审核员）、party_place_thing（参与方、地点与物品，如园区/楼宇/楼层/房间/设备/计量表）、description（描述与规格，如物模型/质量码/SLA/碳排因子）。概念关系的 kind 优先使用简短中文业务动词（可附基数，如「包含 · 1:N」「触发」「转为」）；若使用英文谓词（如 contains / triggers），请同时填写 cnLabel 中文动词。
+		return `本阶段任务（必须严格对照「Stage B 确定性覆盖锚点清单」结构化收敛，禁止随意精简或方向混用）：
+1. 从业务事实识别顶层领域（domains），再划分子域（subdomains，kind 取 core/supporting/generic，按业务域顺序列出）。
+2. 为每个 PBC 按其子能力明确拆分限界上下文（boundedContexts，每个包含多项子能力的 PBC 拆为 1–2 个清晰内聚的上下文，覆盖全部子域职责，不得把复杂 PBC 合并成过粗的单一大上下文），并写出跨上下文映射（contextMappings，端点写上下文 ID）：
+   - **上下文映射方向硬性约定**：` + "`fromContextId`" + ` 固定写**上游上下文（提供方/权威数据源/Upstream）**，` + "`toContextId`" + ` 固定写**下游上下文（消费方/依赖方/Downstream，即下游依赖上游）**，` + "`kind`" + ` 优先使用标准值（customer_supplier / conformist / acl / open_host / published_language / shared_kernel / partnership）。
+3. 由 BRD 业务域推导 PBC 候选（pbcs）：
+   - 每个 BRD 业务域严格对应 1 个规范命名的 PBC，按 BRD 业务域出现顺序依次编号为 PBC-001..PBC-00N；
+   - 每个 PBC 填清 responsibility、boundary、所属主上下文 contextId 及跨 PBC 战略依赖 ` + "`dependsOnPbcIds`" + `；
+   - **PBC 依赖方向硬性约定**：` + "`dependsOnPbcIds`" + ` 写「当前 PBC（依赖方/下游）所依赖的上游 PBC ID」，与 ` + "`contextMappings`" + `（上游→下游）方向严格互补一致，严禁方向混用；
+   - 遵循 GinCode 规模门禁：一次运行默认面向单一产品级 EBC（若 BRD 覆盖多个独立产品价值，须在 openQuestions 写明 EBC 拆分建议而非硬拼），项目 PBC 常规 1–4 个、上限 5 个（第 5 个须在边界说明复核理由、严禁产出 ≥6 个，亦不得为凑上限而把不同业务决策硬合并为「综合服务」）。
+4. 完整覆盖领域概念（concepts）与概念关系（conceptRelations）：
+   - 对照锚点清单中的核心业务实体/凭证/台账/工单/规则/参与方，尽量完整落入 concepts（不随意省掉核心对象），并标明清晰的中文 name、简明 definition、所属 domainId/contextId；
+   - 每个概念必须填写四色原型语义 color（严禁留空，只取枚举值）：moment_interval（时标与凭证，如合同/工单/巡检计划/告警/抄表记录/账单/作业许可）、role（角色，如租户/运维人员/审核员）、party_place_thing（参与方、地点与物品，如园区/楼宇/楼层/房间/设备/计量表）、description（描述与规格，如物模型/质量码/SLA/碳排因子）；
+   - 概念关系的 kind 优先使用简短中文业务动词（可附基数，如「包含 · 1:N」「触发」「转为」）；若使用英文谓词（如 contains / triggers），请同时填写 cnLabel 中文动词。
 5. 不得把数据库、缓存、消息队列、网关这类技术组件当领域或子域。
-6. 若「已有设计快照」的 pbcs 中已包含来源为 source_fact（来自 BRD「PBC 边界」章节）的既定 PBC，必须严格保持这些 PBC 的数量、ID 与名称完全不变，只补全它们的 contextId、boundary、dependsOnPbcIds（必要时细化 responsibility），严禁新增、删减、拆分或改名 PBC；所有业务子域与限界上下文必须归入这些既定 PBC 之中。`
+6. 若「已有设计快照」的 pbcs 中已包含来源为 source_fact（来自 BRD「PBC 边界」章节）的既定 PBC，必须严格保持这些 PBC 的数量、ID、出现顺序与名称完全不变，只补全它们的 contextId、boundary、dependsOnPbcIds（必要时细化 responsibility），严禁新增、删减、拆分或改名 PBC；所有业务子域与限界上下文必须归入这些既定 PBC 之中。`
 	case ADDesignStageC:
 		return `本阶段任务：
 1. 逐一核对「已有设计快照」里的每一个 PBC（pbcs），每个 PBC 必须至少划分 1 个聚合（aggregates，写清 pbcId、聚合根、实体、值对象），

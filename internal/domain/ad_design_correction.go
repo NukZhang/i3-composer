@@ -20,9 +20,13 @@ import (
 // ADStageOutput 是模型一次阶段调用的回答。Design 是增量（只含本阶段允许写的块），
 // Model / Tokens 会随阶段事实落账，回答「这次设计用的是哪个模型」。
 type ADStageOutput struct {
-	Design json.RawMessage `json:"design,omitempty"`
-	Model  string          `json:"model,omitempty"`
-	Tokens int             `json:"tokens,omitempty"`
+	Design          json.RawMessage `json:"design,omitempty"`
+	Model           string          `json:"model,omitempty"`
+	ConfiguredModel string          `json:"configuredModel,omitempty"`
+	ActualModel     string          `json:"actualModel,omitempty"`
+	FallbackUsed    bool            `json:"fallbackUsed,omitempty"`
+	FallbackReason  string          `json:"fallbackReason,omitempty"`
+	Tokens          int             `json:"tokens,omitempty"`
 	// Attempts 是这次阶段调用实际发出的模型请求次数（首次 + 输出格式重问），至少 1。
 	// 累计 Tokens 覆盖全部尝试；两者一起随阶段事实落账，供审计区分「一次写对」与
 	// 「重问后成功」，以及计算真实模型消耗。

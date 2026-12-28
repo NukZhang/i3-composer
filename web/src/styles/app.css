@@ -826,6 +826,8 @@ details.as-exp summary::marker{color:var(--tx-11)}
   --ad-soft: #412d24;
   --ad-blue: #83c1ee;
   --ad-event: #6fa3d0;
+  --ad-strategic: #b497ff;
+  --ad-strategic-soft: rgba(180, 151, 255, .14);
   --ad-ice: #243649;
   --ad-canvas: #14181e;
   --ad-canvas-dot: #333e4a;
@@ -850,6 +852,8 @@ body.light .ad-candidate-note {
   --ad-soft: #fff1e8;
   --ad-blue: #236da8;
   --ad-event: #5b8fc4;
+  --ad-strategic: #6d4ec7;
+  --ad-strategic-soft: #f3effe;
   --ad-ice: #edf5fc;
   --ad-canvas: #fafafa;
   --ad-canvas-dot: #e1e6ee;

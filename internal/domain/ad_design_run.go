@@ -90,7 +90,7 @@ const ADDesignSpecVersion = "ad-spec-2026-12-1"
 // 两者都落账，审计时才能分清是「规则换了」还是「说法换了」。
 const (
 	ADStagePromptVersionA = "a-2026-12-1"
-	ADStagePromptVersionB = "b-2026-12-23-3"
+	ADStagePromptVersionB = "b-2026-12-28-4"
 	ADStagePromptVersionC = "c-2026-12-22-1"
 	ADStagePromptVersionD = "d-2026-12-23-6"
 	ADStagePromptVersionE = "e-2026-12-23-1"
@@ -187,9 +187,13 @@ type ADDesignStageFact struct {
 	Corrections int `json:"corrections,omitempty"`
 	// ModelAttempts 是这一阶段模型调用总次数（首次生成、JSON 格式重问与定点修正调用之和）。
 	// 与 Corrections 分开：格式重问不是设计修正，但会消耗模型调用，必须可审计。
-	ModelAttempts int    `json:"modelAttempts,omitempty"`
-	Model         string `json:"model,omitempty"`
-	Tokens        int    `json:"tokens,omitempty"`
+	ModelAttempts   int    `json:"modelAttempts,omitempty"`
+	Model           string `json:"model,omitempty"`
+	ConfiguredModel string `json:"configuredModel,omitempty"`
+	ActualModel     string `json:"actualModel,omitempty"`
+	FallbackUsed    bool   `json:"fallbackUsed,omitempty"`
+	FallbackReason  string `json:"fallbackReason,omitempty"`
+	Tokens          int    `json:"tokens,omitempty"`
 	// Issues 是这一阶段留下的确定性诊断；只有阻断项会导致 failed。
 	Issues []DesignIssue `json:"issues,omitempty"`
 	// Design 是这一阶段结束时的累积快照（已完成的全部阶段产物）。
@@ -207,11 +211,15 @@ type ADDesignStageFact struct {
 
 // ADDesignSubStageStat 描述阶段内单个子步骤的可观测统计。
 type ADDesignSubStageStat struct {
-	SubStage      string `json:"subStage"`
-	State         string `json:"state"`
-	DurationMs    int64  `json:"durationMs,omitempty"`
-	Model         string `json:"model,omitempty"`
-	Tokens        int    `json:"tokens,omitempty"`
+	SubStage        string `json:"subStage"`
+	State           string `json:"state"`
+	DurationMs      int64  `json:"durationMs,omitempty"`
+	Model           string `json:"model,omitempty"`
+	ConfiguredModel string `json:"configuredModel,omitempty"`
+	ActualModel     string `json:"actualModel,omitempty"`
+	FallbackUsed    bool   `json:"fallbackUsed,omitempty"`
+	FallbackReason  string `json:"fallbackReason,omitempty"`
+	Tokens          int    `json:"tokens,omitempty"`
 	ModelAttempts int    `json:"modelAttempts,omitempty"`
 	Corrections   int    `json:"corrections,omitempty"`
 	Reused        bool   `json:"reused,omitempty"`

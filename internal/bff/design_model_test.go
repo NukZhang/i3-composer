@@ -377,3 +377,137 @@ func TestDesignModelRetriesSchemaTypeMismatchAndHTTPTruncationBudget(t *testing.
 		t.Fatalf("截断重试预算应为 [%d %d]，实际 %v", designStageMaxTokens, designStageRetryMaxTokens, truncBudgets)
 	}
 }
+
+func TestDesignModelSameModelRetryTransparentFallbackAndJSONRepair(t *testing.T) {
+	origWait := designTransientRetryWait
+	designTransientRetryWait = 0
+	t.Cleanup(func() { designTransientRetryWait = origWait })
+
+	validStageB := `{"domains":[{"id":"DOM-001","name":"园区"}],"subdomains":[{"id":"SUB-001","name":"设备","domainId":"DOM-001"}],"boundedContexts":[{"id":"CTX-001","name":"设备上下文","subdomainId":"SUB-001"}],"pbcs":[{"id":"PBC-001","name":"设备域","responsibility":"设备台账","contextId":"CTX-001"}]}`
+
+	t.Run("瞬时503先同模型重试1次成功不降级", func(t *testing.T) {
+		calls := 0
+		var seenModels []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			var req struct {
+				Model string `json:"model"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			seenModels = append(seenModels, req.Model)
+			if calls == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "req-ok", "model": "deepseek-v4.1-flash",
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": "说明文字：\n```json\n" + strings.Replace(validStageB, `"}]}`, `",}]}`, 1) + "\n```"},
+				}},
+				"usage": map[string]any{"total_tokens": 88},
+			})
+		}))
+		defer srv.Close()
+
+		t.Setenv("I3_AGENT_FALLBACK_MODEL", "deepseek-flash")
+		h := newHarness(t)
+		m, err := agentexec.NewChatModel(srv.URL, "test-key", "deepseek-v4.1-flash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.bff.WorkerModel = m
+		out, err := bffDesignModel{s: h.bff}.Complete(t.Context(), domain.ADStageInput{
+			Run:   domain.ADDesignRun{RunID: "run-retry", ProjectID: "p1", Scope: domain.ADDesignScopeSystem, BRDVersion: "0.1"},
+			Stage: "B", BRDText: "# BRD",
+		})
+		if err != nil {
+			t.Fatalf("同模型重试 + JSON 围栏/尾逗号修复后应成功：%v", err)
+		}
+		if out.FallbackUsed || out.ConfiguredModel != "deepseek-v4.1-flash" || out.ActualModel != "deepseek-v4.1-flash" {
+			t.Fatalf("同模型重试成功不应触发回退：%+v", out)
+		}
+		if len(seenModels) != 2 || seenModels[0] != "deepseek-v4.1-flash" || seenModels[1] != "deepseek-v4.1-flash" {
+			t.Fatalf("应先同模型重试 1 次，实际调用序列：%v", seenModels)
+		}
+	})
+
+	t.Run("同模型重试仍失败后透明回退并记录configured/actual/fallbackReason", func(t *testing.T) {
+		var seenModels []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				Model string `json:"model"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			seenModels = append(seenModels, req.Model)
+			if req.Model == "deepseek-v4.1-flash" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "req-fb", "model": "deepseek-flash",
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": validStageB},
+				}},
+				"usage": map[string]any{"total_tokens": 66},
+			})
+		}))
+		defer srv.Close()
+
+		t.Setenv("I3_AGENT_FALLBACK_MODEL", "deepseek-flash")
+		h := newHarness(t)
+		m, err := agentexec.NewChatModel(srv.URL, "test-key", "deepseek-v4.1-flash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.bff.WorkerModel = m
+		out, err := bffDesignModel{s: h.bff}.Complete(t.Context(), domain.ADStageInput{
+			Run:   domain.ADDesignRun{RunID: "run-fb", ProjectID: "p1", Scope: domain.ADDesignScopeSystem, BRDVersion: "0.1"},
+			Stage: "B", BRDText: "# BRD",
+		})
+		if err != nil {
+			t.Fatalf("回退模型应成功：%v", err)
+		}
+		if !out.FallbackUsed || out.ConfiguredModel != "deepseek-v4.1-flash" || out.ActualModel != "deepseek-flash" || !strings.Contains(out.FallbackReason, "deepseek-flash") {
+			t.Fatalf("应透明记录回退信息：%+v", out)
+		}
+		if len(seenModels) != 3 || seenModels[0] != "deepseek-v4.1-flash" || seenModels[1] != "deepseek-v4.1-flash" || seenModels[2] != "deepseek-flash" {
+			t.Fatalf("应先主模型重试 1 次再回退，实际序列：%v", seenModels)
+		}
+	})
+
+	t.Run("网关静默返回降级模型时自动识别FallbackUsed", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "req-silent", "model": "deepseek-flash",
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": validStageB},
+				}},
+				"usage": map[string]any{"total_tokens": 55},
+			})
+		}))
+		defer srv.Close()
+
+		h := newHarness(t)
+		m, err := agentexec.NewChatModel(srv.URL, "test-key", "deepseek-v4.1-flash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.bff.WorkerModel = m
+		out, err := bffDesignModel{s: h.bff}.Complete(t.Context(), domain.ADStageInput{
+			Run:   domain.ADDesignRun{RunID: "run-silent", ProjectID: "p1", Scope: domain.ADDesignScopeSystem, BRDVersion: "0.1"},
+			Stage: "B", BRDText: "# BRD",
+		})
+		if err != nil {
+			t.Fatalf("调用失败：%v", err)
+		}
+		if !out.FallbackUsed || out.ConfiguredModel != "deepseek-v4.1-flash" || out.ActualModel != "deepseek-flash" {
+			t.Fatalf("应识别网关返回的模型与配置不一致：%+v", out)
+		}
+	})
+}

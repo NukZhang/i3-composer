@@ -95,9 +95,13 @@ type ADDesignStageRecord struct {
 	SkillDigest  string `json:"skillDigest,omitempty"`
 	Corrections  int    `json:"corrections,omitempty"`
 	// ModelAttempts 是这一阶段模型调用总次数（首次 + 格式重问 + 定点修正），omitempty 兼容旧账本。
-	ModelAttempts int                  `json:"modelAttempts,omitempty"`
-	Model         string               `json:"model,omitempty"`
-	Tokens        int                  `json:"tokens,omitempty"`
+	ModelAttempts   int                           `json:"modelAttempts,omitempty"`
+	Model           string                        `json:"model,omitempty"`
+	ConfiguredModel string                        `json:"configuredModel,omitempty"`
+	ActualModel     string                        `json:"actualModel,omitempty"`
+	FallbackUsed    bool                          `json:"fallbackUsed,omitempty"`
+	FallbackReason  string                        `json:"fallbackReason,omitempty"`
+	Tokens          int                           `json:"tokens,omitempty"`
 	Attempt       int                  `json:"attempt,omitempty"`
 	TargetIDs     []string             `json:"targetIds,omitempty"`
 	Issues        []domain.DesignIssue          `json:"issues,omitempty"`
@@ -209,8 +213,13 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 				Stage: p.Stage, State: p.State, Seq: f.Seq, At: orFactAt(p.At, f.At),
 				PromptVersion: p.PromptVersion, SchemaID: p.SchemaID,
 				SkillVersion: p.SkillVersion, SkillDigest: p.SkillDigest, Corrections: p.Corrections,
-				ModelAttempts: p.ModelAttempts,
-				Model:         p.Model, Tokens: p.Tokens, Attempt: p.Attempt, TargetIDs: p.TargetIDs,
+				ModelAttempts:   p.ModelAttempts,
+				Model:           p.Model,
+				ConfiguredModel: p.ConfiguredModel,
+				ActualModel:     p.ActualModel,
+				FallbackUsed:    p.FallbackUsed,
+				FallbackReason:  p.FallbackReason,
+				Tokens:          p.Tokens, Attempt: p.Attempt, TargetIDs: p.TargetIDs,
 				Issues: p.Issues, Detail: p.Detail, SubStages: p.SubStages,
 			}
 			if rec.State == "" {

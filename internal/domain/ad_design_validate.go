@@ -495,7 +495,8 @@ func ValidateADDesignModel(c ADContract) []DesignIssue {
 			specDirection[k][s.Direction] = p
 		}
 	}
-	for key, dirs := range specDirection {
+	for _, key := range SortedKeys(specDirection) {
+		dirs := specDirection[key]
 		if len(dirs) > 1 {
 			paths := make([]string, 0, len(dirs))
 			for _, v := range dirs {

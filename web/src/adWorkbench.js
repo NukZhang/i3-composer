@@ -586,6 +586,10 @@ export function designRunStages(run) {
     at: s.at || '',
     detail: s.detail || '',
     model: s.model || '',
+    configuredModel: s.configuredModel || '',
+    actualModel: s.actualModel || s.model || '',
+    fallbackUsed: !!s.fallbackUsed,
+    fallbackReason: s.fallbackReason || '',
     tokens: s.tokens || 0,
     modelAttempts: s.modelAttempts || 0,
     corrections: s.corrections || 0,
@@ -626,6 +630,9 @@ export function designRunDetailRows(run) {
   add('关联 BRD 版本', [run.brdVersion, run.brdDigest ? shortDigest(run.brdDigest) : ''].filter(Boolean).join(' · '));
   add('当前最新 BRD', [run.currentBrdVersion, run.currentBrdDigest ? shortDigest(run.currentBrdDigest) : ''].filter(Boolean).join(' · '));
   add('模型', run.model);
+  if (run.fallbackUsed && run.fallbackNotice) {
+    add('模型回退', run.fallbackNotice);
+  }
   add('规范版本', run.specVersion);
   add('技能版本', run.skillVersion);
   add('输入指纹', run.inputFingerprint ? shortDigest(run.inputFingerprint) : '');

@@ -53,7 +53,10 @@ func adDesignRunSummary(run *store.ADDesignRunView, curVersion, curDigest string
 		in.Stages = append(in.Stages, domain.ADDesignStageStatusInput{
 			Stage: s.Stage, State: s.State, Seq: s.Seq, At: s.At,
 			PromptVersion: s.PromptVersion, SchemaID: s.SchemaID,
-			Detail: s.Detail, Model: s.Model, Tokens: s.Tokens,
+			Detail: s.Detail, Model: s.Model,
+			ConfiguredModel: s.ConfiguredModel, ActualModel: s.ActualModel,
+			FallbackUsed: s.FallbackUsed, FallbackReason: s.FallbackReason,
+			Tokens:        s.Tokens,
 			ModelAttempts: s.ModelAttempts, Corrections: s.Corrections,
 			Attempt: s.Attempt, TargetIDs: s.TargetIDs, Issues: s.Issues,
 		})

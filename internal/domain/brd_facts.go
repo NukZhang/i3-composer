@@ -1051,10 +1051,23 @@ func brdResolveActors(facts *BRDFacts, actorIndex map[string]string,
 	reported := map[string]bool{}
 	mentions := map[string]bool{}
 
+	// 按名称长度降序、同长按字典序确定性排列角色，避免 map 随机遍历在包含匹配时产生抖动。
+	actorNames := make([]string, 0, len(actorIndex))
+	for name := range actorIndex {
+		actorNames = append(actorNames, name)
+	}
+	sort.Slice(actorNames, func(i, j int) bool {
+		ri, rj := utf8.RuneCountInString(actorNames[i]), utf8.RuneCountInString(actorNames[j])
+		if ri != rj {
+			return ri > rj
+		}
+		return actorNames[i] < actorNames[j]
+	})
+
 	scan := func(text string, lineStart int) {
 		for _, subject := range brdActorMentions(text) {
 			matched := false
-			for name := range actorIndex {
+			for _, name := range actorNames {
 				if subject == name || strings.Contains(subject, name) || strings.Contains(name, subject) {
 					mentions[name] = true
 					matched = true
@@ -1097,12 +1110,12 @@ func brdResolveActors(facts *BRDFacts, actorIndex map[string]string,
 		scan(r.Text, line)
 	}
 
-	// 场景回填 ActorIDs：按角色章节的登记顺序给出，保证确定性。
+	// 场景回填 ActorIDs：按确定性排序后的角色表遍历，保证输出完全稳定。
 	for i := range facts.Scenarios {
 		ids := []string{}
-		for name, id := range actorIndex {
+		for _, name := range actorNames {
 			if mentions[name] && strings.Contains(facts.Scenarios[i].Goal, name) {
-				ids = append(ids, id)
+				ids = append(ids, actorIndex[name])
 			}
 		}
 		sort.Strings(ids)
