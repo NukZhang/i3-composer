@@ -14,7 +14,7 @@ import * as adDomainFlow from '../src/adDomainFlow.js';
 import * as adSequence from '../src/adSequence.js';
 import * as adErRouter from '../src/adErRouter.js';
 import { icon } from '../src/icons.js';
-import { S, refreshUnit } from '../src/store.js';
+import { S, refresh, refreshUnit } from '../src/store.js';
 import { resolvePrototypeViewState, shouldShowNativeFrameMask } from '../src/prototypeView.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -439,4 +439,50 @@ test('[原型加载体验] ProtoView 切单元立即优先 refreshUnit 并展示
   assert.match(src, /data-testid="prototype-versions-skeleton"/);
   assert.match(src, /data-testid="prototype-unitbar-loading"/);
   assert.match(src, /正在加载原型与版本信息/);
+});
+
+test('[P0-2] store.js 冷启动无默认 fee 单元时不抢跑 /api/state?pbc=fee 且无未捕获拒绝', async () => {
+  const origFetch = globalThis.fetch;
+  const requestedUrls = [];
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    requestedUrls.push(u);
+    if (u.startsWith('/api/projects')) {
+      return new Response(JSON.stringify({ projects: [{ id: 'p1', name: 'P1', ws: 'ws1' }], workspaces: [{ id: 'ws1', name: 'WS' }] }), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (u.startsWith('/api/units')) {
+      return new Response(JSON.stringify({ units: [{ id: 'u-alpha', name: 'Alpha', proj: 'p1', kind: 'pbc' }], removed: [] }), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (u.startsWith('/api/state?pbc=u-alpha')) {
+      return new Response(JSON.stringify({ pbc: 'u-alpha', versions: {}, commits: [] }), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (u.startsWith('/api/state?pbc=fee')) {
+      return new Response(JSON.stringify({ error: '不存在：单元 fee 不存在' }), {
+        status: 404, headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ items: [], agents: [], notifications: [], facts: [] }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  try {
+    S.roleSigned = true;
+    S.units = [];
+    S.projects = [];
+    S.projId = '';
+    S.pbcId = 'fee';
+    await refresh();
+    assert.equal(S.pbcId, 'u-alpha');
+    assert.equal(S.state?.pbc, 'u-alpha');
+    assert.equal(requestedUrls.some((u) => u.includes('/api/state?pbc=fee')), false, '冷启动无 fee 单元时不应抢跑请求 /api/state?pbc=fee');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

@@ -467,27 +467,35 @@ export function refresh() {
         if (!session.signed && !S.roleSigned) await setSessionRole(session.role);
       }
 
-      // 最高优先级立即并行发出：当前激活单元 /api/state、核心项目/单元清单、当前项目 BRD。
+      // 最高优先级立即并行发出：核心项目/单元清单，以及已确认归属的当前激活单元 /api/state 与项目 BRD。
+      // 冷启动尚未拉回单元清单时，对默认占位值 'fee' 不抢跑请求，避免非演示环境产生无意义的 404 与未捕获拒绝。
       const initialPbc = S.pbcId;
       const initialProj = S.projId;
-      const pbcTask = initialPbc ? loadPbcState(initialPbc) : Promise.resolve();
+      const canSpeculatePbc = Boolean(initialPbc) && (S.units.some((u) => u.id === initialPbc) || initialPbc !== 'fee');
+      let pbcTaskErr = null;
+      const pbcTask = canSpeculatePbc
+        ? loadPbcState(initialPbc).catch((err) => { pbcTaskErr = err; })
+        : Promise.resolve();
       const globalCoreTask = loadGlobalCore();
-      const brdTask = initialProj ? loadBRD() : Promise.resolve();
+      let brdTaskErr = null;
+      const brdTask = initialProj
+        ? loadBRD().catch((err) => { brdTaskErr = err; })
+        : Promise.resolve();
       const sideTask = refreshGlobalSideInBackground({ skipInbox: inboxLoaded });
 
       await globalCoreTask;
 
-      // 若核心列表回来后选中的单元或项目发生变化（如首次进入或新建单元），立即补齐对应读取。
+      // 若核心列表回来后选中的单元或项目发生变化（如首次进入或新建单元），立即补齐对应读取并丢弃旧抢跑错误。
       const followUps = [];
-      if (S.pbcId && S.pbcId !== initialPbc) {
+      if (S.pbcId && (!canSpeculatePbc || S.pbcId !== initialPbc)) {
         followUps.push(loadPbcState(S.pbcId));
-      } else {
-        followUps.push(pbcTask);
+      } else if (canSpeculatePbc) {
+        followUps.push(pbcTask.then(() => { if (pbcTaskErr) throw pbcTaskErr; }));
       }
       if (S.projId && S.projId !== initialProj) {
         followUps.push(loadBRD());
       } else if (initialProj) {
-        followUps.push(brdTask);
+        followUps.push(brdTask.then(() => { if (brdTaskErr) throw brdTaskErr; }));
       }
       await Promise.all(followUps);
       // 旁路数据在后台完成即可，首次无数据时也不阻塞当前单元渲染。
