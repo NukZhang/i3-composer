@@ -2575,8 +2575,8 @@ function onErResize() { nextTick(computeErEdges); }
           >＋ 新增接口</button>
         </div>
         <template v-if="!externalApiDetail">
-        <div class="ad-catalog" data-testid="ad-api-split">
-          <div ref="apiDirEl" class="ad-directory" data-testid="ad-api-catalog">
+        <div class="arch-catalog" data-testid="ad-api-split">
+          <div ref="apiDirEl" class="arch-directory" data-testid="ad-api-catalog">
             <div v-if="totalActiveApis > 6" class="dir-search-wrap">
               <input
                 :value="apiSearch"
@@ -2646,20 +2646,20 @@ function onErResize() { nextTick(computeErEdges); }
               </div>
             </div>
           </div>
-          <article ref="apiDetailEl" v-if="selectedApi" class="ad-detail" data-testid="ad-api-detail" :data-api="apiKey(selectedApi)">
-            <div class="ad-detail-head">
+          <article ref="apiDetailEl" v-if="selectedApi" class="arch-detail" data-testid="ad-api-detail" :data-api="apiKey(selectedApi)">
+            <div class="arch-detail-head">
               <div class="row wrap" style="gap: 8px; align-items: center">
                 <button v-if="archReturn" type="button" class="btn tiny" data-testid="ad-arch-back" @click="backToArch">← 返回 PBC 架构</button>
                 <span class="api-method-badge mono" :class="httpMethodTone(selectedApi.method)">{{ selectedApi.method || '—' }}</span>
-                <b class="ad-detail-title">{{ selectedApi.name || selectedApi.path }}</b>
+                <b class="arch-detail-title">{{ selectedApi.name || selectedApi.path }}</b>
                 <span v-if="selectedApi.id" class="tag t-gray mono" style="font-size: 10px">{{ selectedApi.id }}</span>
                 <span class="spacer" style="flex: 1" />
                 <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-api-edit" @click="openEdit('api', selectedApi)">编辑</button>
                 <button type="button" class="btn tiny danger" :disabled="readonly" data-testid="ad-api-delete" @click="deleteById('api', selectedApi)">删除</button>
               </div>
-              <div v-if="selectedApi.path" class="ad-detail-endpoint mono">{{ (selectedApi.method || '—') + ' ' + selectedApi.path }}</div>
+              <div v-if="selectedApi.path" class="arch-detail-endpoint mono">{{ (selectedApi.method || '—') + ' ' + selectedApi.path }}</div>
             </div>
-            <div v-for="row in selectedApiRows" :key="'af-' + row.label" class="ad-field-row">
+            <div v-for="row in selectedApiRows" :key="'af-' + row.label" class="arch-field-row">
               <small class="muted">{{ row.label }}</small><span :class="{ mono: row.mono }">{{ row.value }}</span>
             </div>
             <div class="contract-governance" data-testid="ad-contract-governance">
@@ -2690,22 +2690,22 @@ function onErResize() { nextTick(computeErEdges); }
               </div>
             </div>
           </article>
-          <div v-else class="ad-detail small muted">尚未登记{{ tab === 'api-ns' ? '南北向' : '东西向' }}接口，可从右上角新增。</div>
+          <div v-else class="arch-detail small muted">尚未登记{{ tab === 'api-ns' ? '南北向' : '东西向' }}接口，可从右上角新增。</div>
         </div>
         </template>
-        <article v-else class="ad-detail" data-testid="ad-api-detail" :data-api="externalApiDetail.apiId || externalApiDetail.path">
+        <article v-else class="arch-detail" data-testid="ad-api-detail" :data-api="externalApiDetail.apiId || externalApiDetail.path">
           <div class="row wrap" style="gap: 6px">
             <button type="button" class="btn tiny" data-testid="ad-arch-back" @click="backToArch">← 返回 PBC 架构</button>
             <span class="tag t-gray mono" style="font-size: 9px">{{ externalApiDetail.method || '—' }}</span>
             <b>{{ externalApiDetail.name || externalApiDetail.path || '未登记接口' }}</b>
             <span class="spacer" style="flex: 1" />
           </div>
-          <div class="ad-field-row"><small class="muted">名称</small><span>{{ externalApiDetail.name || '未登记' }}</span></div>
-          <div class="ad-field-row"><small class="muted">方法与路径</small><span>{{ (externalApiDetail.method || '—') + ' ' + (externalApiDetail.path || '') }}</span></div>
-          <div class="ad-field-row"><small class="muted">方向</small><span>{{ externalApiDetail.direction || '未登记' }}</span></div>
-          <div class="ad-field-row"><small class="muted">调用方 → 提供方</small><span>{{ externalApiDetail.fromName || '未登记' }} → {{ externalApiDetail.toName || '未登记' }}</span></div>
-          <div class="ad-field-row"><small class="muted">接口 ID</small><span>{{ externalApiDetail.apiId || '未登记' }}</span></div>
-          <div class="ad-field-row"><small class="muted">契约来源</small><span>{{ externalApiDetail.sourceText }}</span></div>
+          <div class="arch-field-row"><small class="muted">名称</small><span>{{ externalApiDetail.name || '未登记' }}</span></div>
+          <div class="arch-field-row"><small class="muted">方法与路径</small><span>{{ (externalApiDetail.method || '—') + ' ' + (externalApiDetail.path || '') }}</span></div>
+          <div class="arch-field-row"><small class="muted">方向</small><span>{{ externalApiDetail.direction || '未登记' }}</span></div>
+          <div class="arch-field-row"><small class="muted">调用方 → 提供方</small><span>{{ externalApiDetail.fromName || '未登记' }} → {{ externalApiDetail.toName || '未登记' }}</span></div>
+          <div class="arch-field-row"><small class="muted">接口 ID</small><span>{{ externalApiDetail.apiId || '未登记' }}</span></div>
+          <div class="arch-field-row"><small class="muted">契约来源</small><span>{{ externalApiDetail.sourceText }}</span></div>
           <div class="small muted" style="margin-top: 8px">未在本 PBC 投影里登记的字段不补造，保持「未登记 / 判不了」。</div>
         </article>
       </section>
@@ -2719,8 +2719,8 @@ function onErResize() { nextTick(computeErEdges); }
           <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-add-sub" @click="openEdit('event', null, 'sub')">＋ 订阅</button>
         </div>
         <template v-if="!externalEventDetail">
-        <div class="ad-catalog" data-testid="ad-event-split">
-          <div ref="eventDirEl" class="ad-directory" data-testid="ad-event-catalog">
+        <div class="arch-catalog" data-testid="ad-event-split">
+          <div ref="eventDirEl" class="arch-directory" data-testid="ad-event-catalog">
             <div v-if="totalEventsCount > 6" class="dir-search-wrap">
               <input
                 :value="eventSearch"
@@ -2814,22 +2814,22 @@ function onErResize() { nextTick(computeErEdges); }
               未匹配到包含「{{ eventSearch }}」的事件
             </div>
           </div>
-          <article ref="eventDetailEl" v-if="selectedEvent" class="ad-detail" data-testid="ad-event-detail" :data-topic="selectedEvent.topic || ''">
-            <div class="ad-detail-head">
+          <article ref="eventDetailEl" v-if="selectedEvent" class="arch-detail" data-testid="ad-event-detail" :data-topic="selectedEvent.topic || ''">
+            <div class="arch-detail-head">
               <div class="row wrap" style="gap: 8px; align-items: center">
                 <button v-if="archReturn" type="button" class="btn tiny" data-testid="ad-arch-back" @click="backToArch">← 返回 PBC 架构</button>
                 <span class="tag" :class="selectedEvent.direction === 'sub' || selectedEvent.direction === 'subscribe' ? 't-warn' : 't-info'" style="font-size: 10px">
                   {{ selectedEvent.direction === 'sub' || selectedEvent.direction === 'subscribe' ? '订阅' : selectedEvent.direction ? '发布' : '未标方向' }}
                 </span>
-                <b class="ad-detail-title">{{ selectedEvent.name || selectedEvent.topic || selectedEvent.id }}</b>
+                <b class="arch-detail-title">{{ selectedEvent.name || selectedEvent.topic || selectedEvent.id }}</b>
                 <span v-if="selectedEvent.id" class="tag t-gray mono" style="font-size: 10px">{{ selectedEvent.id }}</span>
                 <span class="spacer" style="flex: 1" />
                 <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-event-edit" @click="openEdit('event', selectedEvent)">编辑</button>
                 <button type="button" class="btn tiny danger" :disabled="readonly" data-testid="ad-event-delete" @click="deleteById('event', selectedEvent)">删除</button>
               </div>
-              <div v-if="selectedEvent.topic" class="ad-detail-endpoint mono">{{ selectedEvent.topic }}</div>
+              <div v-if="selectedEvent.topic" class="arch-detail-endpoint mono">{{ selectedEvent.topic }}</div>
             </div>
-            <div v-for="row in selectedEventRows" :key="'ef-' + row.label" class="ad-field-row">
+            <div v-for="row in selectedEventRows" :key="'ef-' + row.label" class="arch-field-row">
               <small class="muted">{{ row.label }}</small><span :class="{ mono: row.mono }">{{ row.value }}</span>
             </div>
             <div class="contract-governance" data-testid="ad-event-governance">
@@ -2853,30 +2853,30 @@ function onErResize() { nextTick(computeErEdges); }
               </div>
             </div>
           </article>
-          <div v-else class="ad-detail small muted">尚未登记事件，可从右上角新增。</div>
+          <div v-else class="arch-detail small muted">尚未登记事件，可从右上角新增。</div>
         </div>
         </template>
-        <article v-else class="ad-detail" data-testid="ad-event-detail" :data-topic="externalEventDetail.topic">
+        <article v-else class="arch-detail" data-testid="ad-event-detail" :data-topic="externalEventDetail.topic">
           <div class="row wrap" style="gap: 6px">
             <button type="button" class="btn tiny" data-testid="ad-arch-back" @click="backToArch">← 返回 PBC 架构</button>
             <b>{{ externalEventDetail.name }}</b>
             <span class="spacer" style="flex: 1" />
           </div>
-          <div class="ad-field-row"><small class="muted">事件名称</small><span>{{ externalEventDetail.name }}</span></div>
-          <div class="ad-field-row"><small class="muted">Topic</small><span>{{ externalEventDetail.topic }}</span></div>
-          <div class="ad-field-row"><small class="muted">方向</small><span>{{ externalEventDetail.direction }}</span></div>
-          <div class="ad-field-row"><small class="muted">发布方</small><span>{{ externalEventDetail.producer }}</span></div>
-          <div class="ad-field-row"><small class="muted">消费方</small><span>{{ externalEventDetail.consumer }}</span></div>
-          <div class="ad-field-row"><small class="muted">Payload</small><span>{{ externalEventDetail.payload }}</span></div>
-          <div class="ad-field-row"><small class="muted">事件 ID</small><span>{{ externalEventDetail.eventId }}</span></div>
+          <div class="arch-field-row"><small class="muted">事件名称</small><span>{{ externalEventDetail.name }}</span></div>
+          <div class="arch-field-row"><small class="muted">Topic</small><span>{{ externalEventDetail.topic }}</span></div>
+          <div class="arch-field-row"><small class="muted">方向</small><span>{{ externalEventDetail.direction }}</span></div>
+          <div class="arch-field-row"><small class="muted">发布方</small><span>{{ externalEventDetail.producer }}</span></div>
+          <div class="arch-field-row"><small class="muted">消费方</small><span>{{ externalEventDetail.consumer }}</span></div>
+          <div class="arch-field-row"><small class="muted">Payload</small><span>{{ externalEventDetail.payload }}</span></div>
+          <div class="arch-field-row"><small class="muted">事件 ID</small><span>{{ externalEventDetail.eventId }}</span></div>
           <div class="small muted" style="margin-top: 8px">{{ externalEventDetail.sourceText }}</div>
         </article>
       </section>
 
       <!-- 7. 时序：系统层（端 → 服务 → 跨域）+ 域内层（服务 → 存储 / 消息） -->
       <section v-else-if="tab === 'sequence'" class="ad-sec" data-testid="ad-sec-sequence">
-        <div v-if="systemSeqs.length" class="ad-box" style="margin-bottom: 8px" data-testid="ad-pbc-system-sequence">
-          <div class="ad-box-h">系统层时序（{{ systemSeqs.length }}）· 端 / 外部系统 → 服务 → 跨域消息</div>
+        <div v-if="systemSeqs.length" class="arch-box" style="margin-bottom: 8px" data-testid="ad-pbc-system-sequence">
+          <div class="arch-box-h">系统层时序（{{ systemSeqs.length }}）· 端 / 外部系统 → 服务 → 跨域消息</div>
           <div v-if="systemSeqs.length > 1" class="row wrap" style="gap: 6px; margin-bottom: 6px">
             <button
               v-for="s in systemSeqs"
@@ -2903,8 +2903,8 @@ function onErResize() { nextTick(computeErEdges); }
               @click="selSeqId = s.id || ''"
             >{{ s.name || s.id }}</button>
           </div>
-          <div v-if="selectedSeq" class="ad-box" data-testid="ad-pbc-sequence">
-            <div class="ad-box-h">{{ selectedSeq.name || selectedSeq.id }} · {{ listOf(selectedSeq.messages).length }} 条消息</div>
+          <div v-if="selectedSeq" class="arch-box" data-testid="ad-pbc-sequence">
+            <div class="arch-box-h">{{ selectedSeq.name || selectedSeq.id }} · {{ listOf(selectedSeq.messages).length }} 条消息</div>
             <ADSequenceDiagram :model="selectedSeqModel" />
           </div>
         </template>
@@ -2938,8 +2938,8 @@ function onErResize() { nextTick(computeErEdges); }
     </template>
 
     <!-- 领域对象详情抽屉 -->
-    <div v-if="domainDetail && detailAggregate" class="ad-drawer-mask" data-testid="ad-domain-drawer" @click.self="closeDetail">
-      <aside class="ad-drawer" role="dialog" aria-modal="true">
+    <div v-if="domainDetail && detailAggregate" class="arch-drawer-mask" data-testid="ad-domain-drawer" @click.self="closeDetail">
+      <aside class="arch-drawer" role="dialog" aria-modal="true">
         <div class="row" style="gap: 8px; margin-bottom: 8px">
           <div>
             <small class="muted">{{ currentPBC.name || '本单元' }} / DDD 领域模型</small>
@@ -3034,8 +3034,8 @@ function onErResize() { nextTick(computeErEdges); }
     </div>
 
     <!-- 新增 / 编辑抽屉 -->
-    <div v-if="editDrawer" class="ad-drawer-mask" data-testid="ad-edit-drawer" @click.self="closeEdit">
-      <form class="ad-drawer" role="dialog" aria-modal="true" @submit.prevent="saveEdit">
+    <div v-if="editDrawer" class="arch-drawer-mask" data-testid="ad-edit-drawer" @click.self="closeEdit">
+      <form class="arch-drawer" role="dialog" aria-modal="true" @submit.prevent="saveEdit">
         <div class="row" style="gap: 8px; margin-bottom: 8px">
           <h4 style="margin: 0; font-size: 13px">
             {{ editDrawer.isNew ? '新增' : '编辑' }}{{ editDrawer.label }} {{ editDrawer.id || '' }}
@@ -3051,8 +3051,8 @@ function onErResize() { nextTick(computeErEdges); }
           {{ currentPBC.name || '本单元' }} · {{ editDrawer.isNew ? '新对象（保存时由服务端补稳定 ID）' : '只回传改过的字段，其余保持原值' }} · 保存落一版未确认草稿
         </div>
         <div v-if="editError" class="small ad-warn" role="alert" data-testid="ad-edit-error">{{ editError }}</div>
-        <div class="ad-fields">
-          <label v-for="f in editDrawer.form.fields" :key="'ef-' + f.key" class="ad-field">
+        <div class="arch-fields">
+          <label v-for="f in editDrawer.form.fields" :key="'ef-' + f.key" class="arch-field">
             <span class="small muted">{{ f.label || f.key }}</span>
             <select
               v-if="f.options"
@@ -3096,7 +3096,7 @@ function onErResize() { nextTick(computeErEdges); }
 
           <!-- 物理模型：结构化字段 / 主键 / 索引 / 约束 -->
           <template v-if="editDrawer.kind === 'table'">
-            <div class="ad-field-block">
+            <div class="arch-field-block">
               <div class="row" style="gap: 6px; margin-bottom: 4px">
                 <span class="small muted">字段（列）</span>
                 <span class="spacer" style="flex: 1" />
@@ -3111,7 +3111,7 @@ function onErResize() { nextTick(computeErEdges); }
               </div>
               <div v-if="!editDrawer.body.columns.length" class="small muted">未登记字段</div>
             </div>
-            <div class="ad-field-block">
+            <div class="arch-field-block">
               <div class="row" style="gap: 6px; margin-bottom: 4px">
                 <span class="small muted">索引</span>
                 <span class="spacer" style="flex: 1" />
@@ -3125,7 +3125,7 @@ function onErResize() { nextTick(computeErEdges); }
               </div>
               <div v-if="!editDrawer.body.indexes.length" class="small muted">未登记索引</div>
             </div>
-            <div class="ad-field-block">
+            <div class="arch-field-block">
               <div class="row" style="gap: 6px; margin-bottom: 4px">
                 <span class="small muted">约束</span>
                 <span class="spacer" style="flex: 1" />
@@ -3156,8 +3156,8 @@ function onErResize() { nextTick(computeErEdges); }
     </div>
 
     <!-- 只读物理表详情抽屉（只读模式下点击实体卡片展示字段、索引、约束与关系明细） -->
-    <div v-if="tableDetail" class="ad-drawer-mask" data-testid="ad-table-detail-drawer" @click.self="closeTableDetail">
-      <aside class="ad-drawer" role="dialog" aria-modal="true">
+    <div v-if="tableDetail" class="arch-drawer-mask" data-testid="ad-table-detail-drawer" @click.self="closeTableDetail">
+      <aside class="arch-drawer" role="dialog" aria-modal="true">
         <div class="row" style="gap: 8px; margin-bottom: 10px">
           <div>
             <small class="muted">物理表 · {{ tableDetail.id || '未登记 ID' }}</small>
@@ -3167,7 +3167,7 @@ function onErResize() { nextTick(computeErEdges); }
           <span class="spacer" style="flex: 1" />
           <button type="button" class="btn tiny" @click="closeTableDetail">关闭 ×</button>
         </div>
-        <div class="ad-field-block">
+        <div class="arch-field-block">
           <div class="small muted" style="margin-bottom: 4px">字段（{{ listOf(tableDetail.columns).length }}）</div>
           <div v-for="c in listOf(tableDetail.columns)" :key="'tdc-' + (c.id || c.name)" class="er-col mono">
             <span class="er-col-name">
@@ -3179,14 +3179,14 @@ function onErResize() { nextTick(computeErEdges); }
           </div>
           <div v-if="!listOf(tableDetail.columns).length" class="small muted">未登记字段</div>
         </div>
-        <div class="ad-field-block">
+        <div class="arch-field-block">
           <div class="small muted" style="margin-bottom: 4px">索引（{{ listOf(tableDetail.indexes).length }}）</div>
           <div v-for="(x, i) in listOf(tableDetail.indexes)" :key="'tdi-' + i" class="small mono">
             {{ x.name || '未命名索引' }} ({{ listOf(x.columns).join(', ') }}){{ x.unique ? ' UNIQUE' : '' }}
           </div>
           <div v-if="!listOf(tableDetail.indexes).length" class="small muted">未登记索引</div>
         </div>
-        <div class="ad-field-block">
+        <div class="arch-field-block">
           <div class="small muted" style="margin-bottom: 4px">约束（{{ listOf(tableDetail.constraints).length }}）</div>
           <div v-for="(x, i) in listOf(tableDetail.constraints)" :key="'tdk-' + i" class="small mono">
             {{ x.kind || 'constraint' }} {{ x.name || '' }}
@@ -3195,7 +3195,7 @@ function onErResize() { nextTick(computeErEdges); }
           </div>
           <div v-if="!listOf(tableDetail.constraints).length" class="small muted">未登记约束</div>
         </div>
-        <div v-if="relationsOfTable(tableDetail).length" class="ad-field-block">
+        <div v-if="relationsOfTable(tableDetail).length" class="arch-field-block">
           <div class="small muted" style="margin-bottom: 4px">关联关系（{{ relationsOfTable(tableDetail).length }}）</div>
           <div v-for="(r, i) in relationsOfTable(tableDetail)" :key="'tdr-' + i" class="small mono">
             {{ r.fromTable }}.{{ r.fromColumn }} → {{ r.toTable }}.{{ r.toColumn }} [{{ r.cardinality }}]
@@ -4033,9 +4033,12 @@ function onErResize() { nextTick(computeErEdges); }
 .er-col-tag.pk { background: color-mix(in srgb, var(--ok, #16a34a) 16%, transparent); color: var(--ok, #15803d); }
 .er-col-tag.fk { background: color-mix(in srgb, var(--ad-blue, #236da8) 16%, transparent); color: var(--ad-blue, #236da8); }
 .er-table > .small.muted { padding: 4px 9px; overflow-wrap: anywhere; word-break: break-word; line-height: 1.4; }
-/* 主从分栏目录与详情（#IL6RAQ）：约束在单视口高度内并双栏独立滚动，
-   避免长接口/事件清单撑高容器导致右侧详情滚出视口上方、呈现大面积空白。 */
-.ad-catalog {
+/* 主从分栏目录与详情（#IL6RAQ / #IL6X80）：
+   1. 禁止使用 .ad-detail / .ad-field / .ad-box / .ad-drawer 等 ad-* 类名：
+      主流广告拦截器默认 EasyList 规则含 ##.ad-detail、##.ad-field 等全局元素隐藏规则，
+      会对非本机地址注入 display: none !important 导致右侧详情纯白空白；统一改用 arch-* 前缀隔离。
+   2. 约束在单视口高度内并双栏独立滚动，避免长接口/事件清单撑高容器导致右侧详情滚出视口上方。 */
+.arch-catalog {
   display: flex;
   align-items: stretch;
   max-height: clamp(460px, calc(100vh - 220px), 740px);
@@ -4045,7 +4048,7 @@ function onErResize() { nextTick(computeErEdges); }
   overflow: hidden;
   background: var(--ad-paper, var(--bg-card));
 }
-.ad-directory {
+.arch-directory {
   flex: 0 0 284px;
   width: 284px;
   min-width: 0;
@@ -4174,8 +4177,9 @@ function onErResize() { nextTick(computeErEdges); }
   background: color-mix(in srgb, var(--err, #dc2626) 12%, var(--ad-paper, #fff));
   border-color: color-mix(in srgb, var(--err, #dc2626) 34%, transparent);
 }
-.ad-detail {
-  flex: 1 1 0;
+.arch-detail {
+  display: block;
+  flex: 1 1 0%;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
@@ -4184,12 +4188,12 @@ function onErResize() { nextTick(computeErEdges); }
   font-size: 13.5px;
   background: var(--ad-paper, var(--bg-card));
 }
-.ad-detail-head {
+.arch-detail-head {
   padding-bottom: 12px;
   margin-bottom: 2px;
 }
-.ad-detail-title { font-size: 17px; color: var(--ad-ink, var(--tx-2)); line-height: 1.3; }
-.ad-detail-endpoint {
+.arch-detail-title { font-size: 17px; color: var(--ad-ink, var(--tx-2)); line-height: 1.3; }
+.arch-detail-endpoint {
   margin-top: 6px;
   display: inline-block;
   padding: 3px 9px;
@@ -4200,18 +4204,18 @@ function onErResize() { nextTick(computeErEdges); }
   border: 1px solid var(--ad-line, var(--line-e));
   overflow-wrap: anywhere;
 }
-.ad-field-row {
+.arch-field-row {
   display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px;
   padding: 10px 0; border-top: 1px solid var(--ad-line, var(--line-e)); font-size: 13px; white-space: pre-wrap; align-items: baseline;
   overflow-wrap: anywhere;
 }
-.ad-field-row small { font-size: 12px; color: var(--ad-dim, var(--tx-7)); }
+.arch-field-row small { font-size: 12px; color: var(--ad-dim, var(--tx-7)); }
 .contract-governance {
   margin-top: 14px; padding: 12px 14px; border: 1px solid var(--ad-line, var(--line-e));
   border-radius: 8px; background: var(--ad-wash, var(--bg-inset)); font-size: 12.5px;
 }
-.ad-box { border: 1px solid var(--ad-line, var(--line-e)); border-radius: 10px; padding: 11px 13px; background: var(--ad-wash, var(--bg-inset)); }
-.ad-box-h { font-size: 12px; color: var(--ad-dim, var(--tx-6)); margin-bottom: 6px; font-weight: 600; }
+.arch-box { border: 1px solid var(--ad-line, var(--line-e)); border-radius: 10px; padding: 11px 13px; background: var(--ad-wash, var(--bg-inset)); }
+.arch-box-h { font-size: 12px; color: var(--ad-dim, var(--tx-6)); margin-bottom: 6px; font-weight: 600; }
 .seq-participants { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .seq-part {
   padding: 3px 9px; border: 1px solid var(--ad-line, var(--line-c)); border-radius: 6px;
@@ -4232,12 +4236,12 @@ function onErResize() { nextTick(computeErEdges); }
 .ad-check-row:hover:not(:disabled) { background: var(--ad-wash, var(--bg-inset)); }
 .trace-item { padding: 4px 6px; border-top: 1px dashed var(--ad-line, var(--line-a)); }
 /* 抽屉层级压过画布、菜单与 toast：mask 900，抽屉 901。 */
-.ad-drawer-mask {
+.arch-drawer-mask {
   position: fixed; inset: 0; background: var(--mask, rgba(0, 0, 0, 0.35));
   z-index: 900; display: flex; justify-content: flex-end;
   backdrop-filter: blur(2px);
 }
-.ad-drawer {
+.arch-drawer {
   width: min(560px, 94vw); height: 100%; overflow: auto;
   background: var(--ad-paper, var(--bg-modal, var(--bg-card))); border-left: 1px solid var(--ad-line, var(--line-i, var(--line-c)));
   padding: 20px 22px 36px; box-shadow: -12px 0 32px rgba(19, 35, 58, .16);
@@ -4246,9 +4250,9 @@ function onErResize() { nextTick(computeErEdges); }
 .drawer-section { padding: 12px 0; border-top: 1px solid var(--ad-line, var(--line-e)); }
 .drawer-section h5 { margin: 0 0 6px; font-size: 13px; color: var(--ad-ink, var(--tx-2)); }
 .drawer-section p { margin: 0 0 6px; line-height: 1.65; }
-.ad-fields { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow: auto; }
-.ad-field { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; align-items: start; }
-.ad-field-block { border-top: 1px dashed var(--ad-line, var(--line-a)); padding-top: 8px; }
+.arch-fields { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow: auto; }
+.arch-field { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; align-items: start; }
+.arch-field-block { border-top: 1px dashed var(--ad-line, var(--line-a)); padding-top: 8px; }
 .col-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 3px 0; }
 .col-row .ad-input { width: auto; flex: 1 1 110px; min-width: 0; }
 .ad-select, .ad-input {
@@ -4263,17 +4267,17 @@ function onErResize() { nextTick(computeErEdges); }
   white-space: pre-wrap;
 }
 @media (max-width: 1180px) {
-  .ad-directory { flex: 0 0 232px; width: 232px; }
-  .ad-detail { padding: 16px 18px; }
-  .ad-field-row { grid-template-columns: 118px minmax(0, 1fr); }
+  .arch-directory { flex: 0 0 232px; width: 232px; }
+  .arch-detail { padding: 16px 18px; }
+  .arch-field-row { grid-template-columns: 118px minmax(0, 1fr); }
 }
 @media (max-width: 820px) {
-  .ad-catalog { flex-direction: column; max-height: none; min-height: 0; }
-  .ad-directory { flex: 0 0 auto; width: 100%; max-height: 220px; border-right: 0; border-bottom: 1px solid var(--ad-line, var(--line-e)); }
-  .ad-detail { flex: 1 1 auto; overflow-y: visible; padding: 14px; }
-  .ad-field { grid-template-columns: 1fr; }
-  .ad-field-row { grid-template-columns: 1fr; gap: 3px; }
-  .ad-drawer { width: 100vw; max-width: 100vw; border-left: 0; padding: 14px; }
+  .arch-catalog { flex-direction: column; max-height: none; min-height: 0; }
+  .arch-directory { flex: 0 0 auto; width: 100%; max-height: 220px; border-right: 0; border-bottom: 1px solid var(--ad-line, var(--line-e)); }
+  .arch-detail { flex: 1 1 auto; overflow-y: visible; padding: 14px; }
+  .arch-field { grid-template-columns: 1fr; }
+  .arch-field-row { grid-template-columns: 1fr; gap: 3px; }
+  .arch-drawer { width: 100vw; max-width: 100vw; border-left: 0; padding: 14px; }
   .er-board { overflow-x: auto; }
   .ad-pbc-tabs { gap: 16px; }
 }

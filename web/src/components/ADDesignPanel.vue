@@ -850,12 +850,12 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         <span v-if="source.detail" class="small muted">{{ source.detail }}</span>
       </div>
 
-      <nav class="ad-tabs" role="tablist">
+      <nav class="arch-tabs" role="tablist">
         <button
           v-for="t in TABS"
           :key="t.key"
           type="button"
-          class="ad-tab"
+          class="arch-tab"
           :class="{ on: tab === t.key }"
           role="tab"
           :data-testid="'ad-tab-' + t.key"
@@ -876,7 +876,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           <pre class="ad-pre">{{ sysDiagram.source }}</pre>
         </details>
 
-        <div class="ad-grid" style="margin-top: 8px">
+        <div class="arch-grid" style="margin-top: 8px">
           <div v-for="g in groups" :key="'pbc-' + (g.pbc || {}).id" class="ad-pbc-card" data-testid="ad-system-pbc">
             <div class="row" style="gap: 6px">
               <button type="button" class="btn small" @click="focusPBC((g.pbc || {}).id)">
@@ -921,18 +921,18 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
             {{ (activePBC.pbc || {}).name || (activePBC.pbc || {}).id }} ·
             {{ (activePBC.pbc || {}).responsibility || '未写职责' }}
           </div>
-          <div class="ad-grid">
-            <div class="ad-box">
-              <div class="ad-box-h">服务组件（各自独立节点）</div>
-              <div v-for="c in activePBC.components || []" :key="'c-' + (c.id || c.name)" class="ad-row">
+          <div class="arch-grid">
+            <div class="arch-box">
+              <div class="arch-box-h">服务组件（各自独立节点）</div>
+              <div v-for="c in activePBC.components || []" :key="'c-' + (c.id || c.name)" class="arch-row">
                 <span class="small" style="font-weight: 550">{{ c.name || c.id }}</span>
                 <span class="small muted">{{ c.responsibility || '' }}</span>
                 <button class="btn tiny" :disabled="readonly" @click="openDrawer('component', 'components', c, (activePBC.pbc || {}).id)">编辑</button>
               </div>
               <div v-if="!(activePBC.components || []).length" class="small muted">未登记服务组件</div>
             </div>
-            <div class="ad-box">
-              <div class="ad-box-h">聚合（{{ (activePBC.aggregates || []).length }}）</div>
+            <div class="arch-box">
+              <div class="arch-box-h">聚合（{{ (activePBC.aggregates || []).length }}）</div>
               <div v-for="a in activePBC.aggregates || []" :key="'a-' + a.id" class="ad-sub">
                 <div class="row" style="gap: 6px">
                   <span class="small" style="font-weight: 550">{{ a.name || a.id }}</span>
@@ -965,9 +965,9 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           <div class="ad-sec-h" style="margin-top: 8px">物理 ER（只出本 PBC 的表）</div>
           <div class="small muted" style="margin-bottom: 4px">{{ erGraph.text }}</div>
           <div :ref="hostRef('er')" class="ad-diagram" data-testid="ad-er-diagram" />
-          <div class="ad-box" style="margin-top: 6px">
-            <div class="ad-box-h">表（{{ (activePBC.tables || []).length }}）</div>
-            <div v-for="t in activePBC.tables || []" :key="'t-' + t.id" class="ad-row">
+          <div class="arch-box" style="margin-top: 6px">
+            <div class="arch-box-h">表（{{ (activePBC.tables || []).length }}）</div>
+            <div v-for="t in activePBC.tables || []" :key="'t-' + t.id" class="arch-row">
               <span class="mono small">{{ t.name || t.id }}</span>
               <span class="small muted">
                 列 {{ (t.columns || []).length }} · 索引 {{ (t.indexes || []).length }} · 约束 {{ (t.constraints || []).length }}
@@ -977,10 +977,10 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
             <div v-if="!(activePBC.tables || []).length" class="small muted">未登记物理表（判不了）</div>
           </div>
 
-          <div class="ad-grid" style="margin-top: 6px">
-            <div class="ad-box">
-              <div class="ad-box-h">接口（{{ (activePBC.apis || []).length }}）</div>
-              <div v-for="a in activePBC.apis || []" :key="'pa-' + (a.id || a.path)" class="ad-row">
+          <div class="arch-grid" style="margin-top: 6px">
+            <div class="arch-box">
+              <div class="arch-box-h">接口（{{ (activePBC.apis || []).length }}）</div>
+              <div v-for="a in activePBC.apis || []" :key="'pa-' + (a.id || a.path)" class="arch-row">
                 <span class="tag t-gray mono" style="font-size: 9px">{{ methodText(a.method) }}</span>
                 <span class="mono small">{{ a.path }}</span>
                 <span class="small muted">{{ a.name || '' }}</span>
@@ -988,9 +988,9 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
               </div>
               <div v-if="!(activePBC.apis || []).length" class="small muted">未登记接口</div>
             </div>
-            <div class="ad-box">
-              <div class="ad-box-h">事件（{{ (activePBC.events || []).length }}）</div>
-              <div v-for="e in activePBC.events || []" :key="'pe-' + (e.id || e.topic)" class="ad-row">
+            <div class="arch-box">
+              <div class="arch-box-h">事件（{{ (activePBC.events || []).length }}）</div>
+              <div v-for="e in activePBC.events || []" :key="'pe-' + (e.id || e.topic)" class="arch-row">
                 <span class="tag t-gray" style="font-size: 9px">{{ e.producerPbcId === (activePBC.pbc || {}).id ? '发布' : '订阅' }}</span>
                 <span class="mono small">{{ e.topic }}</span>
                 <button class="btn tiny" :disabled="readonly" @click="openDrawer('event', 'events', e, (activePBC.pbc || {}).id)">编辑</button>
@@ -999,9 +999,9 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
             </div>
           </div>
 
-          <div class="ad-box" style="margin-top: 6px">
-            <div class="ad-box-h">域内时序（{{ (activePBC.sequences || []).length }}）</div>
-            <div v-for="s in activePBC.sequences || []" :key="'ps-' + s.id" class="ad-row">
+          <div class="arch-box" style="margin-top: 6px">
+            <div class="arch-box-h">域内时序（{{ (activePBC.sequences || []).length }}）</div>
+            <div v-for="s in activePBC.sequences || []" :key="'ps-' + s.id" class="arch-row">
               <span class="small" style="font-weight: 550">{{ s.name || s.id }}</span>
               <span class="small muted">{{ (s.messages || []).length }} 条消息</span>
             </div>
@@ -1016,16 +1016,16 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         <div class="ad-sec-h">概念与关系（四色：只有写了 color 才上色）</div>
         <div class="small muted" style="margin-bottom: 4px">{{ conceptGraph.text }}</div>
         <div :ref="hostRef('concept')" class="ad-diagram" data-testid="ad-concept-diagram" />
-        <div class="ad-box" style="margin-top: 6px">
-          <div v-for="c in view.concepts || []" :key="'con-' + (c.id || c.name)" class="ad-row">
+        <div class="arch-box" style="margin-top: 6px">
+          <div v-for="c in view.concepts || []" :key="'con-' + (c.id || c.name)" class="arch-row">
             <span class="small" style="font-weight: 550">{{ c.name || c.id }}</span>
             <span class="tag concept-tone-tag" :class="conceptTone(c.color)" style="font-size: 9px">{{ conceptColorText(c.color) }}</span>
             <span class="small muted">{{ c.definition || '' }}</span>
           </div>
           <div v-if="!(view.concepts || []).length" class="small muted">这一版没有登记概念（判不了）</div>
         </div>
-        <div class="ad-box" style="margin-top: 6px">
-          <div class="ad-box-h">关系（{{ (view.conceptRelations || []).length }}）</div>
+        <div class="arch-box" style="margin-top: 6px">
+          <div class="arch-box-h">关系（{{ (view.conceptRelations || []).length }}）</div>
           <div v-for="r in view.conceptRelations || []" :key="'rel-' + (r.id || r.fromConceptId + r.toConceptId)" class="small">
             {{ conceptNameById.get(r.fromConceptId) || r.fromConceptId }} —{{ parseRelationKind(r).bilingualLabel }}→ {{ conceptNameById.get(r.toConceptId) || r.toConceptId }}
           </div>
@@ -1048,7 +1048,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         </div>
         <div v-if="!apis.known" class="small muted">判不了：这一版没有接口块</div>
         <template v-else>
-          <div v-for="a in apis[apiSide]" :key="'api-' + (a.id || a.path)" class="ad-box">
+          <div v-for="a in apis[apiSide]" :key="'api-' + (a.id || a.path)" class="arch-box">
             <div class="row" style="gap: 6px">
               <span class="tag t-gray mono" style="font-size: 9px">{{ methodText(a.method) }}</span>
               <span class="mono small">{{ a.path }}</span>
@@ -1074,9 +1074,9 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
 
       <!-- 5. 事件 -->
       <section v-else-if="tab === 'event'" class="ad-sec" data-testid="ad-sec-event">
-        <div class="ad-box">
-          <div class="ad-box-h">发布（{{ events.published.length }}）</div>
-          <div v-for="e in events.published" :key="'ep-' + (e.id || e.topic)" class="ad-row">
+        <div class="arch-box">
+          <div class="arch-box-h">发布（{{ events.published.length }}）</div>
+          <div v-for="e in events.published" :key="'ep-' + (e.id || e.topic)" class="arch-row">
             <span class="mono small">{{ e.topic }}</span>
             <span class="small muted">载荷：{{ e.payload || '—' }} · 生产者：{{ e.producerPbcId || '未写' }}</span>
             <span class="small muted">消费者：{{ myth(e.consumers) }}</span>
@@ -1084,9 +1084,9 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
           <div v-if="!events.published.length" class="small muted">没有登记发布事件</div>
         </div>
-        <div class="ad-box" style="margin-top: 6px">
-          <div class="ad-box-h">订阅（{{ events.subscribed.length }}）</div>
-          <div v-for="e in events.subscribed" :key="'es-' + (e.id || e.topic)" class="ad-row">
+        <div class="arch-box" style="margin-top: 6px">
+          <div class="arch-box-h">订阅（{{ events.subscribed.length }}）</div>
+          <div v-for="e in events.subscribed" :key="'es-' + (e.id || e.topic)" class="arch-row">
             <span class="mono small">{{ e.topic }}</span>
             <span class="small muted">载荷：{{ e.payload || '—' }} · 消费者：{{ myth(e.consumers) }}</span>
             <button class="btn tiny" :disabled="readonly" @click="openDrawer('event', 'events', e, e.producerPbcId)">编辑</button>
@@ -1125,7 +1125,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           系统时序是端 → 领域服务跨域的一段；域内时序只画本 PBC 内部的服务与资源。两级分开看，
           参与者重复与否由服务端给出的消息端点决定，页面不重排。
         </div>
-        <div v-if="activeSeq" class="ad-box" style="margin-top: 6px">
+        <div v-if="activeSeq" class="arch-box" style="margin-top: 6px">
           <div v-for="m in activeSeq.messages || []" :key="'msg-' + m.id" class="small">
             {{ m.from }} → {{ m.to }}（{{ m.kind === 'async' ? '异步' : '同步' }}）{{ m.ref ? ' · ' + m.ref : '' }}{{ m.branch ? ' · 分支 ' + m.branch : '' }}
           </div>
@@ -1134,8 +1134,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
 
       <!-- 7. AT -->
       <section v-else-if="tab === 'at'" class="ad-sec" data-testid="ad-sec-at">
-        <div class="ad-box">
-          <div class="ad-box-h">验收场景（{{ (view.at.scenarios || []).length }}）</div>
+        <div class="arch-box">
+          <div class="arch-box-h">验收场景（{{ (view.at.scenarios || []).length }}）</div>
           <div v-for="s in view.at.scenarios || []" :key="'at-' + (s.id || s.name)" class="ad-sub">
             <div class="small" style="font-weight: 550">{{ s.id }} {{ s.name }}</div>
             <div class="small muted">Given：{{ s.given || '—' }}</div>
@@ -1144,9 +1144,9 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
           <div v-if="!(view.at.scenarios || []).length" class="small muted">这一版没有验收场景（判不了）</div>
         </div>
-        <div class="ad-box" style="margin-top: 6px" data-testid="ad-at-risks">
-          <div class="ad-box-h">四类高风险 · {{ risks.text }}</div>
-          <div v-for="r in risks.rows" :key="'risk-' + r.kind" class="ad-row">
+        <div class="arch-box" style="margin-top: 6px" data-testid="ad-at-risks">
+          <div class="arch-box-h">四类高风险 · {{ risks.text }}</div>
+          <div v-for="r in risks.rows" :key="'risk-' + r.kind" class="arch-row">
             <span class="small" style="font-weight: 550">{{ r.label }}</span>
             <span class="tag" :class="r.tone" style="font-size: 9px">{{ r.verdict }}</span>
             <span class="small muted" style="flex: 1">
@@ -1156,9 +1156,9 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
           <div v-if="!risks.known" class="small muted">{{ risks.text }}</div>
         </div>
-        <div class="ad-box" style="margin-top: 6px" data-testid="ad-at-trace">
-          <div class="ad-box-h">追溯表 · {{ trace.text }}</div>
-          <table v-if="trace.known" class="ad-table">
+        <div class="arch-box" style="margin-top: 6px" data-testid="ad-at-trace">
+          <div class="arch-box-h">追溯表 · {{ trace.text }}</div>
+          <table v-if="trace.known" class="arch-table">
             <thead><tr><th>需求</th><th>用例</th><th>验收场景</th><th>聚合 / 表 / 接口</th></tr></thead>
             <tbody>
               <tr v-for="(r, i) in trace.rows" :key="'tr-' + i">
@@ -1180,11 +1180,11 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           {{ decCov.text }}
         </div>
         <!-- 四类覆盖：判不了的写原因，有缺口的列出对象，不替人补。 -->
-        <div class="ad-box" data-testid="ad-decision-coverage">
+        <div class="arch-box" data-testid="ad-decision-coverage">
           <div
             v-for="r in decCov.rows"
             :key="'dec-cov-' + r.kind"
-            class="ad-row"
+            class="arch-row"
             :data-testid="'ad-decision-kind-' + r.kind"
           >
             <span class="tag" :class="r.verdict === '已记录' ? 't-ok' : r.verdict === '判不了' ? 't-gray' : 't-warn'">
@@ -1198,8 +1198,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         </div>
 
         <!-- 变化影响：改了哪些决策、牵动哪些 AT 场景。判不了时显示原因，不给空表。 -->
-        <div class="ad-box" style="margin-top: 8px" data-testid="ad-decision-impact">
-          <div class="ad-box-h">设计变化 → AT 复核</div>
+        <div class="arch-box" style="margin-top: 8px" data-testid="ad-decision-impact">
+          <div class="arch-box-h">设计变化 → AT 复核</div>
           <div class="small muted">{{ decImpact.text }}</div>
           <template v-if="decImpact.known">
             <div v-if="decImpact.changed.length" class="small" style="margin-top: 4px">
@@ -1218,7 +1218,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         <div
           v-for="d in decRows"
           :key="'dec-' + d.id"
-          class="ad-box"
+          class="arch-box"
           style="margin-top: 8px"
           data-testid="ad-decision-item"
         >
@@ -1258,8 +1258,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         </div>
         <template v-else>
           <!-- 横幅：总分 / 结论 / 失效原因。三样都读服务端，页面不重算。 -->
-          <div class="ad-box" :class="evalBanner.known ? '' : 'ad-warn'" data-testid="ad-evaluation-banner">
-            <div class="ad-box-h">
+          <div class="arch-box" :class="evalBanner.known ? '' : 'ad-warn'" data-testid="ad-evaluation-banner">
+            <div class="arch-box-h">
               独立评测
               <span class="tag" :class="evalBanner.tone">{{ evalBanner.state }}</span>
               <span v-if="evalBanner.total != null" class="mono" style="margin-left: 6px" data-testid="ad-evaluation-total">
@@ -1289,12 +1289,12 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
 
           <!-- 八维记分条：score / weight 是服务端算好的，进度条只按这两个数画。 -->
-          <div class="ad-box" style="margin-top: 6px" data-testid="ad-evaluation-dimensions">
-            <div class="ad-box-h">八维得分（{{ evalDims.text }}）</div>
+          <div class="arch-box" style="margin-top: 6px" data-testid="ad-evaluation-dimensions">
+            <div class="arch-box-h">八维得分（{{ evalDims.text }}）</div>
             <div v-if="!evalDims.known" class="small muted">{{ evalDims.text }}</div>
             <div v-for="d in evalDims.rows" :key="'dim-' + d.key" class="ad-eval-dim" :data-testid="'ad-evaluation-dim-' + d.key">
               <span class="small" style="width: 84px">{{ d.label }}</span>
-              <span class="ad-bar"><span class="ad-bar-fill" :class="d.excluded ? 's-gray' : d.score >= d.weight ? 's-ok' : 's-warn'" :style="{ width: (d.ratio * 100).toFixed(1) + '%' }" /></span>
+              <span class="arch-bar"><span class="arch-bar-fill" :class="d.excluded ? 's-gray' : d.score >= d.weight ? 's-ok' : 's-warn'" :style="{ width: (d.ratio * 100).toFixed(1) + '%' }" /></span>
               <span class="mono small" style="width: 92px; text-align: right">
                 {{ d.excluded ? '判不了' : d.score.toFixed(2) + ' / ' + d.weight }}
               </span>
@@ -1303,10 +1303,10 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
 
           <!-- 逐项表：判定、证据、问题对象、扣分与修正结果。 -->
-          <div class="ad-box" style="margin-top: 6px" data-testid="ad-evaluation-items">
-            <div class="ad-box-h">逐项结论（{{ evalRecordRows.text }}）</div>
+          <div class="arch-box" style="margin-top: 6px" data-testid="ad-evaluation-items">
+            <div class="arch-box-h">逐项结论（{{ evalRecordRows.text }}）</div>
             <div v-if="!evalRecordRows.known" class="small muted">{{ evalRecordRows.text }}</div>
-            <table v-else class="ad-table">
+            <table v-else class="arch-table">
               <thead>
                 <tr><th>项</th><th>判定</th><th>判据</th><th>证据</th><th>问题对象</th><th>扣分</th></tr>
               </thead>
@@ -1324,8 +1324,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
 
           <!-- 评审区：只填 review 项。program 项由服务端现跑，不在这里填。 -->
-          <div class="ad-box" style="margin-top: 6px" data-testid="ad-evaluation-review">
-            <div class="ad-box-h">人工评审（{{ evalReview.text }}）</div>
+          <div class="arch-box" style="margin-top: 6px" data-testid="ad-evaluation-review">
+            <div class="arch-box-h">人工评审（{{ evalReview.text }}）</div>
             <div v-if="evalView && !evalView.canReview" class="small muted" data-testid="ad-evaluation-review-blocked">
               {{ evalView.reviewBlocked || '当前会话不能落评测记录' }}
             </div>
@@ -1368,8 +1368,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
 
           <!-- 只读核对清单：条目、模式、证据来源都来自服务端（并入 GET，不另开接口）。 -->
-          <div class="ad-box" style="margin-top: 6px" data-testid="ad-evaluation-checks">
-            <div class="ad-box-h">核对清单（{{ (evalView && evalView.checks ? evalView.checks.length : 0) }} 项，只读）</div>
+          <div class="arch-box" style="margin-top: 6px" data-testid="ad-evaluation-checks">
+            <div class="arch-box-h">核对清单（{{ (evalView && evalView.checks ? evalView.checks.length : 0) }} 项，只读）</div>
             <div v-for="ch in (evalView && evalView.checks) || []" :key="'evc-' + ch.id" class="ad-eval-check">
               <span class="mono small">{{ ch.id }}</span>
               <span class="tag" :class="ch.mode === 'program' ? 't-gray' : 't-warn'" style="font-size: 9px">{{ ch.mode === 'program' ? '程序' : '评审' }}</span>
@@ -1379,8 +1379,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
 
           <!-- 历史记录：只读，重评是再追加一条，不改旧记录。 -->
-          <div v-if="evalView && evalView.history && evalView.history.length > 1" class="ad-box" style="margin-top: 6px" data-testid="ad-evaluation-history">
-            <div class="ad-box-h">评测历史（{{ evalView.history.length }} 条，只追加）</div>
+          <div v-if="evalView && evalView.history && evalView.history.length > 1" class="arch-box" style="margin-top: 6px" data-testid="ad-evaluation-history">
+            <div class="arch-box-h">评测历史（{{ evalView.history.length }} 条，只追加）</div>
             <div v-for="h in evalView.history" :key="'evh-' + h.id" class="ad-issue">
               <span class="mono small">{{ h.id }}</span>
               <span class="tag" :class="h.passed ? 't-ok' : 't-err'" style="font-size: 9px">{{ h.passed ? '通过' : '未通过' }}</span>
@@ -1399,13 +1399,13 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           判不了：{{ roundError }}
         </div>
         <template v-else>
-          <div class="ad-box" data-testid="ad-rounds-cases">
-            <div class="ad-box-h">
+          <div class="arch-box" data-testid="ad-rounds-cases">
+            <div class="arch-box-h">
               评测案例（{{ caseRows.text }}）
               <span class="tag t-gray" style="margin-left: 6px">登记 {{ (roundView && roundView.records ? roundView.records.length : 0) }} 条</span>
             </div>
             <div v-if="!caseRows.known" class="small muted">{{ caseRows.text }}</div>
-            <table v-else class="ad-table">
+            <table v-else class="arch-table">
               <thead>
                 <tr><th>案例</th><th>类别</th><th>版本</th><th>盲测</th><th>封存断言</th><th>已用过</th><th>轮次</th></tr>
               </thead>
@@ -1444,8 +1444,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
 
           <!-- 轮次表：每个案例一张，首轮 / 修正后 / 回归 / 缺陷 / 干预 / 澄清。 -->
-          <div class="ad-box" style="margin-top: 6px" data-testid="ad-rounds-tables">
-            <div class="ad-box-h">轮次表（{{ roundTables.length }} 个案例）</div>
+          <div class="arch-box" style="margin-top: 6px" data-testid="ad-rounds-tables">
+            <div class="arch-box-h">轮次表（{{ roundTables.length }} 个案例）</div>
             <div v-if="!roundTables.length" class="small muted">还没有案例：先登记案例，再按案例落评测记录。</div>
             <div v-for="t in roundTables" :key="'rt-' + t.id" class="ad-issue" :data-testid="'ad-round-' + t.id" style="align-items: flex-start">
               <div style="flex: 1">
@@ -1475,7 +1475,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
                     {{ t.summary.clarificationNote }}
                   </div>
                 </template>
-                <table v-if="t.rows.known" class="ad-table" style="margin-top: 4px">
+                <table v-if="t.rows.known" class="arch-table" style="margin-top: 4px">
                   <thead>
                     <tr><th>轮</th><th>得分</th><th>结论</th><th>盲测</th><th>回归</th><th>缺陷</th><th>阻断</th><th>干预</th></tr>
                   </thead>
@@ -1498,8 +1498,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
 
           <!-- 未登记案例的轮次表：能算，但不当作已登记案例。 -->
-          <div v-if="unregisteredRounds.length" class="ad-box" style="margin-top: 6px" data-testid="ad-rounds-unregistered-tables">
-            <div class="ad-box-h">未登记案例的轮次表（{{ unregisteredRounds.length }} 个）</div>
+          <div v-if="unregisteredRounds.length" class="arch-box" style="margin-top: 6px" data-testid="ad-rounds-unregistered-tables">
+            <div class="arch-box-h">未登记案例的轮次表（{{ unregisteredRounds.length }} 个）</div>
             <div v-for="u in unregisteredRounds" :key="'ur-' + u.id" class="ad-issue">
               <span class="mono small">{{ u.id }}</span>
               <span class="small muted">{{ u.summary.summary }}</span>
@@ -1507,8 +1507,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
 
           <!-- 登记案例：只提交「这份案例是什么」。 -->
-          <div class="ad-box" style="margin-top: 6px" data-testid="ad-rounds-register">
-            <div class="ad-box-h">登记案例</div>
+          <div class="arch-box" style="margin-top: 6px" data-testid="ad-rounds-register">
+            <div class="arch-box-h">登记案例</div>
             <div v-if="roundView && !roundView.canRegister" class="small muted" data-testid="ad-rounds-register-blocked">
               {{ roundView.registerBlocked || '当前会话不能登记案例' }}
             </div>
@@ -1552,8 +1552,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           判不了：{{ tbError }}
         </div>
         <template v-else>
-          <div class="ad-box" :class="tbBanner.known ? '' : 'ad-warn'" data-testid="ad-traceback-banner">
-            <div class="ad-box-h">
+          <div class="arch-box" :class="tbBanner.known ? '' : 'ad-warn'" data-testid="ad-traceback-banner">
+            <div class="arch-box-h">
               构建后反查
               <span class="tag" :class="tbBanner.tone" data-testid="ad-traceback-state">{{ tbBanner.state }}</span>
               <span v-if="tbView && tbView.codeVersion" class="mono small" style="margin-left: 6px">
@@ -1573,8 +1573,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
 
           <!-- 维度：判不了的维度单独标灰并给出原因，不并进「通过」。 -->
-          <div class="ad-box" style="margin-top: 6px" data-testid="ad-traceback-dimensions">
-            <div class="ad-box-h">比对维度（{{ tbDims.text }}）</div>
+          <div class="arch-box" style="margin-top: 6px" data-testid="ad-traceback-dimensions">
+            <div class="arch-box-h">比对维度（{{ tbDims.text }}）</div>
             <div v-if="!tbDims.known" class="small muted">{{ tbDims.text }}</div>
             <div v-for="d in tbDims.rows" :key="'tbd-' + d.key" class="ad-traceback-dim" :data-testid="'ad-traceback-dim-' + d.key">
               <span class="tag" :class="d.tone" style="font-size: 9px">{{ d.statusLabel }}</span>
@@ -1588,8 +1588,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
 
           <!-- 证据矩阵：需求 → 规则 → 聚合 → 接口 / 事件 / 表 → 代码位置 → 运行断言。 -->
-          <div class="ad-box" style="margin-top: 6px" data-testid="ad-traceback-matrix">
-            <div class="ad-box-h">证据矩阵（{{ tbRows.text }}）</div>
+          <div class="arch-box" style="margin-top: 6px" data-testid="ad-traceback-matrix">
+            <div class="arch-box-h">证据矩阵（{{ tbRows.text }}）</div>
             <div v-if="!tbRows.known" class="small muted">{{ tbRows.text }}</div>
             <template v-else>
               <div v-for="g in tbRows.groups" :key="'tbg-' + (g.requirementId || 'orphan')" class="ad-traceback-group" :data-testid="'ad-traceback-group-' + (g.requirementId || 'orphan')">
@@ -1623,8 +1623,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </div>
 
           <!-- 落记录：只填案例与备注；矩阵与结论由服务端重算。 -->
-          <div class="ad-box" style="margin-top: 6px" data-testid="ad-traceback-record">
-            <div class="ad-box-h">落一条反查记录</div>
+          <div class="arch-box" style="margin-top: 6px" data-testid="ad-traceback-record">
+            <div class="arch-box-h">落一条反查记录</div>
             <div v-if="tbView && !tbView.canRecord" class="small muted" data-testid="ad-traceback-record-blocked">
               {{ tbView.recordBlocked || '当前会话不能落反查记录' }}
             </div>
@@ -1654,8 +1654,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         </div>
         <div v-if="!gates.known" class="small muted">{{ gates.text }}</div>
         <template v-else>
-          <div class="ad-box" data-testid="ad-check-blocking">
-            <div class="ad-box-h">阻断 {{ gates.blocking.length }}（在前）</div>
+          <div class="arch-box" data-testid="ad-check-blocking">
+            <div class="arch-box-h">阻断 {{ gates.blocking.length }}（在前）</div>
             <div v-for="(i, n) in gates.blocking" :key="'bk-' + n" class="ad-issue">
               <span class="tag t-err" style="font-size: 9px">{{ severityText(i.severity) }}</span>
               <span class="mono small">{{ i.path }}</span>
@@ -1664,8 +1664,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
             </div>
             <div v-if="!gates.blocking.length" class="small muted">没有阻断</div>
           </div>
-          <div class="ad-box" style="margin-top: 6px" data-testid="ad-check-warnings">
-            <div class="ad-box-h">提示 {{ gates.warnings.length }}（在后）</div>
+          <div class="arch-box" style="margin-top: 6px" data-testid="ad-check-warnings">
+            <div class="arch-box-h">提示 {{ gates.warnings.length }}（在后）</div>
             <div v-for="(i, n) in gates.warnings" :key="'wn-' + n" class="ad-issue">
               <span class="tag t-warn" style="font-size: 9px">{{ severityText(i.severity) }}</span>
               <span class="mono small">{{ i.path }}</span>
@@ -1683,8 +1683,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
 
       <!-- 11. 分阶段设计 / 授权 -->
       <section v-else-if="tab === 'design'" class="ad-sec" data-testid="ad-sec-design">
-        <div class="ad-box" data-testid="ad-authorization">
-          <div class="ad-box-h">授权 · <span class="tag" :class="authInfo.tone">{{ authInfo.state }}</span></div>
+        <div class="arch-box" data-testid="ad-authorization">
+          <div class="arch-box-h">授权 · <span class="tag" :class="authInfo.tone">{{ authInfo.state }}</span></div>
           <div class="small muted">{{ authInfo.detail }}</div>
           <div class="row wrap" style="gap: 6px; margin-top: 6px">
             <button class="btn small primary" :disabled="busy || readonly || !actions.canAuthorize" @click="authorize">
@@ -1714,8 +1714,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           <div v-if="actions.reason && Object.keys(actions.reason).length" class="small muted" style="margin-top: 4px">
             <div v-for="(why, key) in actions.reason" :key="'why-' + key">{{ key }}：{{ why }}</div>
           </div>
-          <div class="ad-box-h" style="margin-top: 8px">授权历史（{{ grants.length }}）</div>
-          <div v-for="g in grants" :key="'grant-' + g.grantId" class="ad-row">
+          <div class="arch-box-h" style="margin-top: 8px">授权历史（{{ grants.length }}）</div>
+          <div v-for="g in grants" :key="'grant-' + g.grantId" class="arch-row">
             <span class="mono small">{{ g.grantId }}</span>
             <span class="small muted">AD {{ g.adVersion }} · {{ g.by }} · {{ g.at }}</span>
             <span class="tag" :class="g.revoked ? 't-err' : g.superseded ? 't-gray' : 't-ok'" style="font-size: 9px">{{ g.state }}</span>
@@ -1725,8 +1725,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           <div v-if="!grants.length" class="small muted">还没有授权历史</div>
         </div>
 
-        <div class="ad-box" style="margin-top: 8px" data-testid="ad-design-runs">
-          <div class="ad-box-h">系统架构师（分阶段设计 A–F）</div>
+        <div class="arch-box" style="margin-top: 8px" data-testid="ad-design-runs">
+          <div class="arch-box-h">系统架构师（分阶段设计 A–F）</div>
           <div class="row wrap" style="gap: 6px">
             <select v-model="brdPick" class="ad-select">
               <option value="">当前 BRD{{ brdVersion ? '（' + brdVersion + '）' : '' }}</option>
@@ -1774,12 +1774,12 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           </template>
         </div>
 
-        <div class="ad-box" style="margin-top: 8px" data-testid="ad-design-diff">
-          <div class="ad-box-h">阶段差异预览 · {{ diffView.text }}</div>
+        <div class="arch-box" style="margin-top: 8px" data-testid="ad-design-diff">
+          <div class="arch-box-h">阶段差异预览 · {{ diffView.text }}</div>
           <div v-if="diffError" class="small" style="color: var(--warn-2)">{{ diffError }}</div>
           <div v-else-if="!diff" class="small muted">点「看差异」读这次运行两个阶段之间的字段变化</div>
           <template v-else-if="diffView.known">
-            <div v-for="(r, n) in diffView.rows" :key="'diff-' + n" class="ad-row" :style="{ paddingLeft: 6 + r.depth * 14 + 'px' }">
+            <div v-for="(r, n) in diffView.rows" :key="'diff-' + n" class="arch-row" :style="{ paddingLeft: 6 + r.depth * 14 + 'px' }">
               <span class="tag" :class="r.kind === 'added' ? 't-ok' : r.kind === 'removed' ? 't-err' : 't-warn'" style="font-size: 9px">{{ r.kind }}</span>
               <span class="mono small">{{ r.path }}</span>
               <span class="small muted">{{ r.changes.map((c) => c.field + '：' + (c.before || '—') + ' → ' + (c.after || '—')).join('；') }}</span>
@@ -1796,8 +1796,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
     </template>
 
     <!-- 编辑抽屉：盖过图与卡片（z-index 高于卡片与图），Esc 关闭。 -->
-    <div v-if="drawer" class="ad-drawer-mask" data-testid="ad-drawer" @click.self="closeDrawer">
-      <div class="ad-drawer" role="dialog" aria-modal="true">
+    <div v-if="drawer" class="arch-drawer-mask" data-testid="ad-drawer" @click.self="closeDrawer">
+      <div class="arch-drawer" role="dialog" aria-modal="true">
         <div class="row" style="gap: 8px; margin-bottom: 8px">
           <h4 style="margin: 0; font-size: 12.5px">
             编辑 {{ drawer.kind }} {{ drawer.id || '（新增）' }}
@@ -1806,8 +1806,8 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
           <button class="btn tiny" @click="closeDrawer" data-testid="ad-drawer-close">关闭 ×</button>
         </div>
         <div v-if="drawerError" class="small" style="color: var(--err-2); margin-bottom: 6px">{{ drawerError }}</div>
-        <div class="ad-fields">
-          <label v-for="(val, key) in drawer.body" :key="'f-' + key" class="ad-field">
+        <div class="arch-fields">
+          <label v-for="(val, key) in drawer.body" :key="'f-' + key" class="arch-field">
             <span class="small muted">{{ key }}</span>
             <input v-if="typeof val === 'string'" v-model="drawer.body[key]" class="ad-input" />
             <input v-else-if="typeof val === 'number'" v-model.number="drawer.body[key]" class="ad-input" type="number" />
@@ -1829,7 +1829,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
 
 <style scoped>
 /* AD 设计视图（Gitee #IL48ZS P8）：只用 app.css 的 token，明暗都由 token 负责。 */
-.ad-tabs {
+.arch-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 22px;
@@ -1840,7 +1840,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
   border-bottom: 1px solid var(--ad-line, var(--line-a));
   margin-bottom: 10px;
 }
-.ad-tab {
+.arch-tab {
   border: 0;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
@@ -1851,7 +1851,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
   border-radius: 0;
   cursor: pointer;
 }
-.ad-tab.on {
+.arch-tab.on {
   background: transparent;
   color: var(--ad-accent, #c45120);
   border-bottom-color: var(--ad-accent, #c45120);
@@ -1867,19 +1867,19 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
   font-weight: 600;
   margin-bottom: 4px;
 }
-.ad-grid {
+.arch-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 8px;
 }
-.ad-box {
+.arch-box {
   border: 1px solid var(--ad-line, var(--line-e));
   border-radius: 9px;
   padding: 10px 12px;
   background: var(--ad-wash, var(--bg-inset));
   min-width: 0;
 }
-.ad-box-h {
+.arch-box-h {
   font-size: 11px;
   color: var(--tx-6);
   margin-bottom: 4px;
@@ -1892,7 +1892,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
   background: var(--ad-paper, var(--bg-card));
   box-shadow: var(--ad-shadow-sm, none);
 }
-.ad-row {
+.arch-row {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1940,19 +1940,19 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
   font-size: 11.5px;
   color: var(--warn-2);
 }
-.ad-table {
+.arch-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 11.5px;
 }
-.ad-table th,
-.ad-table td {
+.arch-table th,
+.arch-table td {
   border-bottom: 1px solid var(--line-e);
   padding: 4px 6px;
   text-align: left;
   vertical-align: top;
 }
-.ad-table th {
+.arch-table th {
   color: var(--tx-7);
   font-weight: 600;
 }
@@ -1983,7 +1983,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
   gap: 6px;
   padding: 3px 0;
 }
-.ad-bar {
+.arch-bar {
   flex: 1;
   height: 8px;
   border-radius: 4px;
@@ -1991,15 +1991,15 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
   border: 1px solid var(--line-e);
   overflow: hidden;
 }
-.ad-bar-fill {
+.arch-bar-fill {
   display: block;
   height: 100%;
   background: var(--warn-2);
 }
-.ad-bar-fill.s-ok {
+.arch-bar-fill.s-ok {
   background: var(--ok-2, var(--line-ok3));
 }
-.ad-bar-fill.s-gray {
+.arch-bar-fill.s-gray {
   background: var(--tx-7);
 }
 .ad-eval-row {
@@ -2064,14 +2064,14 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
   min-height: 60px;
   font-family: "SF Mono", Menlo, monospace;
 }
-.ad-fields {
+.arch-fields {
   display: flex;
   flex-direction: column;
   gap: 6px;
   max-height: 52vh;
   overflow: auto;
 }
-.ad-field {
+.arch-field {
   display: grid;
   grid-template-columns: 120px 1fr;
   gap: 8px;
@@ -2079,7 +2079,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
 }
 /* 抽屉必须盖得住图与卡片：mask 110 高于 modal(60) 与 toast(80) 之外的一切；
    抽屉本体在 mask 之上。 */
-.ad-drawer-mask {
+.arch-drawer-mask {
   position: fixed;
   inset: 0;
   background: var(--mask);
@@ -2088,7 +2088,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
   justify-content: flex-end;
   backdrop-filter: blur(2px);
 }
-.ad-drawer {
+.arch-drawer {
   width: min(520px, 92vw);
   height: 100%;
   overflow: auto;

@@ -3,7 +3,8 @@
 // 1. 默认收起全局右栏（S.rpOpen = false）下，南北向接口、东西向接口、事件清单点击任意条目即时更新页内详情；
 // 2. 默认选中首条、点击切换高亮态（.on / aria-current）、点击后详情容器 scrollTop 归零；
 // 3. 目录筛选、未标方向接口/事件可点击、eventSpecs 投递策略与 traceLinks 关联追溯真实展示；
-// 4. 样式不变量：.ad-catalog 视口限高 + .ad-directory / .ad-detail 独立滚动，防止长列表右侧大片空白。
+// 4. 样式不变量：.arch-catalog 视口限高 + .arch-directory / .arch-detail 独立滚动，防止长列表右侧大片空白；
+// 5. EasyList 广告拦截防碰撞门禁（#IL6X80）：严禁在模板与样式中使用 .ad-detail / .ad-field / .ad-bar / .ad-grid / .ad-row / .ad-table / .ad-tabs 等命中全局隐藏规则的类名。
 // 运行：node --test web/test/adApiClickDetail.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,6 +23,14 @@ import * as adWorkbench from '../src/adWorkbench.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pbcAdPanelSource = fs.readFileSync(
   path.resolve(__dirname, '../src/components/PBCADPanel.vue'),
+  'utf8',
+);
+const adDesignPanelSource = fs.readFileSync(
+  path.resolve(__dirname, '../src/components/ADDesignPanel.vue'),
+  'utf8',
+);
+const appCssSource = fs.readFileSync(
+  path.resolve(__dirname, '../src/styles/app.css'),
   'utf8',
 );
 
@@ -373,11 +382,39 @@ function buildDeviceDomainAdDesign() {
   };
 }
 
-test('PBCADPanel 样式保证主从分栏双栏独立滚动与窄屏限高，杜绝长列表右侧大片空白', () => {
-  assert.match(pbcAdPanelSource, /\.ad-catalog\s*\{[\s\S]*?display:\s*flex;[\s\S]*?max-height:\s*clamp\(/);
-  assert.match(pbcAdPanelSource, /\.ad-directory\s*\{[\s\S]*?min-height:\s*0;[\s\S]*?overflow-y:\s*auto;/);
-  assert.match(pbcAdPanelSource, /\.ad-detail\s*\{[\s\S]*?min-height:\s*0;[\s\S]*?overflow-y:\s*auto;/);
-  assert.match(pbcAdPanelSource, /@media\s*\(max-width:\s*820px\)[\s\S]*?\.ad-directory\s*\{[\s\S]*?max-height:\s*220px;/);
+test('PBCADPanel 样式保证主从分栏双栏独立滚动与窄屏限高，并杜绝 EasyList 广告拦截类名碰撞 (#IL6X80)', () => {
+  assert.match(pbcAdPanelSource, /\.arch-catalog\s*\{[\s\S]*?display:\s*flex;[\s\S]*?max-height:\s*clamp\(/);
+  assert.match(pbcAdPanelSource, /\.arch-directory\s*\{[\s\S]*?min-height:\s*0;[\s\S]*?overflow-y:\s*auto;/);
+  assert.match(pbcAdPanelSource, /\.arch-detail\s*\{[\s\S]*?min-height:\s*0;[\s\S]*?overflow-y:\s*auto;/);
+  assert.match(pbcAdPanelSource, /@media\s*\(max-width:\s*820px\)[\s\S]*?\.arch-directory\s*\{[\s\S]*?max-height:\s*220px;/);
+
+  // EasyList easylist_general_hide.txt 精确命中的全局元素隐藏类名门禁（##.<class> -> display:none !important）
+  const forbiddenEasyListClasses = [
+    'ad-detail',
+    'ad-field',
+    'ad-bar',
+    'ad-grid',
+    'ad-row',
+    'ad-table',
+    'ad-tabs',
+    'ad-box',
+    'ad-drawer',
+  ];
+  for (const [name, src] of [
+    ['PBCADPanel.vue', pbcAdPanelSource],
+    ['ADDesignPanel.vue', adDesignPanelSource],
+    ['app.css', appCssSource],
+  ]) {
+    const noComments = src
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/<!--[\s\S]*?-->/g, '');
+    for (const cls of forbiddenEasyListClasses) {
+      const classAttrRe = new RegExp(`class="[^"]*\\b${cls}\\b`);
+      const cssSelRe = new RegExp(`\\.${cls}(?![A-Za-z0-9_-])`);
+      assert.doesNotMatch(noComments, classAttrRe, `${name} 模板禁止使用命中 EasyList 隐藏规则的 class="${cls}"`);
+      assert.doesNotMatch(noComments, cssSelRe, `${name} 样式禁止使用命中 EasyList 隐藏规则的选择器 .${cls}`);
+    }
+  }
 });
 
 test('adWorkbench 纯函数：apiDetailRows/eventDetailRows/apiTrace/filterCatalogItems 覆盖规格、追溯与容错', () => {
@@ -687,6 +724,154 @@ test('三态互斥：hasUnitAD=true 且 ad-design 加载中仅展示骨架屏，
     assert.doesNotMatch(stage2Text, /非职责边界：/);
 
     assert.deepEqual(capturedErrors, [], `三态切换不得有未捕获异常：${capturedErrors.map((e) => e.message).join('; ')}`);
+  } finally {
+    app.unmount();
+  }
+});
+
+// 基于测试环境 p0f03/pbc-52e84a0f（物联接入域）与 p0f03/pbc-77a790af（设备与运行域）只读采集的真实结构样本
+function buildP0f03Sample(unitKey) {
+  if (unitKey === 'pbc-52e84a0f') {
+    const nsApis = [
+      { id: 'API-001', name: '注册设备', method: 'POST', path: '/api/iot/devices', direction: 'north_south', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['ACT-001'], request: '设备标识、名称、类型、协议、接入地址、采集周期、认证方式、功能位置KKS', response: '设备ID、状态已注册-未认证、密钥一次性返回', errors: [{ code: 'E_DEVICE_DUPLICATE', meaning: '设备标识在租户内已存在' }] },
+      { id: 'API-002', name: '查询接入台账', method: 'GET', path: '/api/iot/devices', direction: 'north_south', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['ACT-001'], request: '分页、关键字', response: '设备接入台账列表' },
+      { id: 'API-003', name: '批量补关联业务设备', method: 'POST', path: '/api/iot/devices/batch-link', direction: 'north_south', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['ACT-001'], request: '映射清单', response: '补关联结果' },
+      { id: 'API-004', name: '重置设备密钥', method: 'POST', path: '/api/iot/devices/{deviceId}/secret/reset', direction: 'north_south', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['ACT-001'], request: '设备ID', response: '新密钥' },
+      { id: 'API-005', name: '停用设备', method: 'POST', path: '/api/iot/devices/{deviceId}/disable', direction: 'north_south', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['ACT-001'], request: '设备ID、停用原因', response: '设备状态停用' },
+      { id: 'API-006', name: '下线设备', method: 'POST', path: '/api/iot/devices/{deviceId}/offline', direction: 'north_south', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['ACT-001'], request: '设备ID', response: '下线结果' },
+      { id: 'API-007', name: '查询认证失败记录', method: 'GET', path: '/api/iot/devices/auth-failures', direction: 'north_south', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['ACT-001'], request: '时间范围', response: '失败记录列表' },
+    ];
+    const ewApis = [
+      { id: 'API-031', name: '设备数据上报', method: 'POST', path: '/api/iot/ingest/telemetry', direction: 'east_west', providerPbcId: 'PBC-001', providerComponentId: 'CMP-001', consumers: ['ACT-016'], request: '设备标识、测点数据、质量码、时间戳', response: '写入结果' },
+    ];
+    const pubEvents = [
+      { id: 'EVT-001', name: '设备已注册', topic: 'iot.device.registered', direction: 'pub', producerPbcId: 'PBC-001', producerComponentId: 'CMP-001', consumers: ['PBC-002'], payload: '设备ID、设备标识、功能位置KKS、协议、注册时间' },
+    ];
+    return {
+      unit: 'pbc-52e84a0f',
+      version: '1.0.4',
+      stageScope: 'pbc_detail',
+      pbcGroups: [{ pbc: { id: 'PBC-001', name: '物联接入域' }, components: [{ id: 'CMP-001', name: 'iot-ingest-service' }], aggregates: [], tables: [], apis: [...nsApis, ...ewApis], events: pubEvents, sequences: [] }],
+      apis: { northSouth: nsApis, eastWest: ewApis, unlabeled: [] },
+      events: { published: pubEvents, subscribed: [], unlabeled: [] },
+      apiSpecs: [],
+      eventSpecs: [],
+      traceLinks: [],
+      unowned: { datastores: [], middleware: [] },
+      sequences: { system: [], pbc: [] },
+      coverage: { missing: [] },
+      validation: { issues: [] },
+      authorization: { authorized: false },
+      grants: [],
+      actions: { canAuthorize: true, canRevokeAuthorization: false, canRollback: false },
+      project: { actorNames: { 'ACT-001': '园区管理员', 'ACT-016': '园区边缘网关' }, pbcNames: { 'PBC-001': '物联接入域', 'PBC-002': '设备与运行域' }, subscriptions: [], eventFlows: [] },
+    };
+  }
+  const nsApis = [
+    { id: 'API-001', name: '查询设备台账列表', method: 'GET', path: '/api/asset/list', direction: 'north_south', providerPbcId: 'PBC-002', providerComponentId: 'CMP-001', consumers: ['ACT-001', 'ACT-011'], request: '分页、筛选、关键字', response: '设备台账12列分页数据', errors: [{ code: 'E_FORBIDDEN', meaning: '无数据权限' }] },
+    { id: 'API-002', name: '新增设备', method: 'POST', path: '/api/asset', direction: 'north_south', providerPbcId: 'PBC-002', providerComponentId: 'CMP-001', consumers: ['ACT-001'], request: '设备台账字段', response: '资产编码' },
+    { id: 'API-003', name: '编辑设备', method: 'PUT', path: '/api/asset/{assetCode}', direction: 'north_south', providerPbcId: 'PBC-002', providerComponentId: 'CMP-001', consumers: ['ACT-001'], request: '变更字段', response: '更新结果' },
+    { id: 'API-004', name: '查询设备详情', method: 'GET', path: '/api/asset/{assetCode}', direction: 'north_south', providerPbcId: 'PBC-002', providerComponentId: 'CMP-001', consumers: ['ACT-001'], request: 'assetCode', response: '台账详情' },
+    { id: 'API-005', name: '发起设备调拨', method: 'POST', path: '/api/asset/{assetCode}/transfer', direction: 'north_south', providerPbcId: 'PBC-002', providerComponentId: 'CMP-001', consumers: ['ACT-001'], request: '调出/调入部门、位置节点、生效日期、原因', response: '调拨单号与审批状态', errors: [{ code: 'E_ASSET_IN_TRANSFER', meaning: '设备已有在途调拨流程' }] },
+    { id: 'API-006', name: '发起设备报废', method: 'POST', path: '/api/asset/{assetCode}/scrap', direction: 'north_south', providerPbcId: 'PBC-002', providerComponentId: 'CMP-001', consumers: ['ACT-001'], request: '报废原因', response: '报废单号' },
+    { id: 'API-007', name: '批量导入设备', method: 'POST', path: '/api/asset/import', direction: 'north_south', providerPbcId: 'PBC-002', providerComponentId: 'CMP-001', consumers: ['ACT-001'], request: 'Excel 模板', response: '导入汇总' },
+  ];
+  const pubEvents = [
+    { id: 'EVT-001', name: '设备主数据变更事件', topic: 'asset.changed', direction: 'pub', producerPbcId: 'PBC-002', producerComponentId: 'CMP-001', payload: '设备编码、变更类型、变更原因、操作人' },
+  ];
+  return {
+    unit: 'pbc-77a790af',
+    version: '1.0.1',
+    stageScope: 'pbc_detail',
+    pbcGroups: [{ pbc: { id: 'PBC-002', name: '设备与运行域' }, components: [{ id: 'CMP-001', name: '设备台账服务' }], aggregates: [], tables: [], apis: nsApis, events: pubEvents, sequences: [] }],
+    apis: { northSouth: nsApis, eastWest: [], unlabeled: [] },
+    events: { published: pubEvents, subscribed: [], unlabeled: [] },
+    apiSpecs: [],
+    eventSpecs: [],
+    traceLinks: [],
+    unowned: { datastores: [], middleware: [] },
+    sequences: { system: [], pbc: [] },
+    coverage: { missing: [] },
+    validation: { issues: [] },
+    authorization: { authorized: false },
+    grants: [],
+    actions: { canAuthorize: true, canRevokeAuthorization: false, canRollback: false },
+    project: { actorNames: { 'ACT-001': '园区管理员', 'ACT-011': '数字化专员' }, pbcNames: { 'PBC-002': '设备与运行域' }, subscriptions: [], eventFlows: [] },
+  };
+}
+
+test('测试环境 p0f03 真实数据样本（物联接入域 & 设备与运行域）：详情节点改用 arch-detail 避免 EasyList 隐藏且内容完整 (#IL6X80)', async () => {
+  const host = createMemoryHost();
+  const capturedErrors = [];
+  const stubComp = Vue.defineComponent({ render: () => Vue.h('div', { class: 'stub' }) });
+  const activeUnit = Vue.ref('pbc-52e84a0f');
+  const storeState = Vue.reactive({
+    projId: 'p0f03',
+    pbcId: 'pbc-52e84a0f',
+    role: 'BA',
+    rpOpen: false,
+    tick: 0,
+    stateStatus: 'ready',
+    state: { pbc: 'pbc-52e84a0f', versions: { ad: [{ v: '1.0.4' }] } },
+  });
+
+  const PBCADPanel = compileSFC('PBCADPanel.vue', pbcAdPanelSource, {
+    '../store.js': { S: storeState, refresh: async () => {}, refreshUnit: async () => {}, toast: () => {} },
+    '../api.js': { api: { adDesign: async (u) => buildP0f03Sample(u) } },
+    '../icons.js': { icon },
+    './ADSequenceDiagram.vue': { default: stubComp },
+    './PBCArchGraph.vue': { default: stubComp },
+    '../adSequence.js': adSequence,
+    '../adErRouter.js': adErRouter,
+    '../adDesign.js': adDesign,
+    '../adDomainFlow.js': adDomainFlow,
+    '../adWorkbench.js': adWorkbench,
+  });
+
+  const app = host.renderer.createApp(Vue.defineComponent({
+    setup() {
+      return () => Vue.h(PBCADPanel, { unit: activeUnit.value, project: 'p0f03', readonly: false });
+    },
+  }));
+  app.config.errorHandler = (err) => capturedErrors.push(err);
+
+  try {
+    app.mount(host.root);
+    await flushPromises();
+
+    // 图 1：物联接入域 -> 南北向接口 -> 筛选框存在 + 点击第 5 条 POST 停用设备
+    host.findByTestId(host.root, 'ad-pbc-tab-api-ns').listeners.click();
+    await flushPromises();
+    assert.ok(host.findByTestId(host.root, 'ad-api-search'), '超过 6 条南北向接口应显示筛选框');
+    const nsItems = host.findAllByTestId(host.root, 'ad-api-item');
+    assert.equal(nsItems.length, 7);
+    nsItems[4].listeners.click();
+    await flushPromises();
+    const detail1 = host.findByTestId(host.root, 'ad-api-detail');
+    assert.ok(detail1, '图 1 详情容器必须渲染');
+    assert.equal(host.hasClass(detail1, 'arch-detail'), true, '详情容器必须使用 arch-detail 而非 ad-detail');
+    assert.equal(host.hasClass(detail1, 'ad-detail'), false, '详情容器严禁带有 ad-detail 类名');
+    assert.match(host.textOf(detail1), /停用设备/);
+    assert.match(host.textOf(detail1), /POST \/api\/iot\/devices\/\{deviceId\}\/disable/);
+
+    // 图 2 & 图 3：切换到设备与运行域（pbc-77a790af）
+    storeState.pbcId = 'pbc-77a790af';
+    storeState.state = { pbc: 'pbc-77a790af', versions: { ad: [{ v: '1.0.1' }] } };
+    activeUnit.value = 'pbc-77a790af';
+    await flushPromises();
+    const detail2 = host.findByTestId(host.root, 'ad-api-detail');
+    assert.ok(detail2 && host.hasClass(detail2, 'arch-detail') && !host.hasClass(detail2, 'ad-detail'));
+    assert.match(host.textOf(detail2), /查询设备台账列表/);
+    assert.match(host.textOf(detail2), /GET \/api\/asset\/list/);
+
+    host.findByTestId(host.root, 'ad-pbc-tab-event').listeners.click();
+    await flushPromises();
+    const detail3 = host.findByTestId(host.root, 'ad-event-detail');
+    assert.ok(detail3 && host.hasClass(detail3, 'arch-detail') && !host.hasClass(detail3, 'ad-detail'));
+    assert.match(host.textOf(detail3), /设备主数据变更事件/);
+    assert.match(host.textOf(detail3), /asset\.changed/);
+
+    assert.deepEqual(capturedErrors, []);
   } finally {
     app.unmount();
   }
