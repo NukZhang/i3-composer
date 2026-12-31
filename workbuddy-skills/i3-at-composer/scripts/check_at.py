@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""本地离线兜底 AT 体检脚本：镜像锦程 domain.ChecksFromAT / AnalyzeATTemplate 规则。"""
+"""本地离线兜底 AT 体检脚本：镜像 Ginloop domain.ChecksFromAT / AnalyzeATTemplate 规则。"""
 import argparse
 import json
 import pathlib

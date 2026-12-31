@@ -1,4 +1,4 @@
-# 锦程 BRD 解析器陷阱与 1.1.1 门禁修复速查
+# Ginloop BRD 解析器陷阱与 1.1.1 门禁修复速查
 
 本文提炼自 `internal/domain/brd_markdown.go`、`internal/domain/brd_facts.go`、`internal/domain/brd_template.go` 与 `pbc-ddd-architect` 1.1.1 规范，用于在起草与修订阶段精准清零全部诊断问题与下游阻断风险。
 

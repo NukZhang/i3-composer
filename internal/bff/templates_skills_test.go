@@ -279,7 +279,7 @@ func TestMCPQuickstartEndpoint(t *testing.T) {
 		if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
 			t.Fatalf("GET %s Cache-Control 应为 no-cache，实得 %q", path, cc)
 		}
-		wantCD := `attachment; filename="jincheng-workbuddy-quickstart.md"`
+		wantCD := `attachment; filename="ginloop-workbuddy-quickstart.md"`
 		if cd := rec.Header().Get("Content-Disposition"); cd != wantCD {
 			t.Fatalf("GET %s Content-Disposition 应为 %q，实得 %q", path, wantCD, cd)
 		}
@@ -290,7 +290,7 @@ func TestMCPQuickstartEndpoint(t *testing.T) {
 
 	// 3. 核查关键章节、口径一致性及防原始语法/占位泄露。
 	mustContain := []string{
-		"# WorkBuddy × 锦程（i3 Composer）快速开始指南",
+		"# WorkBuddy × Ginloop 快速开始指南",
 		"## 一、先看懂整体协作流程",
 		"## 二、3 分钟一次性配置",
 		"http://127.0.0.1:8080/mcp",
@@ -309,7 +309,7 @@ func TestMCPQuickstartEndpoint(t *testing.T) {
 		"## 四、实战对话例子（直接照着说）",
 		"### 例子 1：",
 		"### 例子 6：",
-		"## 五、推送完成后在锦程页面做什么？",
+		"## 五、推送完成后在 Ginloop 页面做什么？",
 		"## 六、常见问题排查（FAQ）",
 	}
 	for _, sub := range mustContain {

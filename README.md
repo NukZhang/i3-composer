@@ -1,10 +1,10 @@
-# 锦程（智能应用工厂）
+# Ginloop（原 i3 / 锦程 · 智能应用工厂）
 
 **让 AI 交付物上得去、回得来、有人签字。**
 
 一份 BRD → 拆成若干交付单元（PBC / Agent）→ 每个单元走完「方案 · 原型 · 构建 · 验证」并打 tag → 项目级发布编排按批次上环境、按批次回滚。整个过程写在一条只追加、可回放的事实账本里。
 
-> 产品名是「锦程」，对外说法「智能应用工厂」；仓库与代码标识沿用 `i3-composer`（Go 模块 `github.com/zhangkun/i3-composer`、二进制 `cmd/i3-composer`）。两套名字的关系与后续迁移见 [ADR-0001](docs/adr/0001-product-name-jincheng.md)，术语见[术语表](docs/glossary.md)。
+> 产品名是 **Ginloop**（原 i3 / 锦程），对外说法「智能应用工厂」；仓库与代码标识保持向后兼容，沿用 `tombegin/i3-composer`（Go 模块 `github.com/zhangkun/i3-composer`、二进制 `cmd/i3-composer`）。命名沿革见 [ADR-0001](docs/adr/0001-product-name-jincheng.md)，术语见[术语表](docs/glossary.md)。
 
 `Go` · `Dapr` · `Redis` · `Vue 3.5` · `Vite 6` · [五套自动化验收](docs/selftest-v32/自测报告.md#可复核的基线复跑) · [MIT](./LICENSE)
 
@@ -35,7 +35,7 @@
 - **回不到上一个好版本** —— 只能整段重发，或者干脆回一半。
 - **找不到签字的人** —— 谁批的、依据是什么，没有记录。
 
-锦程把这三件事当作产品本身：**交付单元**是基本单位，**tag** 是整体凭据，**批次**是发布与回滚的单位，**事实账本**是唯一权威。
+Ginloop 把这三件事当作产品本身：**交付单元**是基本单位，**tag** 是整体凭据，**批次**是发布与回滚的单位，**事实账本**是唯一权威。
 
 ---
 
@@ -279,13 +279,14 @@ docs/                     术语表、ADR、白皮书、执行说明、前端接
 |---|---|
 | [i3-pbc V5 代码模板 Skill 套件研发使用手册](docs/I3_PBC_V5_GUIDE.md) | 覆盖 `.agents/skills/i3-pbc*` 8 个 Skill 目录结构、生成工程完整结构、从零建项、多 Story 增量开发、ArchUnit 守卫与跨层验收 |
 | [PBC V4 新建项目操作手册](docs/pbc-v4/README.md) | V4 历史版本入口：技能安装、生成工程、Spec Kit 增量开发、联调与验收（新项目推荐阅读上方 V5 研发手册） |
-| [术语表](docs/glossary.md) | 锦程、智能应用工厂、交付单元、Agent、蓝图（Blueprint）、Backlog、Verify 等词的口径与代码对应物 |
-| [ADR-0001 产品命名](docs/adr/0001-product-name-jincheng.md) | 为什么叫「锦程」、对标 ServiceNow 的边界、代码标识为什么暂不改 |
+| [术语表](docs/glossary.md) | Ginloop（原锦程）、智能应用工厂、交付单元、Agent、蓝图（Blueprint）、Backlog、Verify 等词的口径与代码对应物 |
+| [ADR-0001 产品命名](docs/adr/0001-product-name-jincheng.md) | 历史命名决策记录、对标 ServiceNow 的边界、代码标识为什么保持不变 |
 | [白皮书](docs/whitepaper.md) | 为什么做、怎么建模、架构、边界与路线图 |
 | [执行链说明](docs/EXECUTION.md) | 哪些是真的、哪些没接、怎么核对 |
 | [前端接线](docs/SPEC-frontend-wiring.md) / [FRONTEND](docs/FRONTEND.md) | 前后端契约与排障 |
 | [SuperAgent 会话试点](docs/AGENT-SESSIONS.md) | 受信网关、单项目授权与本机隔离验证 |
-| [MCP 接入](docs/MCP.md) | WorkBuddy 在客户机上出站连到锦程：协议、三个工具、令牌鉴权与幂等 |
+| [MCP 接入](docs/MCP.md) | WorkBuddy 在客户机上出站连到 Ginloop：协议、14 个工具、令牌鉴权与幂等 |
+| [WorkBuddy 快速开始指南](docs/WORKBUDDY_QUICKSTART.md) | 3 分钟完成 WorkBuddy × Ginloop 接入配置与 5 个官方 Skill 实战例子 |
 | [v3.2 自测报告](docs/selftest-v32/自测报告.md) | 按提交记录的验收结果、历史截图、问题清单 |
 | [规格](specs/001-v32-core-chain/spec.md) | v3.2 的需求、方案与任务 |
 

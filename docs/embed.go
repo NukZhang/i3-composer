@@ -4,7 +4,7 @@ package docs
 import _ "embed"
 
 // WorkBuddyQuickstartFilename 是下载 WorkBuddy 快速开始指南时的默认文件名。
-const WorkBuddyQuickstartFilename = "jincheng-workbuddy-quickstart.md"
+const WorkBuddyQuickstartFilename = "ginloop-workbuddy-quickstart.md"
 
 // WorkBuddyQuickstartMarkdown 与仓库 docs/WORKBUDDY_QUICKSTART.md 完全同源。
 //

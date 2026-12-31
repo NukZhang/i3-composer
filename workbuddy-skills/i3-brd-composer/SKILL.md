@@ -1,20 +1,20 @@
 ---
 name: i3-brd-composer
-display_name: 锦程 BRD 整理与推送
-display_name_en: i3 Composer BRD Author & Push
-description: 当用户需要把产品设计文档、业务方案、访谈纪要或零散需求整理为**项目级标准 BRD**并推送到锦程（i3-composer）项目时自动触发（注意：若用户明确要求把文档作为交付单元/PBC 的 PRD 或 AT 直接导入锦程，请交由 i3-prd-composer 或 i3-at-composer 处理，不要拦截）。支持平台级全项目令牌（1 人 1 把覆盖全部已有项目，同时兼容存量单项目令牌）与默认项目路由（首次推送先列出锦程已有项目让用户选一次，后续未指定项目自动沿用上次推送的项目；不自动新建项目；每次回执必显目标项目名称）。用户只需用自然语言说明源材料、页面可见项目名称（可省略）和中文业务域名称，无需提供任何项目 ID、PBC 编号、工具名或技术参数。自动对齐 pbc-ddd-architect 1.1.1 规范（单一产品级 EBC、1–4 个业务域推荐 / 第 5 个复核 / ≥6 个前置拦截、跨模块事件可靠性）、完成零告警模板体检并推送为草稿，最后输出纯业务语言回执。
-description_zh: 用自然语言把业务材料整理成符合锦程标准与 1.1.1 规范的项目级 BRD，支持平台级全项目令牌选项目/默认沿用上次项目、零告警体检并推送草稿到锦程 BRD 页面，全程无需记忆项目 ID 或接口参数。
-description_en: Convert business materials into a standardized project-level BRD aligned with i3-composer and pbc-ddd-architect 1.1.1, route across existing projects with platform-level token and last-project default, validate with zero warnings, and push as a draft using only human-visible project and business domain names. Do not intercept explicit unit-level PRD or AT import requests.
-when-to-use: 当用户说“整理成标准 BRD 推到锦程”“把这份材料推到某项目 BRD”“按几个业务域划分并更新锦程 BRD”“看看锦程有哪些项目”或任何涉及编写、检查、推送锦程项目级 BRD 的自然语言请求时自动使用；不要拦截明确推送交付单元 PRD 或 AT 验收标准的请求。
+display_name: Ginloop BRD 整理与推送
+display_name_en: Ginloop BRD Author & Push
+description: 当用户需要把产品设计文档、业务方案、访谈纪要或零散需求整理为**项目级标准 BRD**并推送到 Ginloop（原锦程 / i3-composer）项目时自动触发（注意：若用户明确要求把文档作为交付单元/PBC 的 PRD 或 AT 直接导入 Ginloop，请交由 i3-prd-composer 或 i3-at-composer 处理，不要拦截）。支持平台级全项目令牌（1 人 1 把覆盖全部已有项目，同时兼容存量单项目令牌）与默认项目路由（首次推送先列出 Ginloop 已有项目让用户选一次，后续未指定项目自动沿用上次推送的项目；不自动新建项目；每次回执必显目标项目名称）。用户只需用自然语言说明源材料、页面可见项目名称（可省略）和中文业务域名称，无需提供任何项目 ID、PBC 编号、工具名或技术参数。自动对齐 pbc-ddd-architect 1.1.1 规范（单一产品级 EBC、1–4 个业务域推荐 / 第 5 个复核 / ≥6 个前置拦截、跨模块事件可靠性）、完成零告警模板体检并推送为草稿，最后输出纯业务语言回执。
+description_zh: 用自然语言把业务材料整理成符合 Ginloop 标准与 1.1.1 规范的项目级 BRD，支持平台级全项目令牌选项目/默认沿用上次项目、零告警体检并推送草稿到 Ginloop BRD 页面，全程无需记忆项目 ID 或接口参数。
+description_en: Convert business materials into a standardized project-level BRD aligned with Ginloop (i3-composer) and pbc-ddd-architect 1.1.1, route across existing projects with platform-level token and last-project default, validate with zero warnings, and push as a draft using only human-visible project and business domain names. Do not intercept explicit unit-level PRD or AT import requests.
+when-to-use: 当用户说“整理成标准 BRD 推到 Ginloop”“把这份材料推到某项目 BRD”“按几个业务域划分并更新 Ginloop BRD”“看看 Ginloop 有哪些项目”或任何涉及编写、检查、推送 Ginloop（原锦程）项目级 BRD 的自然语言请求时自动使用；不要拦截明确推送交付单元 PRD 或 AT 验收标准的请求。
 version: "2.1.2"
 user-invocable: true
 disable-model-invocation: false
 allowed-tools: [Read, Grep, Glob, Write, Edit, Bash]
 ---
 
-# 锦程 BRD 整理与推送（零 ID 极简版 · 对齐 1.1.1）
+# Ginloop BRD 整理与推送（零 ID 极简版 · 对齐 1.1.1）
 
-本技能让普通业务/产品用户**只用自然语言、页面可见项目名称和中文业务域名称**，就能把任意上游业务材料整理成符合锦程标准模板与 `pbc-ddd-architect` 1.1.1 规范的高质量 BRD，自动完成零告警体检并推送到锦程项目 BRD 页面（仅保存为草稿，等待人工确认）。
+本技能让普通业务/产品用户**只用自然语言、页面可见项目名称和中文业务域名称**，就能把任意上游业务材料整理成符合 Ginloop 标准模板与 `pbc-ddd-architect` 1.1.1 规范的高质量 BRD，自动完成零告警体检并推送到 Ginloop 项目 BRD 页面（仅保存为草稿，等待人工确认）。
 
 > 随包资料（按需读取）：
 > - 完整输入与 1.1.1 规范：`references/i3-brd-input-spec.md`
@@ -28,14 +28,14 @@ allowed-tools: [Read, Grep, Glob, Write, Edit, Bash]
 
 1. **绝不要求用户提供或记忆任何内部技术信息**：
    - 用户不需要说技能名、连接器名、任何工具名、项目 ID、PBC 编号、版本号参数或体检布尔字段。
-   - 用户只需说“把某目录/文档整理成标准 BRD 推到锦程”，或附带页面可见项目名与中文业务域名称（如“设备与物联域、维护与安全域、能碳管理域”），即可全程自动完成。
+   - 用户只需说“把某目录/文档整理成标准 BRD 推到 Ginloop”，或附带页面可见项目名与中文业务域名称（如“设备与物联域、维护与安全域、能碳管理域”），即可全程自动完成。
 2. **对外回复 100% 使用业务语言（严禁泄露技术细节）**：
-   - 在与用户对话、提醒、拦截说明和最终回执中，**禁止出现**：项目内部 ID（如 `p7e69`）、内部编号（如 `PBC-001`）、工具名（`list_projects` / `list_brd_versions` / `get_brd_template` / `check_brd_template` / `submit_brd_draft`）、连接器名（`jincheng`）、内部状态/参数/错误码字段名（`ready=true`、`complete=true`、`pbcLocked=true`、`externalId`、`externalVersion`、`routedFrom`、`usedLastProject`、`lastProject`、`PROJECT_SELECTION_REQUIRED`、`AMBIGUOUS_PROJECT`、`PROJECT_NOT_FOUND`、`LAST_PROJECT_UNAVAILABLE`）以及原始 JSON 载荷。
-   - 统一使用业务称谓：「项目名称」「工作空间」「业务域」「草稿版本」「完整性检查」「锦程 BRD 页面」。
+   - 在与用户对话、提醒、拦截说明和最终回执中，**禁止出现**：项目内部 ID（如 `p7e69`）、内部编号（如 `PBC-001`）、工具名（`list_projects` / `list_brd_versions` / `get_brd_template` / `check_brd_template` / `submit_brd_draft`）、连接器名（`ginloop` / `jincheng`）、内部状态/参数/错误码字段名（`ready=true`、`complete=true`、`pbcLocked=true`、`externalId`、`externalVersion`、`routedFrom`、`usedLastProject`、`lastProject`、`PROJECT_SELECTION_REQUIRED`、`AMBIGUOUS_PROJECT`、`PROJECT_NOT_FOUND`、`LAST_PROJECT_UNAVAILABLE`）以及原始 JSON 载荷。
+   - 统一使用业务称谓：「项目名称」「工作空间」「业务域」「草稿版本」「完整性检查」「Ginloop BRD 页面」。
 3. **忠实于业务事实与安全脱敏**：
    - 上游材料未拍板的阈值、口径、外部协议写入 `## 8. 待确认问题`，绝不臆测编造。
    - 正文纯业务表达，不写数据库表名、中间件或代码实现词；严禁出现真实手机号、身份证号、银行卡号、邮箱、密钥或令牌原文。
-4. **只落草稿、绝不越权确认**：推送操作只生成待确认草稿，确认动作永远留给用户在锦程页面完成。
+4. **只落草稿、绝不越权确认**：推送操作只生成待确认草稿，确认动作永远留给用户在 Ginloop 页面完成。
 
 ---
 
@@ -44,17 +44,17 @@ allowed-tools: [Read, Grep, Glob, Write, Edit, Bash]
 ### 第 1 步：静默识别目标项目（平台级全项目路由 / 存量单项目兼容）+ 业务域规模前置门禁
 
 1. **先调用 `list_projects({})` 盘点可用项目与默认路由状态（不向用户索要项目 ID）**：
-   - 若返回鉴权错误（401）或连接失败：用纯人话提示用户到锦程「配置 → MCP 接入」生成平台级访问令牌，并更新本机 `~/.workbuddy/mcp.json` 后在 WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」点击「信任」启用。
+   - 若返回鉴权错误（401）或连接失败：用纯人话提示用户到 Ginloop「配置 → MCP 接入」生成平台级访问令牌，并更新本机 `~/.workbuddy/mcp.json` 后在 WorkBuddy「连接器 → 自定义连接器 → MCP 服务管理」点击「信任」启用。
    - 根据回执中的 `tokenScope`（`all` 平台级全项目 / `project` 存量单项目）、`lastProject` / `lastProjectValid` 与 `projects` 列表决定目标项目：
      - **情况 A（用户未指定目标项目）**：
        - 若为存量单项目令牌：默认使用其唯一绑定项目；
        - 若为平台级全项目令牌且 `lastProjectValid == true`：沿用上次推送的项目 `lastProjectName`（**A 方案**，无需多问，直接推进并在最终回执醒目标明「沿用上次推送项目」）；
-       - 若为平台级全项目令牌且尚无上次推送记录（首次推送）或 `lastProjectValid == false`（原项目已归档/失效）：**立即停止，绝不猜测或自动新建项目！** 用纯业务语言列出锦程当前已有项目名称（若分属不同工作空间可括号标注工作空间名），请用户先选定目标项目后再继续；若当前没有任何活跃项目，明确告知用户先在锦程工作台创建项目。
+       - 若为平台级全项目令牌且尚无上次推送记录（首次推送）或 `lastProjectValid == false`（原项目已归档/失效）：**立即停止，绝不猜测或自动新建项目！** 用纯业务语言列出 Ginloop 当前已有项目名称（若分属不同工作空间可括号标注工作空间名），请用户先选定目标项目后再继续；若当前没有任何活跃项目，明确告知用户先在 Ginloop 工作台创建项目。
      - **情况 B（用户在对话中指定了目标项目名称）**：
        - 在 `projects` 中按页面可见名称或合理简称匹配（同时兼容存量单项目令牌的防误推校验）：
        - **唯一命中**：锁定该项目，静默调用 `list_brd_versions({ projectName: "<命中的项目名>" })` 获取 `latestVersion`、`latestExternalId`、`latestExternalVersion` 与 `brdPageUrl`；
        - **命中多个同名/近名项目（歧义）**：**立即停止，绝不猜测！** 用纯业务语言列出候选项目名称及所属工作空间，请用户确认具体推到哪一个；
-       - **0 命中（不存在或已归档）**：**立即停止，绝不尝试新建项目！** 若为存量单项目令牌提示当前仅绑定某单项目；若为平台级全项目令牌，明确告知「锦程中没有找到该项目，且不支持自动新建项目」，同时列出当前已有项目名称供选择，或请用户先在锦程工作台创建/恢复该项目后再推送。
+       - **0 命中（不存在或已归档）**：**立即停止，绝不尝试新建项目！** 若为存量单项目令牌提示当前仅绑定某单项目；若为平台级全项目令牌，明确告知「Ginloop 中没有找到该项目，且不支持自动新建项目」，同时列出当前已有项目名称供选择，或请用户先在 Ginloop 工作台创建/恢复该项目后再推送。
    - **重要不变量**：在确认目标项目前只做只读查询；只有 `submit_brd_draft` 成功才会更新上次推送项目记录，只读查看其他项目不会改变默认推送目标。
 2. **获取目标项目的既有版本信息**：
    - 锁定目标项目后，调用 `list_brd_versions`（显式指定时传 `projectName`，沿用上次项目/单项目时可无参 `{}`）静默记录 `projectName`、`latestVersion`、`latestExternalId`、`latestExternalVersion`、`brdPageUrl`。
@@ -62,7 +62,7 @@ allowed-tools: [Read, Grep, Glob, Write, Edit, Bash]
    - 如果用户指定了业务域中文名称清单，立刻统计数量：
      - **1–4 个业务域**：处于推荐区间，按用户给出的顺序在内部自动分配 `PBC-001`、`PBC-002`… 并锁定边界；
      - **5 个业务域**：允许继续，但须在回执中用业务语言温馨提示：“本次包含 5 个业务域，进入架构设计阶段时会触发人工边界复核”；
-     - **≥6 个业务域**：**前置拦截，严禁盲目起草并推送到锦程撞墙！** 立即用清晰业务语言向用户说明：
+     - **≥6 个业务域**：**前置拦截，严禁盲目起草并推送到 Ginloop 撞墙！** 立即用清晰业务语言向用户说明：
        > 依据当前架构交付规范，单个独立产品项目推荐划分 **1～4 个**业务域，第 5 个业务域会触发人工边界复核，**达到 6 个及以上业务域会在架构设计阶段被直接阻断**。
        > 您本次指定了 N 个业务域（列出中文名），建议按以下两种方式之一调整后再推送：
        > 1. **合并收敛为 3～4 个业务域**（给出结合业务内聚性的具体合并方案）；
@@ -123,5 +123,5 @@ allowed-tools: [Read, Grep, Glob, Write, Edit, Bash]
 - **锁定业务域**：列出中文业务域名称清单（如：设备与物联域、维护与安全域、能碳管理域，共 3 个；若为 5 个则加注人工边界复核提醒）
 - **规范体检**：全部通过，0 告警（列出已识别的业务角色、接入端/外部系统、业务需求、业务场景、业务规则与待确认问题条数）
 - **本地归档**：本地保存的 `.md` 路径
-- **直达页面**：`<brdPageUrl>`（若回执为以 `/` 开头的相对路径，必须读取 `~/.workbuddy/mcp.json` 中 `jincheng.url` 的 origin 如 `http://127.0.0.1:8080` 拼成完整 `http(s)://...` 可点击链接，绝不直接写成 `[...](/?view=...)` 导致桌面端渲染为 `file:///` 死链）
-- **下一步**：打开锦程 BRD 页面复核内容，点击 **「提交确认」** 后即可启动架构设计。
+- **直达页面**：`<brdPageUrl>`（若回执为以 `/` 开头的相对路径，必须读取 `~/.workbuddy/mcp.json` 中 `ginloop`（兼容旧名 `jincheng`）的 `url` 的 origin 如 `http://127.0.0.1:8080` 拼成完整 `http(s)://...` 可点击链接，绝不直接写成 `[...](/?view=...)` 导致桌面端渲染为 `file:///` 死链）
+- **下一步**：打开 Ginloop BRD 页面复核内容，点击 **「提交确认」** 后即可启动架构设计。

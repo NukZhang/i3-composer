@@ -1656,8 +1656,8 @@ function toggleArchived() {
 }
 
 onMounted(async () => {
-  // 浏览器标签页也带产品名，切到对话台后仍能看出这是「锦程」。
-  document.title = '锦程 · 对话工作台';
+  // 浏览器标签页也带产品名，切到对话台后仍能看出这是「Ginloop」。
+  document.title = 'Ginloop · 对话工作台';
   window.addEventListener('keydown', onViewerKeydown);
   // 语音输入只在浏览器提供构造器时显示按钮；不支持时页面不报错（Gitee #IL2D3L）。
   speechSupported.value = !!speechRecognitionCtor(window);
@@ -1726,8 +1726,8 @@ onUnmounted(() => {
   <div class="conversation-workspace">
     <header class="topbar workspace-topbar">
       <div class="brand">
-        <span class="logo" aria-hidden="true">锦</span>
-        <h1>对话工作台</h1>
+        <span class="logo" aria-hidden="true">G</span>
+        <h1>Ginloop · 对话工作台</h1>
       </div>
       <div class="spacer"></div>
       <div class="view-toggle" role="group" aria-label="工作台视图">

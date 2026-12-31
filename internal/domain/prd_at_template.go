@@ -212,7 +212,7 @@ func ATStandardTemplateSections() []ArtifactTemplateSectionSpec {
 			Title:    "验收用例",
 			Required: true,
 			Level:    "required",
-			Purpose:  "逐条写出可被锦程验收台解析的验收用例（推荐 `### AT-01 场景名` + `- Given：/- When：/- Then：` 段落格式；亦兼容标准 Markdown 验收表格，但不可在同一正文混用孤立 AT- 行与表格）。",
+			Purpose:  "逐条写出可被 Ginloop 验收台解析的验收用例（推荐 `### AT-01 场景名` + `- Given：/- When：/- Then：` 段落格式；亦兼容标准 Markdown 验收表格，但不可在同一正文混用孤立 AT- 行与表格）。",
 			Example:  "### AT-01 正常提交单据\n- Given：操作人已登录且具备提交权限\n- When：填写必填项并提交单据\n- Then：返回成功并生成唯一单号，列表可见最新记录",
 		},
 		{

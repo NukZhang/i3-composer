@@ -311,7 +311,7 @@ func TestInitializeHandshake(t *testing.T) {
 		t.Fatalf("capabilities 必须有 tools：%v", caps)
 	}
 	info := result["serverInfo"].(map[string]any)
-	if info["name"] != "jincheng" || info["version"] != "9.9.9" {
+	if info["name"] != "ginloop" || info["version"] != "9.9.9" {
 		t.Fatalf("serverInfo 不对：%v", info)
 	}
 }

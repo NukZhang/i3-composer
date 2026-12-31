@@ -8,7 +8,7 @@
 import { md2html } from './md.js';
 
 export const MCP_QUICKSTART_PATH = '/api/integrations/mcp/quickstart';
-export const MCP_QUICKSTART_FILENAME = 'jincheng-workbuddy-quickstart.md';
+export const MCP_QUICKSTART_FILENAME = 'ginloop-workbuddy-quickstart.md';
 
 export const DEFAULT_MCP_LOCAL_BASE_URL = 'http://127.0.0.1:8080';
 export const DEFAULT_MCP_TEST_BASE_URL = 'http://58.87.67.254:8080';
@@ -265,7 +265,7 @@ export function configSnippet({ endpoint, token } = {}) {
   return JSON.stringify(
     {
       mcpServers: {
-        jincheng: {
+        ginloop: {
           type: 'http',
           url,
           // WorkBuddy 运行时（hasStaticAuthorization / StreamableHTTPClientTransport）要求键值对象格式。

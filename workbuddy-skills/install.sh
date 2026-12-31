@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 幂等安装/更新锦程 WorkBuddy Skill 套件到 ~/.workbuddy/skills/
-# 仅覆盖锦程官方 5 个 Skill 目录，不触碰其他已有 Skill。
+# 幂等安装/更新 Ginloop WorkBuddy Skill 套件到 ~/.workbuddy/skills/
+# 仅覆盖 Ginloop 官方 5 个 Skill 目录，不触碰其他已有 Skill。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,5 +32,5 @@ for skill in "${SKILLS[@]}"; do
 done
 
 echo ""
-echo "全部 ${#SKILLS[@]} 个锦程 WorkBuddy Skill 安装完成（目标目录：${TARGET_DIR}）。"
-echo "如尚未配置 MCP 连接器，请打开锦程「配置 → MCP 接入」复制配置到 ~/.workbuddy/mcp.json。"
+echo "全部 ${#SKILLS[@]} 个 Ginloop WorkBuddy Skill 安装完成（目标目录：${TARGET_DIR}）。"
+echo "如尚未配置 MCP 连接器，请打开 Ginloop「配置 → MCP 接入」复制配置到 ~/.workbuddy/mcp.json。"

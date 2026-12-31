@@ -1,4 +1,4 @@
-# 锦程侧 MCP 服务器（Gitee #IL367H / #IL5Q0M / #IL5UHK / #IL5X7M / #IL5XCU）
+# Ginloop 侧 MCP 服务器（Gitee #IL367H / #IL5Q0M / #IL5UHK / #IL5X7M / #IL5XCU）
 
 本文是 MCP 接入的唯一口径：协议与传输选择、十四个工具的语义（6 个项目/BRD 工具 + 6 个交付单元 PRD/AT 工具 + 2 个交付单元原型工具）、
 平台级全项目令牌与两级默认路由（Project → Unit，A 方案）、鉴权与幂等、WorkBuddy 侧的配置与 5 个 Skill 套件安装分工、安全边界，以及**没做**与演进预留的部分。
@@ -19,7 +19,7 @@
 开入向端口，所以方向是**反过来的**：
 
 ```
-客户机 WorkBuddy ──(出站 HTTP，Bearer 令牌)──▶ 服务器 锦程 POST /mcp
+客户机 WorkBuddy ──(出站 HTTP，Bearer 令牌)──▶ 服务器 Ginloop POST /mcp
 ```
 
 WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbuddy/mcp.json`（无前导点，对应 WorkBuddy「连接器 → 自定义连接器 → 添加 MCP」实际读取路径；项目级或插件级才使用 `.mcp.json`），其 `mcpServers` 里可以加
@@ -53,7 +53,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 
 | 方法 | 行为 |
 |---|---|
-| `initialize` | 返回 `protocolVersion`、`capabilities: { tools: {} }`、`serverInfo: { name: "jincheng", version }`、一段 `instructions` |
+| `initialize` | 返回 `protocolVersion`、`capabilities: { tools: {} }`、`serverInfo: { name: "ginloop", version }`、一段 `instructions` |
 | `notifications/initialized` | 通知：HTTP `204`，无响应体 |
 | `ping` | 回空 `result`，握手期客户端常调 |
 | `tools/list` | 十四个工具的 `name` / `description` / `inputSchema`（不提供 `create_project` / `create_unit`） |
@@ -112,7 +112,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
       "isLastProject": true
     }
   ],
-  "note": "仅列出锦程已有活跃项目；MCP 不支持自动新建项目，如需新建请先在锦程工作台创建。"
+  "note": "仅列出 Ginloop 已有活跃项目；MCP 不支持自动新建项目，如需新建请先在 Ginloop 工作台创建。"
 }
 ```
 
@@ -195,7 +195,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
   "source": "WorkBuddy",
   "external": { "source": "mcp", "id": "wb-doc-1", "version": "7", "readAt": "12-16 10:40" },
   "brdPageUrl": "https://i3.example.com/?view=brd&project=p1",
-  "message": "已自动沿用上次推送的项目「悦府智慧物业」：新增 BRD 草稿 v0.3（未确认；确认请在锦程页面完成）。如需推送到其他项目，下次请指定项目名称。"
+  "message": "已自动沿用上次推送的项目「悦府智慧物业」：新增 BRD 草稿 v0.3（未确认；确认请在 Ginloop 页面完成）。如需推送到其他项目，下次请指定项目名称。"
 }
 ```
 
@@ -208,7 +208,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
   落账 `actor` 是 `WorkBuddy · <令牌 id>`，账本可追「哪台客户机写的」，但 actor 里没有令牌明文。
 - `externalId` / `externalVersion` 给了就落进 `BRDExternal`
   （复用 #IL2RJ7 的形状：`{connectorId: "mcp", id, version, readAt}`），回执原样带回。
-- **只落草稿，不自动确认**：这里不写 `brd.confirmed`。确认是人的动作，走锦程页面或
+- **只落草稿，不自动确认**：这里不写 `brd.confirmed`。确认是人的动作，走 Ginloop 页面或
   `POST /api/projects/{id}/brd/versions/{v}/confirm`。
 - 幂等见下一节。
 
@@ -216,7 +216,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 
 入参：`{ "projectName": "可选：项目名称" }`
 
-只读返回锦程标准 BRD 模板 JSON 文本块（**不落任何账本事实**）：
+只读返回 Ginloop 标准 BRD 模板 JSON 文本块（**不落任何账本事实**）：
 
 ```json
 {
@@ -240,7 +240,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 }
 ```
 
-按锦程 `brd-template-v1` 标准模板执行纯只读确定性解析检查（复用 `domain.AnalyzeBRDTemplate`，**不落任何账本事实**），
+按 Ginloop `brd-template-v1` 标准模板执行纯只读确定性解析检查（复用 `domain.AnalyzeBRDTemplate`，**不落任何账本事实**），
 返回完整体检 JSON 文本块（与 `POST /api/brd/check` 同口径）：
 
 ```json
@@ -429,13 +429,13 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 
 ## 六、WorkBuddy 侧配置步骤
 
-1. 在锦程「配置 · MCP 接入 · WorkBuddy」输入可选备注（如 `张三 · MacBook`）→ 点击「生成令牌」→ 复制明文（仅显示一次）。
-2. 选择对应环境并点击「复制配置」，将 JSON 粘贴到客户机 `~/.workbuddy/mcp.json`（WorkBuddy 桌面端用户级配置路径；项目级或插件级才使用 `.mcp.json`）的 `mcpServers` 中：
+1. 在 Ginloop「配置 · MCP 接入 · WorkBuddy」输入可选备注（如 `张三 · MacBook`）→ 点击「生成令牌」→ 复制明文（仅显示一次）。
+2. 选择对应环境并点击「复制配置」，将 JSON 粘贴到客户机 `~/.workbuddy/mcp.json`（WorkBuddy 桌面端用户级配置路径；项目级或插件级才使用 `.mcp.json`）的 `mcpServers` 中（存量已配置 `"jincheng"` 连接器的客户端无需修改，继续完全兼容）：
 
 ```json
 {
   "mcpServers": {
-    "jincheng": {
+    "ginloop": {
       "type": "http",
       "url": "http://127.0.0.1:8080/mcp",
       "headers": {
@@ -457,7 +457,7 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
    - `i3-at-composer`：交付单元（PBC）级 AT 验收标准整理、规避三大解析陷阱并推送；
    - `i3-proto-composer`：交付单元原型（HTML/图片/PDF）离线预检、上传交付与原型页/详细 AD 直达回执；
    - `i3-project-sync`：整项目设计目录只读扫描、本地文件 ↔ 项目/PBC 映射确认表与按两段式 AD 顺序分步批量导入编排器。
-6. 之后客户机上的 AI 即可通过同一把令牌向锦程任意已有项目推送 BRD，以及向项目下已有交付单元推送 PRD / AT 草稿与原型文件：首次未指定项目或单元会先列出已有候选供选择，推送成功后自动记住并沿用，每次回执都会醒目展示目标项目名称、交付单元名称、版本号与完整可点击直达链接。
+6. 之后客户机上的 AI 即可通过同一把令牌向 Ginloop 任意已有项目推送 BRD，以及向项目下已有交付单元推送 PRD / AT 草稿与原型文件：首次未指定项目或单元会先列出已有候选供选择，推送成功后自动记住并沿用，每次回执都会醒目展示目标项目名称、交付单元名称、版本号与完整可点击直达链接。
 
 网络要求：客户机能出站访问服务器的 MCP 端点。若中间有反向代理，注意 `/mcp` 必须允许 POST 与
 `Authorization` 头，且不要缓冲长响应（本实现响应很短，一般无需调整）。
@@ -469,14 +469,14 @@ WorkBuddy 桌面端支持自定义连接器：用户级配置位于 `~/.workbudd
 - 可吊销、可轮换：吊销与轮换立即生效（鉴权同时核对指针格与账本吊销状态）。
 - 401/403 与所有参数/引导错误都不落事实：一次没通过的调用不是一次调用；只读工具严禁篡改 `lastProject`。
 - 令牌管理是平台配置（SA），与会拿凭据去连外部地址的连接器登记同一口径。
-- 工具只落草稿，不自动确认；确认仍需人在锦程页面完成（`brd.confirmed` 只由确认路径写）。
+- 工具只落草稿，不自动确认；确认仍需人在 Ginloop 页面完成（`brd.confirmed` 只由确认路径写）。
 - 未做速率限制与审计计数的独立账本：MCP 写入会以 `WorkBuddy · <令牌 id>` 为 actor 落进 `units` 账本，
   可按 actor 过滤出「哪些版本来自 MCP」。
 
 ## 八、没做的部分与演进预留
 
 - **暂未开放 AD 的 MCP 写入**：本期已完成项目级 BRD + 单元级 PRD / AT + 单元级原型（共 14 个工具）；未来支持 AD 仅需在既有单元制品工具上扩展 `artifact` 枚举并接入 `ExtractADStructure`，零新增工具。
-- **不做自动新建项目或交付单元（无 `create_project` / `create_unit`）**：坚持先在锦程工作台建好项目与交付单元再推送。
+- **不做自动新建项目或交付单元（无 `create_project` / `create_unit`）**：坚持先在 Ginloop 工作台建好项目与交付单元再推送。
 - **不做 SSE 流式响应**：一次 POST 一个 JSON 响应。需要 progress notification 的客户端收不到流式事件。
 - **不做 OAuth 授权码流程**：只有长期 Bearer 令牌（人在配置页签发）。没有动态客户端注册、
   没有 `WWW-Authenticate` 引导的授权发现。

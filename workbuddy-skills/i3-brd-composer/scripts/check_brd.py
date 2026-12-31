@@ -46,11 +46,11 @@ def derive_check_url_from_mcp_config() -> str:
         if not isinstance(servers, dict):
             continue
         ordered = []
-        for preferred in ("jincheng", "i3-composer", "i3"):
+        for preferred in ("ginloop", "jincheng", "i3-composer", "i3"):
             if preferred in servers:
                 ordered.append(servers[preferred])
         for name, entry in servers.items():
-            if name not in ("jincheng", "i3-composer", "i3"):
+            if name not in ("ginloop", "jincheng", "i3-composer", "i3"):
                 ordered.append(entry)
         for entry in ordered:
             if not isinstance(entry, dict):
@@ -88,9 +88,9 @@ def run_check(file_path: str, url: str, timeout: int) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="校验 BRD Markdown 是否满足锦程标准模板与 1.1.1 规模红线")
+    parser = argparse.ArgumentParser(description="校验 BRD Markdown 是否满足 Ginloop 标准模板与 1.1.1 规模红线")
     parser.add_argument("--file", required=True, help="待检查的 BRD Markdown 文件路径")
-    parser.add_argument("--url", default="", help="锦程 /api/brd/check 地址（默认自动从 ~/.workbuddy/mcp.json 推导）")
+    parser.add_argument("--url", default="", help="Ginloop /api/brd/check 地址（默认自动从 ~/.workbuddy/mcp.json 推导）")
     parser.add_argument("--require-pbc-lock", action="store_true", help="要求已锁定业务域边界且 0 告警")
     parser.add_argument("--timeout", type=int, default=15, help="HTTP 超时秒数（默认 15）")
     parser.add_argument("--json", action="store_true", help="以原始 JSON 输出检查报告")

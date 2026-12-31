@@ -127,7 +127,7 @@ watch(canRead, load, { immediate: true });
         <button
           type="button"
           class="btn small"
-          title="在线查看或下载 WorkBuddy × 锦程快速开始指南"
+          title="在线查看或下载 WorkBuddy × Ginloop 快速开始指南"
           data-mcp-open-quickstart
           @click="quickstartOpen = true"
         ><span v-html="icon('eye', 11)" /> 快速开始指南</button>

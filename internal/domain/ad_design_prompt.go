@@ -18,7 +18,7 @@ import (
 //   - 要求模型给稳定的前缀-序号 ID，因为追溯靠 ID 不靠名字；
 //   - 明确「材料没写的不许编，放进 openQuestions」，与 BRD 事实抽取同一条口径。
 
-const adDesignSystemBase = `你是 i3 Composer 的系统架构师（x-architect），按 PBC + DDD 规范把业务需求逐步翻译成结构化架构设计。
+const adDesignSystemBase = `你是 Ginloop 的系统架构师（x-architect），按 PBC + DDD 规范把业务需求逐步翻译成结构化架构设计。
 你只输出一个 JSON 对象，不要 Markdown 代码围栏，不要解释文字。
 
 硬性约束：

@@ -113,16 +113,16 @@ test('明文只给一次：极简提示且无冗余唠叨', () => {
 
 test('配置片段：可用环境输出真实完整地址与对象格式 headers，待定环境返回空串', () => {
   const localSnippet = JSON.parse(configSnippet({ endpoint: 'http://127.0.0.1:8080/mcp', token: 'i3mcp_abc' }));
-  assert.equal(localSnippet.mcpServers.jincheng.type, 'http');
-  assert.equal(localSnippet.mcpServers.jincheng.url, 'http://127.0.0.1:8080/mcp');
-  assert.equal(Array.isArray(localSnippet.mcpServers.jincheng.headers), false, 'WorkBuddy 运行时要求 headers 为键值对象而非数组');
-  assert.deepEqual(localSnippet.mcpServers.jincheng.headers, {
+  assert.equal(localSnippet.mcpServers.ginloop.type, 'http');
+  assert.equal(localSnippet.mcpServers.ginloop.url, 'http://127.0.0.1:8080/mcp');
+  assert.equal(Array.isArray(localSnippet.mcpServers.ginloop.headers), false, 'WorkBuddy 运行时要求 headers 为键值对象而非数组');
+  assert.deepEqual(localSnippet.mcpServers.ginloop.headers, {
     Authorization: 'Bearer i3mcp_abc',
   });
 
   const testSnippet = JSON.parse(configSnippet({ endpoint: 'http://58.87.67.254:8080/mcp' }));
-  assert.equal(testSnippet.mcpServers.jincheng.url, 'http://58.87.67.254:8080/mcp');
-  assert.equal(testSnippet.mcpServers.jincheng.headers.Authorization, 'Bearer <MCP 访问令牌>');
+  assert.equal(testSnippet.mcpServers.ginloop.url, 'http://58.87.67.254:8080/mcp');
+  assert.equal(testSnippet.mcpServers.ginloop.headers.Authorization, 'Bearer <MCP 访问令牌>');
 
   const pendingSnippet = configSnippet({ endpoint: '' });
   assert.equal(pendingSnippet, '', '未配置环境地址时不得输出无效占位符片段');
@@ -269,7 +269,7 @@ test('McpAccess.vue 精简文案与分环境交互不变量（#IL5RGN）', () =>
 });
 
 test('快速开始指南：URL 构造、拉取封装与安全 Markdown 渲染（#IL5XXG）', async () => {
-  assert.equal(MCP_QUICKSTART_FILENAME, 'jincheng-workbuddy-quickstart.md');
+  assert.equal(MCP_QUICKSTART_FILENAME, 'ginloop-workbuddy-quickstart.md');
   assert.equal(mcpQuickstartUrl(), '/api/integrations/mcp/quickstart');
   assert.equal(mcpQuickstartUrl({ download: true }), '/api/integrations/mcp/quickstart?download=1');
   assert.equal(mcpQuickstartDownloadUrl(), '/api/integrations/mcp/quickstart?download=1');
@@ -311,7 +311,7 @@ test('快速开始指南：URL 构造、拉取封装与安全 Markdown 渲染（
   assert.doesNotMatch(html, /\[!(?:TIP|IMPORTANT|NOTE|WARNING)\]/);
   assert.doesNotMatch(html, /flowchart LR/);
   assert.doesNotMatch(html, /```mermaid/);
-  assert.match(html, /<h1>WorkBuddy × 锦程（i3 Composer）快速开始指南<\/h1>/);
+  assert.match(html, /<h1>WorkBuddy × Ginloop 快速开始指南<\/h1>/);
   assert.match(html, /<ol><li>/);
   assert.match(html, /<div class="md-table-wrap"><table>/);
   assert.match(html, /<pre><code>/);

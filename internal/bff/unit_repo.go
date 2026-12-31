@@ -455,9 +455,9 @@ func (s *Server) ensureUnitDefaultGitLabRepo(ctx context.Context, unit store.Uni
 		return binding, false, nil
 	}
 	cfg := s.defaultGitLab
-	desc := fmt.Sprintf("i3 Composer 交付单元仓库（单元：%s / %s）", unit.Name, unit.ID)
+	desc := fmt.Sprintf("Ginloop 交付单元仓库（单元：%s / %s）", unit.Name, unit.ID)
 	if strings.TrimSpace(projectName) != "" {
-		desc = fmt.Sprintf("i3 Composer 交付单元仓库（项目：%s / 单元：%s / %s）", projectName, unit.Name, unit.ID)
+		desc = fmt.Sprintf("Ginloop 交付单元仓库（项目：%s / 单元：%s / %s）", projectName, unit.Name, unit.ID)
 	}
 	glProj, err := scm.EnsureGitLabProject(ctx, scmHTTPClient, scm.GitLabProjectRequest{
 		BaseURL:       cfg.BaseURL,

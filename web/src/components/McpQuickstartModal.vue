@@ -107,7 +107,7 @@ onBeforeUnmount(() => {
         <header class="qs-head">
           <div class="qs-title-wrap">
             <span class="qs-icon" v-html="icon('doc', 15)" />
-            <h2 id="mcp-quickstart-title" class="qs-title">WorkBuddy × 锦程 · 快速开始指南</h2>
+            <h2 id="mcp-quickstart-title" class="qs-title">WorkBuddy × Ginloop · 快速开始指南</h2>
           </div>
           <div class="qs-actions">
             <button

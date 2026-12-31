@@ -1,4 +1,4 @@
-# 锦程 · 术语表
+# Ginloop · 术语表
 
 日期：2026-12-15 · 关联 [ADR-0001 产品命名](adr/0001-product-name-jincheng.md) · [README](../README.md) · [白皮书](whitepaper.md)
 
@@ -12,8 +12,8 @@
 
 | 词 | 中文名 | 一句话定义 | 代码中的对应物 |
 |---|---|---|---|
-| 锦程 | 产品名 | 本产品的正式名称，取自「锦绣前程」；对内对外都这样叫，不再用旧名「i3 构建工作台」。 | 界面文案：`web/src/App.vue:296-297` 顶栏、`web/index.html:6` 页面标题、`web/src/views/ConversationWorkspace.vue:1660` 对话台标题 |
-| 智能应用工厂 | 对外说法 | 面向客户讲产品时用的说法，强调「按单元生产、按批次出厂」；与「锦程」是同一个东西，不是两个产品。 | 顶栏副标题 `web/src/App.vue:297`；README 标题。代码里没有同名字段 |
+| Ginloop | 产品名 | 本产品的正式名称（原名「锦程」/「i3 构建工作台」）；对内对外统一使用 **Ginloop**，仓库与技术标识沿用 `i3-composer`。 | 界面文案：`web/src/App.vue` 顶栏、`web/index.html:6` 页面标题、`web/src/views/ConversationWorkspace.vue:1660` 对话台标题 |
+| 智能应用工厂 | 对外说法 | 面向客户讲产品时用的说法，强调「按单元生产、按批次出厂」；与「Ginloop」是同一个东西，不是两个产品。 | 顶栏副标题 `web/src/App.vue`；README 标题。代码里没有同名字段 |
 | 智能应用管理平台 | 对外说法（别名） | 客户更关心「管理」时的说法，与「智能应用工厂」同义，二选一即可。 | 无（纯对外措辞） |
 | 平台员工 | 平台员工 | 平台自带的 7 名执行者（业务分析、原型、系统架构、全栈、代码评审、测试、运维），**不对外交付、不单独打 tag**。 | `domain.Agent.Product == false`（`internal/domain/agent.go:111`），名册见 `store.ProjectAgents`（`internal/store/agents.go:351`） |
 | 交付 Agent | 交付 Agent 产物 | 随交付单元走四阶段、有评测集、能打 tag、**交付给客户**的 Agent。 | `domain.Agent.Product == true`（`internal/domain/agent.go:111`） |
@@ -59,7 +59,7 @@
 | 派发 | 派发（Dispatch） | 给某个 Agent 的一次作业，有状态机与幂等键。 | `domain.Dispatch`（`internal/domain/dispatch.go:57`）、`domain.DispatchRequest`（`:25`） |
 | 连接器 | 连接器（Connector） | 登记一个外部系统的接入事实：名称、类型、Base URL、凭据引用与掩码、声明能力。登记不等于接通；每个能力单独标注接入状态，凭据只存引用、前端只显示掩码。本单只做通用 HTTP 拉取契约，WorkBuddy 是其中一个 **未与真实服务验证** 的 profile（Gitee #IL2RJ7）。 | `store.Connector` / `store.ProjectConnectors`（`internal/store/connectors.go`）、事实 `connector.registered` / `connector.updated` / `connector.disabled` / `connector.tested`（同文件）；契约 `internal/connector/connector.go`；接口 `internal/bff/connectors.go`；页面 `web/src/views/ConfigView.vue` |
 | 拉取契约 | 外部文档拉取契约 | 「给定 Base URL + 凭据 + 文档标识，取回 `{id, version, updatedAt, markdown}`」的最小 HTTP 约定：`GET {baseURL}{pullPath}`，`Authorization: Bearer <凭据>`；默认 `pullPath=/api/v1/documents/{id}`，可用登记字段或 `I3_CONNECTOR_PULL_PATH` 覆盖。幂等键是「外部文档 id + 外部版本号」，同一对重复拉取不新增 BRD 版本。 | `connector.DefaultPullPath` / `connector.Client.Fetch`（`internal/connector/connector.go`）；文档 `docs/CONNECTORS.md` |
-| MCP 接入 | MCP 接入（MCP Access） | 方向与连接器相反：客户机上的 WorkBuddy 作为 MCP 客户端**出站**连到锦程的 `POST /mcp`（JSON-RPC 2.0 over HTTP，无状态、不做 SSE）。六个工具 `list_projects` / `list_brd_versions` / `get_brd_version` / `submit_brd_draft` / `get_brd_template` / `check_brd_template` 发现已有项目、体检模板并读写项目 BRD（不自动新建项目，提交只落草稿、不自动确认）。鉴权默认采用平台级全项目长期 Bearer 令牌（向下兼容存量单项目令牌），服务端只存 SHA-256 摘要与独立 `lastProject` 路由偏好键（状态存储），账本只有 id、作用域、备注、掩码、人与时间、吊销状态；幂等键是「mcp 通道 + 外部 id + 外部版本」（Gitee #IL367H / #IL5Q0M）。 | `internal/mcp/mcp.go`（协议层）、`internal/bff/mcp.go`（鉴权与工具实现）、`internal/store/mcp_tokens.go`（事实与投影）、`web/src/components/McpAccess.vue`（配置页）；文档 `docs/MCP.md` |
+| MCP 接入 | MCP 接入（MCP Access） | 方向与连接器相反：客户机上的 WorkBuddy 作为 MCP 客户端**出站**连到 Ginloop 的 `POST /mcp`（JSON-RPC 2.0 over HTTP，无状态、不做 SSE）。十四个工具覆盖项目/BRD、交付单元 PRD/AT 与交互原型发现、体检和草稿推送（不自动新建项目或单元，提交只落草稿、不自动确认）。鉴权默认采用平台级全项目长期 Bearer 令牌（向下兼容存量单项目令牌），服务端只存 SHA-256 摘要与独立 `lastProject` 路由偏好键（状态存储），账本只有 id、作用域、备注、掩码、人与时间、吊销状态；幂等键是「mcp 通道 + 外部 id + 外部版本」（Gitee #IL367H / #IL5Q0M）。 | `internal/mcp/mcp.go`（协议层）、`internal/bff/mcp.go`（鉴权与工具实现）、`internal/store/mcp_tokens.go`（事实与投影）、`web/src/components/McpAccess.vue`（配置页）；文档 `docs/MCP.md` |
 | 拍板 | 拍板（Decision） | 不可逆 / 判不了 / 越权时人做的决定，必须留证据。 | `domain.DecisionRecord`（`internal/domain/decision.go:184`）、`domain.DecisionRequest`（`:102`） |
 
 ---

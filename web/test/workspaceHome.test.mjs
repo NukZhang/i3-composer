@@ -99,7 +99,7 @@ test('normalizeAgentRows 合并 /api/workers/activity 实时在跑状态并保�
   assert.equal(res.items[2].tone, 't-ok');
 });
 
-test('normalizeIssueRows 按阻塞、仓库 Issue、锦程内创建筛选并保留「判不了」', () => {
+test('normalizeIssueRows 按阻塞、仓库 Issue、Ginloop 内创建筛选并保留「判不了」', () => {
   assert.equal(normalizeIssueRows(null).statusText, '判不了');
   const home = {
     issues: {

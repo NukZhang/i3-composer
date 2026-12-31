@@ -417,7 +417,7 @@ func (s *Server) resolveUnit(ctx context.Context, project ResolvedProject, argUn
 		if len(units) == 0 {
 			return ResolvedUnit{}, unitGuidanceError(
 				ErrCodeNoUnitsAvailable,
-				fmt.Sprintf("项目「%s」当前还没有任何交付单元。MCP 不支持自动新建交付单元，请先在锦程项目页创建或拆解交付单元后再推送。", projLabel),
+				fmt.Sprintf("项目「%s」当前还没有任何交付单元。MCP 不支持自动新建交付单元，请先在 Ginloop 项目页创建或拆解交付单元后再推送。", projLabel),
 				project, nil, false,
 			), nil
 		}
@@ -529,13 +529,13 @@ func (s *Server) resolveUnit(ctx context.Context, project ResolvedProject, argUn
 	if len(units) == 0 {
 		return ResolvedUnit{}, unitGuidanceError(
 			ErrCodeNoUnitsAvailable,
-			fmt.Sprintf("项目「%s」当前还没有任何交付单元（未找到「%s」）。MCP 不支持自动新建交付单元，请先在锦程项目页创建交付单元后再推送。", projLabel, queryLabel),
+			fmt.Sprintf("项目「%s」当前还没有任何交付单元（未找到「%s」）。MCP 不支持自动新建交付单元，请先在 Ginloop 项目页创建交付单元后再推送。", projLabel, queryLabel),
 			project, nil, false,
 		), nil
 	}
 	return ResolvedUnit{}, unitGuidanceError(
 		ErrCodeUnitNotFound,
-		fmt.Sprintf("项目「%s」下未找到匹配「%s」的交付单元。MCP 不支持自动新建交付单元，请先在锦程项目页创建该单元，或从以下已有交付单元中选择：", projLabel, queryLabel),
+		fmt.Sprintf("项目「%s」下未找到匹配「%s」的交付单元。MCP 不支持自动新建交付单元，请先在 Ginloop 项目页创建该单元，或从以下已有交付单元中选择：", projLabel, queryLabel),
 		project, units, len(units) == 1,
 	), nil
 }
@@ -582,7 +582,7 @@ func formatArtifactDraftMessage(r ArtifactDraftResult) string {
 	if r.UsedLastProject || r.UsedLastUnit {
 		tail = "如需推送到其他项目或单元，下次请直接指定名称。"
 	}
-	return fmt.Sprintf("已推送到项目「%s」· 交付单元「%s」%s：新增 %s 草稿 %s（未确认；请在锦程方案页复核）。%s%s",
+	return fmt.Sprintf("已推送到项目「%s」· 交付单元「%s」%s：新增 %s 草稿 %s（未确认；请在 Ginloop 方案页复核）。%s%s",
 		projName, unitName, routeHint, artLabel, r.V, adHint, tail)
 }
 
@@ -718,7 +718,7 @@ func (s *Server) callUnitArtifactTool(ctx context.Context, name string, rawArgs 
 			Total:           len(ordered),
 			Matched:         len(filtered),
 			Units:           filtered,
-			Note:            "仅列出该项目下已有活跃交付单元；MCP 不支持自动新建单元，如需新建请先在锦程项目页创建。",
+			Note:            "仅列出该项目下已有活跃交付单元；MCP 不支持自动新建单元，如需新建请先在 Ginloop 项目页创建。",
 		}
 		if lastUnitID != "" {
 			payload.LastUnit = lastUnitID
@@ -999,7 +999,7 @@ func unitArtifactToolDefinitions(project, projectName map[string]any, object fun
 	}
 	unitName := map[string]any{
 		"type":        "string",
-		"description": "可选：目标交付单元在锦程页面可见的名称，语义同 unit；同时传入 unit 与 unitName 时须指向同一单元。",
+		"description": "可选：目标交付单元在 Ginloop 页面可见的名称，语义同 unit；同时传入 unit 与 unitName 时须指向同一单元。",
 	}
 	artifact := map[string]any{
 		"type":        "string",
@@ -1010,7 +1010,7 @@ func unitArtifactToolDefinitions(project, projectName map[string]any, object fun
 		{
 			"name": ToolListUnits,
 			"description": "列出目标项目下已有的活跃交付单元（含单元名称、编码、类型、最新 PRD/AT 版本及是否为本项目上次推送单元）。" +
-				"不支持自动新建交付单元，如需新建请先在锦程项目页创建；只读，不改变上次项目/单元记忆。",
+				"不支持自动新建交付单元，如需新建请先在 Ginloop 项目页创建；只读，不改变上次项目/单元记忆。",
 			"inputSchema": object(map[string]any{
 				"project":     project,
 				"projectName": projectName,
@@ -1051,7 +1051,7 @@ func unitArtifactToolDefinitions(project, projectName map[string]any, object fun
 		},
 		{
 			"name": ToolSubmitArtifactDraft,
-			"description": "把一份 PRD 或 AT 正文作为**草稿版本**写进锦程已有项目的已有交付单元（不自动新建项目/单元，不自动接受/提交）。" +
+			"description": "把一份 PRD 或 AT 正文作为**草稿版本**写进 Ginloop 已有项目的已有交付单元（不自动新建项目/单元，不自动接受/提交）。" +
 				"支持两级默认路由（Project → Unit）：首次未指定将返回已有项目或单元列表供选择，推送成功后按项目记住该单元并同步记住项目，后续未指定自动沿用。" +
 				"回执必含 projectName、unitName、artifactLabel、version、usedLastProject、usedLastUnit、templateCheck、artifactPageUrl 与 detailAdPageUrl（下一步前往生成/查看 PBC 详细 AD）。同时给出 externalId 与 externalVersion 时幂等。",
 			"inputSchema": object(map[string]any{
@@ -1076,7 +1076,7 @@ func unitArtifactToolDefinitions(project, projectName map[string]any, object fun
 		},
 		{
 			"name": ToolGetArtifactTemplate,
-			"description": "只读获取锦程标准 PRD 或 AT Markdown 模板、模板版本号与章节规范（不落账）。",
+			"description": "只读获取 Ginloop 标准 PRD 或 AT Markdown 模板、模板版本号与章节规范（不落账）。",
 			"inputSchema": object(map[string]any{
 				"artifact": artifact,
 				"unitName": map[string]any{
@@ -1087,7 +1087,7 @@ func unitArtifactToolDefinitions(project, projectName map[string]any, object fun
 		},
 		{
 			"name": ToolCheckArtifactTemplate,
-			"description": "对 PRD 或 AT 正文执行纯只读确定性规范体检（不落账）。AT 复用锦程验收台权威解析器并精准定位重复编号、缺失 Given/When/Then、孤立 AT- 行阻断表格与缺列问题，推荐在 submit_artifact_draft 前自检修复。",
+			"description": "对 PRD 或 AT 正文执行纯只读确定性规范体检（不落账）。AT 复用 Ginloop 验收台权威解析器并精准定位重复编号、缺失 Given/When/Then、孤立 AT- 行阻断表格与缺列问题，推荐在 submit_artifact_draft 前自检修复。",
 			"inputSchema": object(map[string]any{
 				"artifact": artifact,
 				"text": map[string]any{

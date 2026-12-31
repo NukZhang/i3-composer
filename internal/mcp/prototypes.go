@@ -416,7 +416,7 @@ func prototypeToolDefinitions(project, projectName map[string]any, object func(m
 	}
 	unitName := map[string]any{
 		"type":        "string",
-		"description": "可选：目标交付单元在锦程页面可见的名称，语义同 unit；同时传入 unit 与 unitName 时须指向同一单元。",
+		"description": "可选：目标交付单元在 Ginloop 页面可见的名称，语义同 unit；同时传入 unit 与 unitName 时须指向同一单元。",
 	}
 	return []map[string]any{
 		{
@@ -432,7 +432,7 @@ func prototypeToolDefinitions(project, projectName map[string]any, object func(m
 		},
 		{
 			"name": ToolSubmitPrototype,
-			"description": "向锦程已有项目的已有交付单元导入或交付一份原型文件（支持 UTF-8 HTML 文本或 Base64 编码的 HTML/PNG/JPEG/PDF；严禁路径穿越，单文件上限 5 MiB）。" +
+			"description": "向 Ginloop 已有项目的已有交付单元导入或交付一份原型文件（支持 UTF-8 HTML 文本或 Base64 编码的 HTML/PNG/JPEG/PDF；严禁路径穿越，单文件上限 5 MiB）。" +
 				"默认 deliver=true：对 PBC 交付单元的 HTML 原型直接生成交付原型草稿（1.0.x）并同步入库原件，确保原型页立即交互渲染且被 PBC 详细 AD 的原型语义提取与漂移检测实时识别；" +
 				"传 deliver=false（或图片/PDF 原型）则作为评审原型原件导入暂存。支持 externalId / idempotencyKey 或完全相同文件+内容幂等去重。" +
 				"回执必含 projectName、unitName、fileName、version、delivered、idempotent、protoPageUrl、detailAdPageUrl 与 nextStep。",

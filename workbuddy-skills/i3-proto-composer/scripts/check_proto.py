@@ -318,7 +318,7 @@ def inline_local_assets(src_path: pathlib.Path, html_text: str) -> tuple[str, li
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="离线校验本地原型文件是否满足锦程 MCP 导入规范")
+    parser = argparse.ArgumentParser(description="离线校验本地原型文件是否满足 Ginloop MCP 导入规范")
     parser.add_argument("--file", required=True, help="待检查的本地原型文件路径")
     parser.add_argument("--inline-out", help="可选：将同目录相对 CSS/JS 只读内联后写入指定临时单文件 HTML（不改源文件）")
     parser.add_argument("--json", action="store_true", help="输出紧凑 JSON")

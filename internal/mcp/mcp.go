@@ -44,7 +44,7 @@ const (
 	ProtocolVersion20250326 = "2025-03-26"
 
 	// DefaultServerName 是 initialize 回执里的 serverInfo.name。
-	DefaultServerName = "jincheng"
+	DefaultServerName = "ginloop"
 	// DefaultServerVersion 与 web/package.json 的产品版本同口径；装配方可以覆盖。
 	DefaultServerVersion = "0.3.0"
 
@@ -545,8 +545,8 @@ func (s *Server) initialize(params json.RawMessage) (any, *failure) {
 		"protocolVersion": s.negotiate(p.ProtocolVersion),
 		"capabilities":    map[string]any{"tools": map[string]any{}},
 		"serverInfo":      map[string]any{"name": DefaultServerName, "version": s.serverVersion()},
-		"instructions": "锦程 · 平台级项目 BRD、交付单元 PRD/AT 与原型读写及模板体检（向下兼容存量单项目令牌）。\n" +
-			"1. 只往锦程已有项目与已有交付单元推送，不支持自动新建项目或新建单元；可用 list_projects 查项目、list_units 查项目下交付单元、list_prototypes 查单元已有原型。\n" +
+		"instructions": "Ginloop · 平台级项目 BRD、交付单元 PRD/AT 与原型读写及模板体检（向下兼容存量单项目令牌）。\n" +
+			"1. 只往 Ginloop 已有项目与已有交付单元推送，不支持自动新建项目或新建单元；可用 list_projects 查项目、list_units 查项目下交付单元、list_prototypes 查单元已有原型。\n" +
 			"2. 支持两级默认路由（Project → Unit）：首次未指定将返回已有项目或单元列表供用户确认，推送成功后自动记住并后续沿用；只读工具不会改变上次目标；存量单项目令牌跨项目返回 403。\n" +
 			"3. 每次 submit_brd_draft 完成后必须醒目展示：目标项目名称（projectName）、版本号（version）、是否沿用上次项目（usedLastProject）及确认页链接（brdPageUrl）。\n" +
 			"4. 每次 submit_artifact_draft（PRD/AT）完成后必须醒目展示：目标项目名称（projectName）、目标交付单元名称（unitName）、制品类型（PRD/AT）、版本号（version）、是否沿用上次目标（usedLastProject/usedLastUnit）、当前文档方案页直达链接（artifactPageUrl）以及「下一步前往生成/查看 PBC 详细 AD」直达链接（detailAdPageUrl）。\n" +
@@ -856,7 +856,7 @@ func projectMismatchFailure(scope Scope, given string) *failure {
 		return &failure{
 			status: http.StatusForbidden,
 			code:   CodeForbidden,
-			message: fmt.Sprintf("当前连接器绑定的是项目「%s」（%s），与指定的「%s」不一致，已拦截操作以防误推。请确认目标项目名称，或在锦程为目标项目重新生成连接器令牌。",
+			message: fmt.Sprintf("当前连接器绑定的是项目「%s」（%s），与指定的「%s」不一致，已拦截操作以防误推。请确认目标项目名称，或在 Ginloop 为目标项目重新生成连接器令牌。",
 				scope.ProjectName, scope.Project, given),
 		}
 	}
@@ -1080,13 +1080,13 @@ func (s *Server) resolveProject(ctx context.Context, argProject, argProjectName 
 			if len(visible) == 0 {
 				return ResolvedProject{}, projectGuidanceError(
 					ErrCodeNoProjectsAvailable,
-					"锦程当前还没有任何活跃项目。MCP 不支持自动新建项目，请先在锦程工作台创建项目后再推送。",
+					"Ginloop 当前还没有任何活跃项目。MCP 不支持自动新建项目，请先在 Ginloop 工作台创建项目后再推送。",
 					nil,
 				), nil
 			}
 			return ResolvedProject{}, projectGuidanceError(
 				ErrCodeProjectSelectionRequired,
-				"首次推送请先指定目标项目（推送成功后将自动记住该项目，后续未指定项目时默认沿用）。MCP 不支持自动新建项目，请先从以下锦程已有项目中选择：",
+				"首次推送请先指定目标项目（推送成功后将自动记住该项目，后续未指定项目时默认沿用）。MCP 不支持自动新建项目，请先从以下 Ginloop 已有项目中选择：",
 				visible,
 			), nil
 		}
@@ -1108,9 +1108,9 @@ func (s *Server) resolveProject(ctx context.Context, argProject, argProjectName 
 		if lastLabel == "" {
 			lastLabel = lastID
 		}
-		msg := fmt.Sprintf("上次推送的项目「%s」已归档或不存在，无法继续沿用。MCP 不支持自动新建项目，请从以下锦程已有项目中重新选择目标项目：", lastLabel)
+		msg := fmt.Sprintf("上次推送的项目「%s」已归档或不存在，无法继续沿用。MCP 不支持自动新建项目，请从以下 Ginloop 已有项目中重新选择目标项目：", lastLabel)
 		if len(visible) == 0 {
-			msg = fmt.Sprintf("上次推送的项目「%s」已归档或不存在，且锦程当前没有其他活跃项目。MCP 不支持自动新建项目，请先在锦程恢复或创建项目后再推送。", lastLabel)
+			msg = fmt.Sprintf("上次推送的项目「%s」已归档或不存在，且 Ginloop 当前没有其他活跃项目。MCP 不支持自动新建项目，请先在 Ginloop 恢复或创建项目后再推送。", lastLabel)
 		}
 		return ResolvedProject{}, projectGuidanceError(ErrCodeLastProjectUnavailable, msg, visible), nil
 	}
@@ -1190,13 +1190,13 @@ func (s *Server) resolveProject(ctx context.Context, argProject, argProjectName 
 		}
 		return ResolvedProject{}, projectGuidanceError(
 			ErrCodeProjectArchived,
-			fmt.Sprintf("项目「%s」（%s）已归档，无法经 MCP 操作；请先在锦程恢复该项目，或从以下活跃项目中选择：", name, lookup.Project.ID),
+			fmt.Sprintf("项目「%s」（%s）已归档，无法经 MCP 操作；请先在 Ginloop 恢复该项目，或从以下活跃项目中选择：", name, lookup.Project.ID),
 			visible,
 		), nil
 	}
 	return ResolvedProject{}, projectGuidanceError(
 		ErrCodeProjectNotFound,
-		fmt.Sprintf("未找到匹配「%s」的已有项目。MCP 不支持自动新建项目，请先在锦程工作台创建该项目，或从以下已有项目中选择：", queryLabel),
+		fmt.Sprintf("未找到匹配「%s」的已有项目。MCP 不支持自动新建项目，请先在 Ginloop 工作台创建该项目，或从以下已有项目中选择：", queryLabel),
 		visible,
 	), nil
 }
@@ -1220,13 +1220,13 @@ func formatDraftMessage(r DraftResult) string {
 	}
 	switch r.RoutedFrom {
 	case RouteLastProject:
-		return fmt.Sprintf("已自动沿用上次推送的项目「%s」：新增 BRD 草稿 %s（未确认；确认请在锦程页面完成）。如需推送到其他项目，下次请指定项目名称。",
+		return fmt.Sprintf("已自动沿用上次推送的项目「%s」：新增 BRD 草稿 %s（未确认；确认请在 Ginloop 页面完成）。如需推送到其他项目，下次请指定项目名称。",
 			name, r.V)
 	case RouteExplicit:
-		return fmt.Sprintf("已推送到项目「%s」：新增 BRD 草稿 %s（未确认；确认请在锦程页面完成）",
+		return fmt.Sprintf("已推送到项目「%s」：新增 BRD 草稿 %s（未确认；确认请在 Ginloop 页面完成）",
 			name, r.V)
 	default:
-		return fmt.Sprintf("已为项目「%s」新增草稿 %s（未确认；确认请在锦程页面完成）",
+		return fmt.Sprintf("已为项目「%s」新增草稿 %s（未确认；确认请在 Ginloop 页面完成）",
 			name, r.V)
 	}
 }
@@ -1296,7 +1296,7 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Sco
 			Total:        len(visible),
 			Matched:      len(filtered),
 			Projects:     filtered,
-			Note:         "仅列出锦程已有活跃项目；MCP 不支持自动新建项目，如需新建请先在锦程工作台创建。",
+			Note:         "仅列出 Ginloop 已有活跃项目；MCP 不支持自动新建项目，如需新建请先在 Ginloop 工作台创建。",
 		}
 		if scope.IsAllProjects() && scope.LastProject != "" {
 			payload.LastProject = scope.LastProject
@@ -1580,13 +1580,13 @@ func storeListPayload(resolved ResolvedProject, versions []VersionSummary) (stri
 func ToolDefinitions() []map[string]any {
 	project := map[string]any{
 		"type": "string",
-		"description": "可选：目标项目名称（锦程页面可见的项目名）或项目 id。" +
+		"description": "可选：目标项目名称（Ginloop 页面可见的项目名）或项目 id。" +
 			"平台级全项目令牌留空时自动沿用上次推送的项目（首次无记录将返回已有项目列表供选择）；" +
 			"存量单项目令牌留空自动使用绑定项目，跨项目返回 403。",
 	}
 	projectName := map[string]any{
 		"type":        "string",
-		"description": "可选：目标项目在锦程页面上可见的名称，语义同 project；若同时传 project 与 projectName 须指向同一项目。",
+		"description": "可选：目标项目在 Ginloop 页面上可见的名称，语义同 project；若同时传 project 与 projectName 须指向同一项目。",
 	}
 	object := func(props map[string]any, required ...string) map[string]any {
 		req := required
@@ -1603,8 +1603,8 @@ func ToolDefinitions() []map[string]any {
 	defs := []map[string]any{
 		{
 			"name": ToolListProjects,
-			"description": "列出锦程中已有的活跃项目（不含已归档项目），返回项目名称、项目 id、所属工作空间、最近 BRD 版本及是否为本令牌上次推送项目。" +
-				"用于确认目标项目或切换推送目标；MCP 不支持自动新建项目，新项目请先在锦程工作台创建。",
+			"description": "列出 Ginloop 中已有的活跃项目（不含已归档项目），返回项目名称、项目 id、所属工作空间、最近 BRD 版本及是否为本令牌上次推送项目。" +
+				"用于确认目标项目或切换推送目标；MCP 不支持自动新建项目，新项目请先在 Ginloop 工作台创建。",
 			"inputSchema": object(map[string]any{
 				"query": map[string]any{
 					"type":        "string",
@@ -1632,7 +1632,7 @@ func ToolDefinitions() []map[string]any {
 		},
 		{
 			"name": ToolSubmitBRDDraft,
-			"description": "把一份 BRD 正文作为一个**草稿版本**写进锦程已有项目（不自动新建项目；不自动确认，确认由人在锦程页面完成）。" +
+			"description": "把一份 BRD 正文作为一个**草稿版本**写进 Ginloop 已有项目（不自动新建项目；不自动确认，确认由人在 Ginloop 页面完成）。" +
 				"留空项目参数时：若本令牌已记住上次推送项目则自动沿用，首次无记录则返回已有项目列表引导选择；指定项目推送成功后更新上次推送项目记录。" +
 				"回执必含目标项目名称（projectName）、version、usedLastProject、templateCheck 摘要与 brdPageUrl。同时给出 externalId 与 externalVersion 时按「外部 id + 外部版本」幂等。",
 			"inputSchema": object(map[string]any{
@@ -1653,7 +1653,7 @@ func ToolDefinitions() []map[string]any {
 		},
 		{
 			"name": ToolGetBRDTemplate,
-			"description": "只读获取锦程标准 BRD Markdown 模板、模板版本号及 7 个标准结构化章节规范（不落账）。",
+			"description": "只读获取 Ginloop 标准 BRD Markdown 模板、模板版本号及 7 个标准结构化章节规范（不落账）。",
 			"inputSchema": object(map[string]any{
 				"projectName": map[string]any{
 					"type":        "string",
@@ -1663,7 +1663,7 @@ func ToolDefinitions() []map[string]any {
 		},
 		{
 			"name": ToolCheckBRDTemplate,
-			"description": "按锦程标准 BRD 模板对草稿正文执行纯只读确定性解析检查（不落账），返回 ready / complete / pbcLocked、各章节统计、缺失项与诊断问题，便于在 submit_brd_draft 前完成零告警自检。",
+			"description": "按 Ginloop 标准 BRD 模板对草稿正文执行纯只读确定性解析检查（不落账），返回 ready / complete / pbcLocked、各章节统计、缺失项与诊断问题，便于在 submit_brd_draft 前完成零告警自检。",
 			"inputSchema": object(map[string]any{
 				"text": map[string]any{
 					"type":        "string",
