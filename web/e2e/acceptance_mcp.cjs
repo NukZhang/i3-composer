@@ -98,7 +98,7 @@ async function main() {
   });
   assert.equal(r.status, 200);
   assert.equal(r.body.result.protocolVersion, '2025-06-18');
-  assert.equal(r.body.result.serverInfo.name, 'jincheng');
+  assert.equal(r.body.result.serverInfo.name, 'ginloop');
   assert.deepEqual(r.body.result.capabilities, { tools: {} });
 
   r = await mcp(token, { jsonrpc: '2.0', method: 'notifications/initialized' });
@@ -639,11 +639,11 @@ async function main() {
       assert.equal(await card.locator('[data-mcp-env="local"]').getAttribute('aria-pressed'), 'true');
       const localEp = (await card.locator('[data-mcp-endpoint]').textContent()).trim();
       assert.equal(localEp, 'http://127.0.0.1:8080/mcp');
-      assert.equal(JSON.parse(await card.locator('[data-mcp-snippet]').textContent()).mcpServers.jincheng.url, 'http://127.0.0.1:8080/mcp');
+      assert.equal(JSON.parse(await card.locator('[data-mcp-snippet]').textContent()).mcpServers.ginloop.url, 'http://127.0.0.1:8080/mcp');
 
       await card.locator('[data-mcp-env="test"]').click();
       assert.equal((await card.locator('[data-mcp-endpoint]').textContent()).trim(), 'http://58.87.67.254:8080/mcp');
-      assert.equal(JSON.parse(await card.locator('[data-mcp-snippet]').textContent()).mcpServers.jincheng.url, 'http://58.87.67.254:8080/mcp');
+      assert.equal(JSON.parse(await card.locator('[data-mcp-snippet]').textContent()).mcpServers.ginloop.url, 'http://58.87.67.254:8080/mcp');
 
       await card.locator('[data-mcp-env="prod"]').click();
       if (await card.locator('[data-mcp-endpoint]').count()) {
@@ -671,7 +671,7 @@ async function main() {
       assert.match(tableText, /界面验收 · WorkBuddy/, '列表应展示备注');
       const snippet = await card.locator('[data-mcp-snippet]').textContent();
       const parsedSnippet = JSON.parse(snippet);
-      const jc = parsedSnippet.mcpServers.jincheng;
+      const jc = parsedSnippet.mcpServers.ginloop;
       assert.equal(jc.type, 'http');
       assert.equal(jc.url, 'http://127.0.0.1:8080/mcp');
       assert.equal(Array.isArray(jc.headers), false, 'WorkBuddy 运行时要求 headers 为键值对象而非数组');

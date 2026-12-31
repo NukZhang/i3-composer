@@ -146,8 +146,8 @@ func TestMCPHandshakeAndToolsListOverHTTP(t *testing.T) {
 	if result["protocolVersion"] != "2025-06-18" {
 		t.Fatalf("协议版本不对：%v", result["protocolVersion"])
 	}
-	if result["serverInfo"].(map[string]any)["name"] != "jincheng" {
-		t.Fatalf("serverInfo.name 应为 jincheng：%v", result["serverInfo"])
+	if result["serverInfo"].(map[string]any)["name"] != "ginloop" {
+		t.Fatalf("serverInfo.name 应为 ginloop：%v", result["serverInfo"])
 	}
 	if _, ok := result["capabilities"].(map[string]any)["tools"]; !ok {
 		t.Fatalf("capabilities 必须声明 tools：%v", result["capabilities"])
@@ -743,13 +743,13 @@ func TestMCPEndpointReflectsPublicURL(t *testing.T) {
 	if err := json.Unmarshal([]byte(cfgRaw), &cfg); err != nil {
 		t.Fatalf(".mcp.json 片段不是合法 JSON：%v\n%s", err, cfgRaw)
 	}
-	jincheng := cfg["mcpServers"].(map[string]any)["jincheng"].(map[string]any)
-	if jincheng["url"] != "http://127.0.0.1:8080/mcp" {
-		t.Fatalf("未配 PublicURL 时 configExample url 应默认本地地址，实际 %v", jincheng["url"])
+	ginloopCfg := cfg["mcpServers"].(map[string]any)["ginloop"].(map[string]any)
+	if ginloopCfg["url"] != "http://127.0.0.1:8080/mcp" {
+		t.Fatalf("未配 PublicURL 时 configExample url 应默认本地地址，实际 %v", ginloopCfg["url"])
 	}
-	headers, ok := jincheng["headers"].(map[string]any)
+	headers, ok := ginloopCfg["headers"].(map[string]any)
 	if !ok {
-		t.Fatalf("headers 必须是普通键值对象（WorkBuddy 5.12.3 运行时要求，不能是数组），实际 %T %v", jincheng["headers"], jincheng["headers"])
+		t.Fatalf("headers 必须是普通键值对象（WorkBuddy 5.12.3 运行时要求，不能是数组），实际 %T %v", ginloopCfg["headers"], ginloopCfg["headers"])
 	}
 	if headers["Authorization"] != "Bearer <MCP 访问令牌>" {
 		t.Fatalf("headers.Authorization 占位符不对：%v", headers["Authorization"])
@@ -783,7 +783,7 @@ func TestMCPEndpointReflectsPublicURL(t *testing.T) {
 	if err := json.Unmarshal([]byte(issued["configExample"].(string)), &issuedCfg); err != nil {
 		t.Fatalf("签发回执 configExample 不是合法 JSON：%v", err)
 	}
-	issuedHeaders, ok := issuedCfg["mcpServers"].(map[string]any)["jincheng"].(map[string]any)["headers"].(map[string]any)
+	issuedHeaders, ok := issuedCfg["mcpServers"].(map[string]any)["ginloop"].(map[string]any)["headers"].(map[string]any)
 	if !ok {
 		t.Fatalf("签发回执 headers 必须是对象，不能是数组：%v", issuedCfg)
 	}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""本地离线兜底 PRD 体检脚本：镜像锦程 domain.AnalyzePRDTemplate 规则（零第三方依赖）。"""
+"""本地离线兜底 PRD 体检脚本：镜像 Ginloop domain.AnalyzePRDTemplate 规则（零第三方依赖）。"""
 import argparse
 import json
 import pathlib
@@ -246,7 +246,7 @@ def analyze(md: str, file_name: str = "") -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="离线校验 PRD Markdown 是否满足锦程标准模板规范")
+    parser = argparse.ArgumentParser(description="离线校验 PRD Markdown 是否满足 Ginloop 标准模板规范")
     parser.add_argument("--file", required=True, help="待检查的 PRD Markdown 文件路径")
     parser.add_argument("--json", action="store_true", help="输出紧凑 JSON")
     args = parser.parse_args()

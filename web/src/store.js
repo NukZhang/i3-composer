@@ -583,9 +583,9 @@ export function myTodoOf(item) {
 }
 
 // sourceLabel 是需求池「来源」列的短标签：编号能点开就只写编号，
-// 指向本机就写「锦程内创建」——不写「未知」，那会让人以为读失败了。
+// 指向本机就写「Ginloop 内创建」——不写「未知」，那会让人以为读失败了。
 export function sourceLabel(source) {
-  if (!source || source.kind !== 'issue') return '锦程内创建';
+  if (!source || source.kind !== 'issue') return 'Ginloop 内创建';
   return source.number ? '#' + source.number : '仓库 Issue';
 }
 
@@ -599,7 +599,7 @@ export function sourceStateLabel(source) {
 export const ISSUE_SOURCE_FILTERS = [
   { key: 'all', label: '全部来源' },
   { key: 'issue', label: '仓库 Issue' },
-  { key: 'i3', label: '锦程内创建' },
+  { key: 'i3', label: 'Ginloop 内创建' },
   { key: 'closed', label: '来源已关闭' },
 ];
 

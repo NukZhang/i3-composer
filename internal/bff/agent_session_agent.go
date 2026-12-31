@@ -134,7 +134,7 @@ func (s *Server) agentSessionPrompt(ctx context.Context, a *domain.Agent) (strin
 	base := strings.TrimSpace(a.Prompt)
 	var b strings.Builder
 	name := sessionAgentName(a)
-	fmt.Fprintf(&b, "你是 %s（%s），i3 Composer 交付工作台里的数字执行者。\n", name, a.ID)
+	fmt.Fprintf(&b, "你是 %s（%s），Ginloop 交付工作台里的数字执行者。\n", name, a.ID)
 	if strings.TrimSpace(a.Spe) != "" {
 		fmt.Fprintf(&b, "岗位职责：%s。\n", strings.TrimSpace(a.Spe))
 	}

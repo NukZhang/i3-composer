@@ -74,7 +74,7 @@ test('已收口的档（待打 tag / 已验 / 已发布）不算我的待办', (
 });
 
 test('需求池来源列：i3 本机 / GitLab / GitHub 各自可辨认，关闭单独说', () => {
-  assert.equal(sourceLabel(null), '锦程内创建');
+  assert.equal(sourceLabel(null), 'Ginloop 内创建');
   assert.equal(sourceLabel({ kind: 'issue', provider: 'gitlab', number: '42', url: 'https://x/-/issues/42' }), '#42');
   assert.equal(sourceLabel({ kind: 'issue', provider: 'github', number: '7', url: 'https://x/issues/7' }), '#7');
   assert.equal(sourceStateLabel({ kind: 'issue', provider: 'gitlab', state: 'closed' }), '来源已关闭');
@@ -132,7 +132,7 @@ test('需求池来源列筛选：切换筛选只改可见行，行上的来源�
   assert.deepEqual(visible('i3'), ['US-03']);
   assert.deepEqual(visible('closed'), ['US-02', 'US-04']);
   // 行上的来源结论与筛选无关：筛到「仓库 Issue」时本机那条只是不显示，不是变成仓库来源。
-  assert.equal(sourceLabel(rows[2].source), '锦程内创建');
+  assert.equal(sourceLabel(rows[2].source), 'Ginloop 内创建');
   assert.equal(sourceStateLabel(rows[1].source), '来源已关闭');
 });
 
@@ -141,5 +141,5 @@ test('来源列组件写明提供方，并沿用来源摘要里的链接与关�
   assert.match(component, /PROVIDERS = \{ gitlab: 'GitLab', github: 'GitHub'/);
   assert.match(component, /data-testid="issue-source-provider"/);
   assert.match(component, /来源已关闭/);
-  assert.match(component, /锦程内创建/);
+  assert.match(component, /Ginloop 内创建/);
 });

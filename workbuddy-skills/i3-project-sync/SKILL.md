@@ -1,18 +1,18 @@
 ---
 name: i3-project-sync
-display_name: 锦程整项目设计目录扫描与批量同步
-display_name_en: i3 Composer Project Directory Scanner & Batch Sync
-description: 当用户需要把一个包含 BRD、多个 PBC 的 PRD、多个 PBC 的 AT/测试要点以及多个 PBC 的 HTML 原型的本地设计目录（如产品设计整包目录）扫描梳理、确认映射并按锦程两段式 AD 顺序分步批量导入到锦程（i3-composer）项目时自动触发。采用严格两阶段安全工作流：阶段 1 只读扫描本地目录并查询锦程已有项目与交付单元，输出清晰的「本地文件 ↔ 目标项目 / 交付单元 / 制品类型 / 预检结果 / 计划动作」映射确认表（0 写入），待用户确认后再执行阶段 2 分步批量导入；绝不自动新建项目或交付单元，全程纯业务语言并输出含完整可点击 http(s):// 链接的批量汇总表。
-description_zh: 只读扫描整项目本地设计目录，自动识别 BRD、各 PBC 的 PRD/AT/HTML 原型并输出映射确认表（确认前 0 写入），用户确认后按两段式 AD 顺序安全分步批量导入锦程并汇总全部直达链接。
-description_en: Read-only scan a full local project design directory to classify BRD, per-PBC PRD, AT, and HTML prototypes, present a zero-write mapping confirmation table, and execute safe ordered batch imports into i3-composer with clickable summary links.
-when-to-use: 当用户说“扫描这个项目目录并同步到锦程”“把这个设计包里的 BRD/PRD/AT/原型批量导入锦程”“先帮我看看这个目录里有哪些可以导入锦程的文件”“整项目导入”或任何涉及对整个本地设计文件夹进行识别、映射确认与批量推送的请求时自动使用。
+display_name: Ginloop 整项目设计目录扫描与批量同步
+display_name_en: Ginloop Project Directory Scanner & Batch Sync
+description: 当用户需要把一个包含 BRD、多个 PBC 的 PRD、多个 PBC 的 AT/测试要点以及多个 PBC 的 HTML 原型的本地设计目录（如产品设计整包目录）扫描梳理、确认映射并按 Ginloop 两段式 AD 顺序分步批量导入到 Ginloop（原锦程 / i3-composer）项目时自动触发。采用严格两阶段安全工作流：阶段 1 只读扫描本地目录并查询 Ginloop 已有项目与交付单元，输出清晰的「本地文件 ↔ 目标项目 / 交付单元 / 制品类型 / 预检结果 / 计划动作」映射确认表（0 写入），待用户确认后再执行阶段 2 分步批量导入；绝不自动新建项目或交付单元，全程纯业务语言并输出含完整可点击 http(s):// 链接的批量汇总表。
+description_zh: 只读扫描整项目本地设计目录，自动识别 BRD、各 PBC 的 PRD/AT/HTML 原型并输出映射确认表（确认前 0 写入），用户确认后按两段式 AD 顺序安全分步批量导入 Ginloop 并汇总全部直达链接。
+description_en: Read-only scan a full local project design directory to classify BRD, per-PBC PRD, AT, and HTML prototypes, present a zero-write mapping confirmation table, and execute safe ordered batch imports into Ginloop (i3-composer) with clickable summary links.
+when-to-use: 当用户说“扫描这个项目目录并同步到 Ginloop”“把这个设计包里的 BRD/PRD/AT/原型批量导入 Ginloop”“先帮我看看这个目录里有哪些可以导入 Ginloop 的文件”“整项目导入”或任何涉及对整个本地设计文件夹进行识别、映射确认与批量推送到 Ginloop（原锦程）的请求时自动使用。
 version: "1.0.0"
 user-invocable: true
 disable-model-invocation: false
 allowed-tools: [Read, Grep, Glob, Write, Edit, Bash]
 ---
 
-# 锦程整项目设计目录扫描与批量同步编排器
+# Ginloop 整项目设计目录扫描与批量同步编排器
 
 本技能面向拥有整套本地产品设计目录（同时包含项目级 BRD、多个 PBC 的 PRD、AT/测试要点以及 HTML 原型）的团队，提供**「先只读扫描确认映射（0 写入）→ 后按两段式 AD 顺序分步批量导入」**的安全编排工作流。
 
@@ -26,12 +26,12 @@ allowed-tools: [Read, Grep, Glob, Write, Edit, Bash]
 1. **阶段 1 绝对 0 写入**：
    - 在用户确认映射对照表之前，**只能**执行只读扫描脚本与只读查询（`list_projects`、`list_units`、`list_brd_versions`、`list_artifact_versions`、`list_prototypes`），**严禁调用任何写入工具**（`submit_brd_draft` / `submit_artifact_draft` / `submit_prototype`），除非用户在本轮指令中已明确指定完整清单并授权直接导入。
 2. **绝不自动新建项目或交付单元**：
-   - 目标项目与 PBC 交付单元必须先在锦程工作台存在；找不到目标项目或交付单元时立即停下来请用户确认或在锦程创建，严禁编造或乱推。
+   - 目标项目与 PBC 交付单元必须先在 Ginloop 工作台存在；找不到目标项目或交付单元时立即停下来请用户确认或在 Ginloop 创建，严禁编造或乱推。
 3. **只读本地素材目录**：
    - 严禁修改、删除或重命名用户本地设计目录中的任何源文件。
 4. **对外回复 100% 纯业务语言 + 完整可点击 `http(s)://...` 链接**：
    - 严禁暴露项目内部 ID、单元内部 ID、工具名、连接器名、错误码或原始 JSON。
-   - 所有返回给用户的页面链接（BRD 页、方案页、原型页、PBC 详细 AD 页），**必须读取 `~/.workbuddy/mcp.json` 中 `jincheng.url` 的 origin（如 `http://127.0.0.1:8080`）拼成完整 `http(s)://...` URL**，绝不输出相对路径 `/?view=...`。
+   - 所有返回给用户的页面链接（BRD 页、方案页、原型页、PBC 详细 AD 页），**必须读取 `~/.workbuddy/mcp.json` 中 `ginloop`（兼容旧名 `jincheng`）的 `url` 的 origin（如 `http://127.0.0.1:8080`）拼成完整 `http(s)://...` URL**，绝不输出相对路径 `/?view=...`。
 
 ---
 
@@ -52,7 +52,7 @@ python3 ~/.workbuddy/skills/i3-project-sync/scripts/scan_project_dir.py --dir "<
 - **原型**（各 PBC 的 HTML 交互原型及图片/PDF 原型，自动区分代表页、导航页与外部参考原型）
 - 其余架构文档、数据模型、评审记录与表格将汇总在跳过统计中，不干扰主映射清单。
 
-### 第 2 步：查询锦程已有项目与交付单元（纯只读）
+### 第 2 步：查询 Ginloop 已有项目与交付单元（纯只读）
 
 1. 调用 `list_projects({})` 定位目标项目（若用户未指定目标项目或存在歧义，在映射确认阶段一并列出已有项目名称请用户选定）。
 2. 若目标项目已明确，调用 `list_units({ projectName: "<目标项目名>" })` 获取该项目当前已有的全部交付单元（PBC 名称与编码），将扫描结果中的 `inferredUnitHint` 与远端已有 PBC 做对齐匹配；无法唯一确定的标为 **`待确认`**。
@@ -83,7 +83,7 @@ python3 ~/.workbuddy/skills/i3-project-sync/scripts/scan_project_dir.py --dir "<
 1. **仅先导入项目级 BRD**：按 `i3-brd-composer` 规则调用 `check_brd_template` 体检修复，再调用 `submit_brd_draft` 推送 BRD 草稿。
 2. **立即停步并引导两段式 AD 流程**（严禁强推或编造 PBC 单元）：
    - 给出完整 `http(s)://...` BRD 确认页链接；
-   - 清晰引导用户在锦程完成：**确认 BRD → 生成项目级宏观 AD → 绑定/创建 PBC 交付单元骨架**；
+   - 清晰引导用户在 Ginloop 完成：**确认 BRD → 生成项目级宏观 AD → 绑定/创建 PBC 交付单元骨架**；
    - 说明建好 PBC 单元后，只需再说一句「继续同步剩余 PRD/AT/原型」，即可接续完成各 PBC 的批量导入。
 
 ### 分支 B：目标项目已有 PBC 交付单元

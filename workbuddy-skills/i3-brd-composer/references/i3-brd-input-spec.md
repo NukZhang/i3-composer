@@ -1,6 +1,6 @@
-# 锦程 BRD 输入要求规范（对齐 pbc-ddd-architect 1.1.1）
+# Ginloop BRD 输入要求规范（对齐 pbc-ddd-architect 1.1.1）
 
-> 对应模板版本：`brd-template-v1`（锦程确定性解析器、路径 A 架构设计与 GinCode 1.1.1 规模门禁统一口径）
+> 对应模板版本：`brd-template-v1`（Ginloop 确定性解析器、路径 A 架构设计与 GinCode 1.1.1 规模门禁统一口径）
 
 ## 1. 基础技术红线
 
@@ -40,4 +40,4 @@
 
 - **项目发现与默认路由（A 方案）**：优先调用 `list_projects({})` 获取当前活跃项目列表与本令牌上次推送状态（不提供自动新建项目）。首次未指定项目时服务端返回已有项目列表引导选择；推送成功后记住该令牌的上次推送项目，后续未指定项目自动沿用（仅 `submit_brd_draft` 成功更新，只读查询不改变偏好）。
 - **精准匹配与防误推校验**：显式指定项目名或简称时按精确名/结构化防误推规则路由；多命中返回歧义候选，不存在或已归档明确拦截零落账；存量单项目令牌跨项目返回 403 且 `list_projects` 不泄漏他项。
-- **回执必显项目名与自动版本递增**：每次推送回执必须醒目展示目标项目名称（`projectName`）、是否沿用上次项目及 `brdPageUrl`；每次实质更新沿用 `latestExternalId` 并递增 `latestExternalVersion`；工具永远只落草稿，确认由用户在锦程页面完成。
+- **回执必显项目名与自动版本递增**：每次推送回执必须醒目展示目标项目名称（`projectName`）、是否沿用上次项目及 `brdPageUrl`；每次实质更新沿用 `latestExternalId` 并递增 `latestExternalVersion`；工具永远只落草稿，确认由用户在 Ginloop 页面完成。

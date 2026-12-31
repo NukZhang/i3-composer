@@ -333,11 +333,11 @@ onUnmounted(() => {
 
 <template>
   <div class="topbar" :class="{ 'ad-topbar': adStage }">
-    <!-- 产品名「锦程」与对外说法「智能应用工厂」口径见 docs/glossary.md；
-         仓库标识仍叫 i3-composer，界面只写产品名，不混用代码标识。 -->
+    <!-- 产品名「Ginloop」（原 i3 / 锦程）与对外说法「智能应用工厂」口径见 docs/glossary.md；
+         仓库标识仍沿用 i3-composer，界面只写产品名，不混用代码标识。 -->
     <div class="brand">
-      <span class="logo">锦</span>
-      <span>锦程<small>智能应用工厂 · 编辑 → 提交 → 构建 → 交付</small></span>
+      <span class="logo" aria-hidden="true">G</span>
+      <span>Ginloop<small>智能应用工厂 · 编辑 → 提交 → 构建 → 交付</small></span>
     </div>
     <nav class="mods">
       <!-- 蓝图不再锁死（#IL2RJ5）：它就是项目级的那张图，与侧栏同一个视图。 -->

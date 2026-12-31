@@ -291,7 +291,7 @@ func (s *Server) recordDefectIssue(ctx context.Context, unit string, defect doma
 // 仓库里看这条 issue 的人不需要再回来问「哪一条、哪个提交、什么证据」。
 func (s *Server) defectIssueBody(ctx context.Context, unit string, v *store.View, defect domain.Defect) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "**来源**：锦程工作台 · 单元 `%s` · 缺陷 `%s`（%s）\n\n", unit, defect.ID, defect.Sev)
+	fmt.Fprintf(&b, "**来源**：Ginloop 工作台 · 单元 `%s` · 缺陷 `%s`（%s）\n\n", unit, defect.ID, defect.Sev)
 	fmt.Fprintf(&b, "**现象**：%s\n\n", strings.TrimSpace(defect.T))
 	if strings.TrimSpace(defect.Steps) != "" {
 		fmt.Fprintf(&b, "**复现步骤**\n\n%s\n\n", strings.TrimSpace(defect.Steps))
@@ -356,7 +356,7 @@ func (s *Server) commentDefectIssue(w http.ResponseWriter, r *http.Request, c re
 		return fmt.Errorf("%w：缺陷 %s 写回的是 %s/%s，当前项目绑定的是 %s/%s，请先核对仓库绑定",
 			errBadRequest, defect.ID, issue.Provider, issue.Repo, binding.Provider, binding.Repo)
 	}
-	text := fmt.Sprintf("【锦程交付回写】单元 %s · 工作项 %s「%s」已交付：%s。缺陷 %s（%s）请在仓库里复核。",
+	text := fmt.Sprintf("【Ginloop 交付回写】单元 %s · 工作项 %s「%s」已交付：%s。缺陷 %s（%s）请在仓库里复核。",
 		unit, item.ID, item.Title, deliverySummary(item), defect.ID, defect.Sev)
 	if err := scm.CommentIssue(r.Context(), scmHTTPClient, scm.IssueRef{Ref: ref, Number: issue.Number}, text); err != nil {
 		s.recordDefectIssueFailure(r.Context(), unit, defect.ID, err)

@@ -1,6 +1,6 @@
-# 锦程（i3 Composer）标准文档模板
+# Ginloop 标准文档模板
 
-本目录维护锦程 3 套官方标准 Markdown 模板，与后端单一来源（`internal/domain/brd_template.go`、`internal/domain/prd_at_template.go`）严格同源并由 Go 单元测试防漂移。
+本目录维护 Ginloop 3 套官方标准 Markdown 模板，与后端单一来源（`internal/domain/brd_template.go`、`internal/domain/prd_at_template.go`）严格同源并由 Go 单元测试防漂移。
 
 ## 模板清单与适用阶段
 
@@ -26,9 +26,9 @@
 - 在 `## 5. 验收要点` 使用可断言句式（`当……则……` 或 `Given / When / Then`），方便与 AT 及详细 AD 对齐。
 
 ### 3. AT 解析注意事项（避开三大整份拒收陷阱）
-锦程验收台与流水线共用确定性解析器（`domain.DeliveryChecksFromAT` / `ChecksFromAT`），触发以下任一问题会导致**整份 AT 被识别为 0 条用例**：
+Ginloop 验收台与流水线共用确定性解析器（`domain.DeliveryChecksFromAT` / `ChecksFromAT`），触发以下任一问题会导致**整份 AT 被识别为 0 条用例**：
 1. **重复编号**：全篇 `AT-` / `AC-` / `TC-` 编号必须全局唯一（无论段落还是表格）。
 2. **缺少 Given / When / Then**：段落格式每条必须包含按 `Given` → `When` → `Then` 顺序排列且非空的三要素；表格格式每行必须具备非空「操作步骤/When」与「预期结果/Then」。
 3. **孤立编号行阻断表格回落**：若采用 Markdown 验收表格，正文（代码块外）严禁出现以 `AT-` / `AC-` / `TC-` 开头的孤立标题或列表项（例如目录里的 `- AT-01 概览`），否则解析器会按段落模式失败而不会回落读取表格。
 
-> 在锦程方案页编辑 AT 时，编辑器顶部会实时展示解析状态徽标并定位具体行号与原因；使用 WorkBuddy 时也可配合 `workbuddy-skills/` 离线与在线自动体检。
+> 在 Ginloop 方案页编辑 AT 时，编辑器顶部会实时展示解析状态徽标并定位具体行号与原因；使用 WorkBuddy 时也可配合 `workbuddy-skills/` 离线与在线自动体检。

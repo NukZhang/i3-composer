@@ -278,7 +278,7 @@ func (s *Server) authenticateMCP(r *http.Request) (mcp.Scope, error) {
 	}
 	if len(raw) == 0 {
 		return mcp.Scope{}, fmt.Errorf("%w：令牌无法识别（写错、已轮换或已吊销），"+
-			"请到锦程「配置 · MCP 接入」重新生成", errMCPUnauthorized)
+			"请到 Ginloop「配置 · MCP 接入」重新生成", errMCPUnauthorized)
 	}
 	var rec mcpDigestRecord
 	if err := json.Unmarshal(raw, &rec); err != nil || rec.ID == "" {
@@ -309,7 +309,7 @@ func (s *Server) authenticateMCP(r *http.Request) (mcp.Scope, error) {
 		return mcp.Scope{}, fmt.Errorf("%w：令牌没有登记记录，请重新生成", errMCPUnauthorized)
 	}
 	if row.Revoked {
-		return mcp.Scope{}, fmt.Errorf("%w：令牌已吊销，请到锦程「配置 · MCP 接入」重新生成", errMCPUnauthorized)
+		return mcp.Scope{}, fmt.Errorf("%w：令牌已吊销，请到 Ginloop「配置 · MCP 接入」重新生成", errMCPUnauthorized)
 	}
 	recScope := effectiveMCPScope(rec.Scope, rec.Proj)
 	ptrScope := effectiveMCPScope(pointer.Scope, pointer.Proj)
@@ -608,7 +608,7 @@ func (m *mcpBRDService) requireProject(ctx context.Context, project string) erro
 			if name == "" {
 				name = project
 			}
-			return fmt.Errorf("%w：项目「%s」（%s）已归档，无法经 MCP 操作，请先在锦程恢复该项目", errBadRequest, name, project)
+			return fmt.Errorf("%w：项目「%s」（%s）已归档，无法经 MCP 操作，请先在 Ginloop 恢复该项目", errBadRequest, name, project)
 		}
 		return nil
 	}
@@ -749,9 +749,9 @@ func (m *mcpBRDService) SubmitBRDDraft(ctx context.Context, project string, in m
 			return mcp.DraftResult{}, err
 		}
 		m.s.publish(unitsLog, store.FactBRDSaved, map[string]any{"proj": project, "v": version, "source": source})
-		msg := fmt.Sprintf("已新增草稿 %s（未确认；确认请在锦程页面完成）", version)
+		msg := fmt.Sprintf("已新增草稿 %s（未确认；确认请在 Ginloop 页面完成）", version)
 		if projectName != "" {
-			msg = fmt.Sprintf("已为项目「%s」新增草稿 %s（未确认；确认请在锦程页面完成）", projectName, version)
+			msg = fmt.Sprintf("已为项目「%s」新增草稿 %s（未确认；确认请在 Ginloop 页面完成）", projectName, version)
 		}
 		return mcp.DraftResult{
 			Project: project, ProjectName: projectName, V: version, Unchanged: false, Source: source,
@@ -1060,7 +1060,7 @@ func (s *Server) mcpConfigExample(authHeader string) string {
 	}
 	cfg := map[string]any{
 		"mcpServers": map[string]any{
-			"jincheng": map[string]any{
+			"ginloop": map[string]any{
 				"type": "http",
 				"url":  endpoint,
 				// WorkBuddy 5.12.3 / 5.13.2 运行时（hasStaticAuthorization / StreamableHTTPClientTransport）
@@ -1074,7 +1074,7 @@ func (s *Server) mcpConfigExample(authHeader string) string {
 }
 
 func mcpIntegrationNote() string {
-	return "WorkBuddy 主动连到锦程：客户机上的 WorkBuddy 用自定义连接器（HTTP MCP）出站访问锦程的 " +
+	return "WorkBuddy 主动连到 Ginloop：客户机上的 WorkBuddy 用自定义连接器（HTTP MCP）出站访问 Ginloop 的 " +
 		"MCP 端点（默认 /mcp）；默认签发平台级全项目令牌（1 人 1 把覆盖全部已有项目，兼容存量单项目令牌），" +
 		"服务器不读客户机文件、不要求客户机开入向端口；需客户机与服务器网络可达。"
 }

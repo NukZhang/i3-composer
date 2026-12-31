@@ -185,7 +185,7 @@ def classify_file(rel_path: pathlib.Path, full_path: pathlib.Path) -> tuple[str,
 
     # 排除明确的 AD 文档
     if re.search(r"(^|[-_ /])AD([-_. /]|$)", name, re.IGNORECASE):
-        return "skip", "架构设计文档（AD 应在锦程工作台生成）"
+        return "skip", "架构设计文档（AD 应在 Ginloop 工作台生成）"
 
     head = read_text_head(full_path, 4096)
     h1 = extract_md_h1(head)

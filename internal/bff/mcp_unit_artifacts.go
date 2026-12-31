@@ -277,7 +277,7 @@ func artifactUpstreamHint(v *store.View, t domain.Artifact) string {
 	if _, ok := acceptedArtifact(v, domain.PRD, ""); ok {
 		return ""
 	}
-	return "提示：当前单元尚未有已接受的 PRD；AT 草稿已保存，后续在锦程执行「接受 AT」前需先接受 PRD。"
+	return "提示：当前单元尚未有已接受的 PRD；AT 草稿已保存，后续在 Ginloop 执行「接受 AT」前需先接受 PRD。"
 }
 
 // SubmitArtifactDraft 落一版单元级 PRD / AT 草稿（仅写 FactArtifactDrafted，不自动接受或提交）。

@@ -1,5 +1,6 @@
 # i3-pbc V5 代码模板 Skill 套件研发使用手册
 
+> - **所属产品**：**Ginloop**（原 i3 / 锦程，仓库沿用 `tombegin/i3-composer`）
 > - **适用读者**：Java 后端、Vue 前端、测试（QA）及架构研发同事
 > - **核验基线**：`i3-composer` 仓库 `origin/main`（提交 `bf9611c`）源码实核
 > - **定位说明**：本文面向一线研发落地实战，完整覆盖 `i3-pbc` V5 Skill 套件架构、目录职责、安装分发、从零建项、多 Story 增量演进、专项子 Skill 调用、编码守卫红线与高频避坑指南。文中所有路径、脚本参数、版本号与命令均逐一核对源码，可直接复制执行。
@@ -44,7 +45,7 @@
 
 ### 1.1 一句话定位与核心差异
 
-**一句话定位**：`i3-pbc` V5 是一套面向 AI 编程助手（Codex / Claude / Antigravity 等）与研发团队的**可执行工程脚手架 + 规范守卫 + 多 Story 增量开发 Skill 套件**，用于将冻结的业务契约（Story / PRD / AD / 原型 / AT）直接落地为可运行、可验收、符合分层边界的 **Vue 3 + Java 21 / Spring Boot 3 + MySQL 8 + Dapr** 业务工程，既支持研发本地独立生成与增量演进，也支持 `i3-composer` 直通流水线。
+**一句话定位**：`i3-pbc` V5 是一套面向 AI 编程助手（Codex / Claude / Antigravity 等）与研发团队的**可执行工程脚手架 + 规范守卫 + 多 Story 增量开发 Skill 套件**，用于将冻结的业务契约（Story / PRD / AD / 原型 / AT）直接落地为可运行、可验收、符合分层边界的 **Vue 3 + Java 21 / Spring Boot 3 + MySQL 8 + Dapr** 业务工程，既支持研发本地独立生成与增量演进，也支持 Ginloop（仓库 `i3-composer`）直通流水线。
 
 | 对比维度 | 传统代码脚手架（如手写模板 / Archetype） | 纯 Wiki 规范文档 | `i3-pbc` V5 Skill 套件 |
 |---|---|---|---|

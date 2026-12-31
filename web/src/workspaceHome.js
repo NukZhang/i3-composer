@@ -20,7 +20,7 @@ export const WORKSPACE_ISSUE_FILTERS = [
   { key: 'all', label: '全部待办' },
   { key: 'blocked', label: '阻塞/失败' },
   { key: 'issue', label: '仓库 Issue' },
-  { key: 'i3', label: '锦程内创建' },
+  { key: 'i3', label: 'Ginloop 内创建' },
 ];
 
 export function workspaceUseLabel(use) {

@@ -1,4 +1,4 @@
-// Package workbuddyskills 内嵌锦程 WorkBuddy Skill 套件并打包为可下载的 .zip 压缩包。
+// Package workbuddyskills 内嵌 Ginloop WorkBuddy Skill 套件并打包为可下载的 .zip 压缩包。
 //
 // 使用 Go //go:embed 直接将仓库内 workbuddy-skills/ 随二进制编译打包，
 // 确保本地运行、单元测试与 Docker 容器运行均不依赖宿主机外挂目录。
