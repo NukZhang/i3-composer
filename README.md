@@ -196,6 +196,10 @@ ARTIFACT_DIR=/tmp/i3-artifacts \
 cd web && npm install && npm run dev   # 默认代理到 8080
 ```
 
+### PBC 代码模板 Skill 套件（i3-pbc V5）
+
+仓库内置位于 `.agents/skills/i3-pbc*` 的 8 个并列 Skill 目录（含 V5 新增的 `i3-pbc-incremental`），用于将冻结契约落地为可运行的 Vue 3 + Java 21 / Spring Boot 3（MyBatis-Plus 3.5.7）+ MySQL 8 + Dapr 业务工程。详细安装分发、生成工程结构、从零建项、多 Story 增量开发、ArchUnit 守卫与跨层验收请阅读 [《i3-pbc V5 代码模板 Skill 套件研发使用手册》](docs/I3_PBC_V5_GUIDE.md)。
+
 ---
 
 ## 验收与截图
@@ -237,8 +241,9 @@ internal/
 web/
 ├── src/                  Vue 3.5：views / components / store.js / api.js
 └── e2e/                  Playwright 五套验收 + 方案页布局（acceptance_plan）
+.agents/skills/           i3-pbc V5 代码模板 Skill 套件（8 个并列目录）与 Spec Kit 技能
 specs/                    spec-kit 规格（spec / plan / tasks）
-docs/                     术语表、ADR、白皮书、执行说明、前端接线、自测报告
+docs/                     术语表、ADR、白皮书、执行说明、前端接线、i3-pbc V5 研发手册、自测报告
 ```
 
 ---
@@ -272,7 +277,8 @@ docs/                     术语表、ADR、白皮书、执行说明、前端接
 
 | 文档 | 内容 |
 |---|---|
-| [PBC V4 新建项目操作手册](docs/pbc-v4/README.md) | 技能安装、生成工程、Spec Kit 增量开发、联调与验收 |
+| [i3-pbc V5 代码模板 Skill 套件研发使用手册](docs/I3_PBC_V5_GUIDE.md) | 覆盖 `.agents/skills/i3-pbc*` 8 个 Skill 目录结构、生成工程完整结构、从零建项、多 Story 增量开发、ArchUnit 守卫与跨层验收 |
+| [PBC V4 新建项目操作手册](docs/pbc-v4/README.md) | V4 历史版本入口：技能安装、生成工程、Spec Kit 增量开发、联调与验收（新项目推荐阅读上方 V5 研发手册） |
 | [术语表](docs/glossary.md) | 锦程、智能应用工厂、交付单元、Agent、蓝图（Blueprint）、Backlog、Verify 等词的口径与代码对应物 |
 | [ADR-0001 产品命名](docs/adr/0001-product-name-jincheng.md) | 为什么叫「锦程」、对标 ServiceNow 的边界、代码标识为什么暂不改 |
 | [白皮书](docs/whitepaper.md) | 为什么做、怎么建模、架构、边界与路线图 |

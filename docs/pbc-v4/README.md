@@ -1,5 +1,7 @@
 # PBC V4 新建项目
 
+> **版本提示**：新版研发文档已发布，请优先阅读 [《i3-pbc V5 代码模板 Skill 套件研发使用手册》](../I3_PBC_V5_GUIDE.md)（V5 包含 8 个并列 Skill 目录，新增 `i3-pbc-incremental`，分发打包请使用 V5 手册中的 8 目录命令）。
+
 - [在线阅读操作手册](../../.agents/skills/i3-pbc/references/new-pbc.md) · [离线 HTML](guide.html) · [打印版 PDF](guide.pdf)
 - [技能入口](../../.agents/skills/i3-pbc/SKILL.md) · [供应商练习契约](../../.agents/skills/i3-pbc/examples/suppliers.json) · [输入约定](../../.agents/skills/i3-pbc/references/contract.md)
 
