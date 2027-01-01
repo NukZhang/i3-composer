@@ -4,17 +4,18 @@ import "encoding/json"
 
 // GitWebhookConfig 只引用密文。轮换使用新的引用，避免未落账的密钥提前生效。
 type GitWebhookConfig struct {
-	ID         string   `json:"id"`
-	Provider   string   `json:"provider"`
-	ProjectID  string   `json:"projectId,omitempty"`
-	UnitID     string   `json:"unitId,omitempty"`
-	Repo       string   `json:"repo,omitempty"`
-	Events     []string `json:"events"`
-	SecretID   string   `json:"secretId"`
-	SecretMask string   `json:"secretMask"`
-	At         string   `json:"at"`
-	By         string   `json:"by"`
-	Revoked    bool     `json:"revoked,omitempty"`
+	AutoCreateItems bool     `json:"autoCreateItems,omitempty"`
+	ID              string   `json:"id"`
+	Provider        string   `json:"provider"`
+	ProjectID       string   `json:"projectId,omitempty"`
+	UnitID          string   `json:"unitId,omitempty"`
+	Repo            string   `json:"repo,omitempty"`
+	Events          []string `json:"events"`
+	SecretID        string   `json:"secretId"`
+	SecretMask      string   `json:"secretMask"`
+	At              string   `json:"at"`
+	By              string   `json:"by"`
+	Revoked         bool     `json:"revoked,omitempty"`
 }
 
 // GitWebhookDelivery 只记录标量，禁止把原始请求或 Issue 正文写入审计账本。

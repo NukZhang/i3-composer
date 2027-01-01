@@ -300,65 +300,75 @@ func (s *Server) refreshGiteeReview(ctx context.Context, c reqCtx, id string, v 
 }
 
 func (s *Server) readGiteeReviewStatus(ctx context.Context, c reqCtx, id string, v *store.View, cur *store.ReviewRef, view *reviewView) error {
-	if !c.Signed || len(v.Commits) == 0 || v.Commits[0].Tag != cur.Tag || v.Commits[0].No != cur.Commit || !fullGitSHA.MatchString(cur.HeadSHA) {
+	if !c.Signed {
 		return scm.ErrGiteeReviewConflict
+	}
+	facts, err := s.Log.Load(ctx, id)
+	if err != nil {
+		return err
+	}
+	if len(facts) != v.Seq {
+		return store.ErrSnapshotChanged
+	}
+	rv, err := s.verifiedGiteeReview(ctx, id, v, cur)
+	if err != nil {
+		return err
+	}
+	stamp, err := s.applyReviewRead(ctx, id, c.Role.String(), *rv, cur, nil, facts)
+	if err == nil && stamp != "" {
+		view.State, view.Merged, view.Mergeable, view.ReadAt = rv.State, rv.Merged, rv.Mergeable, stamp
+	}
+	return err
+}
+
+func (s *Server) verifiedGiteeReview(ctx context.Context, id string, v *store.View, cur *store.ReviewRef) (*scm.Review, error) {
+	if len(v.Commits) == 0 || v.Commits[0].Tag != cur.Tag || v.Commits[0].No != cur.Commit || !fullGitSHA.MatchString(cur.HeadSHA) {
+		return nil, scm.ErrGiteeReviewConflict
 	}
 	unit, err := s.registeredUnit(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	binding, err := s.projectRepoForUnit(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if binding == nil || binding.Provider != gitcred.GiteeProvider || unit.Proj != cur.Project || !strings.EqualFold(binding.Repo, cur.Repo) {
-		return scm.ErrGiteeReviewConflict
+		return nil, scm.ErrGiteeReviewConflict
 	}
 	projectFacts, _, bindingSeq, err := s.giteeCommitProjectState(ctx, unit.Proj, *binding)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req, err := s.giteeReviewRequest(ctx, unit.Proj, deliveryBranch(id, cur.Commit), *binding)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if req.Head != cur.Head || req.Base != cur.Base || req.GiteeRepoID != cur.RepoID {
-		return scm.ErrGiteeReviewConflict
+		return nil, scm.ErrGiteeReviewConflict
 	}
 	req.HeadSHA = s.giteeWrite.reviewSource(projectFacts, *binding)
 	if !strings.EqualFold(req.HeadSHA, cur.HeadSHA) {
-		return scm.ErrGiteeReviewConflict
+		return nil, scm.ErrGiteeReviewConflict
 	}
 	rv, err := readGiteeReview(ctx, req, cur.Number, cur.URL, deliveryReviewMarker(s.Log.Prefix(), id, cur.Tag, v.Commits[0]))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if rv.State == "open" {
 		if err := scm.VerifyGiteeReviewSource(ctx, scmHTTPClient, req); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	current, err := s.giteeReviewRequest(ctx, unit.Proj, req.Head, *binding)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	projectFacts, _, seq, err := s.giteeCommitProjectState(ctx, unit.Proj, *binding)
 	if err != nil || seq != bindingSeq || current.Token != req.Token || !strings.EqualFold(s.giteeWrite.reviewSource(projectFacts, *binding), req.HeadSHA) {
-		return store.ErrSnapshotChanged
+		return nil, store.ErrSnapshotChanged
 	}
-	if rv.State == cur.State && rv.Merged == cur.Merged && sameMergeability(rv.Mergeable, cur.Mergeable) {
-		return checkReleaseSnapshot(ctx, s.Log, id, v.Seq)
-	}
-	stamp := nowStamp()
-	if _, err := s.Log.Append(ctx, id, store.FactReviewRead, c.Role.String(), map[string]any{
-		"unit": id, "number": rv.Number, "state": rv.State, "merged": rv.Merged, "mergeable": rv.Mergeable,
-		"project": cur.Project, "tag": cur.Tag, "repoId": cur.RepoID, "at": stamp,
-	}, store.AppendCondition{AfterSeq: v.Seq}); err != nil {
-		return err
-	}
-	view.State, view.Merged, view.Mergeable, view.ReadAt = rv.State, rv.Merged, rv.Mergeable, stamp
-	s.publish(id, store.FactReviewRead, map[string]any{"unit": id, "state": rv.State})
-	return nil
+	return rv, nil
 }
 
 func sameMergeability(a, b *bool) bool {

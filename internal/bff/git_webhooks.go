@@ -19,10 +19,6 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-type webhookDispatchResult struct {
-	Status string `json:"status"`
-}
-
 func (s *Server) dispatchWebhookEvent(ctx context.Context, cfg store.GitWebhookConfig, ev scm.WebhookEvent) webhookDispatchResult {
 	if s.webhookDispatcher != nil {
 		return s.webhookDispatcher(ctx, cfg, ev)
@@ -86,6 +82,7 @@ func (s *Server) saveGitWebhook(w http.ResponseWriter, r *http.Request, c reqCtx
 	}
 	var in struct {
 		ID, Provider, ProjectID, UnitID, Repo, Secret string
+		AutoCreateItems                               *bool
 		Events                                        []string
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
@@ -107,7 +104,7 @@ func (s *Server) saveGitWebhook(w http.ResponseWriter, r *http.Request, c reqCtx
 		if !ok || old.Revoked {
 			return errNotFound
 		}
-		if in.Provider != "" && in.Provider != old.Provider ||
+		if in.AutoCreateItems != nil && *in.AutoCreateItems != old.AutoCreateItems || in.Provider != "" && in.Provider != old.Provider ||
 			in.Repo != "" && webhookRepo(in.Repo) != old.Repo ||
 			in.ProjectID != "" && in.ProjectID != old.ProjectID ||
 			in.UnitID != "" && in.UnitID != old.UnitID ||
@@ -138,7 +135,7 @@ func (s *Server) saveGitWebhook(w http.ResponseWriter, r *http.Request, c reqCtx
 			}
 		}
 		id := "wh_" + rand.Text()
-		cfg = store.GitWebhookConfig{ID: id, SecretID: id, Provider: provider, ProjectID: in.ProjectID, UnitID: in.UnitID, Repo: repo, Events: in.Events}
+		cfg = store.GitWebhookConfig{ID: id, SecretID: id, Provider: provider, ProjectID: in.ProjectID, UnitID: in.UnitID, Repo: repo, Events: in.Events, AutoCreateItems: in.AutoCreateItems != nil && *in.AutoCreateItems}
 	}
 	secret := in.Secret
 	if secret == "" {
@@ -209,9 +206,14 @@ func (s *Server) revokeGitWebhook(w http.ResponseWriter, r *http.Request, c reqC
 
 func (s *Server) handleGitWebhook(w http.ResponseWriter, r *http.Request) {
 	// 在读请求体和访问状态存储之前限制并发，防止慢请求耗尽内存。
+	async := false
 	select {
 	case s.webhookSlots <- struct{}{}:
-		defer func() { <-s.webhookSlots }()
+		defer func() {
+			if !async {
+				<-s.webhookSlots
+			}
+		}()
 	default:
 		http.Error(w, "busy", 429)
 		return
@@ -302,5 +304,9 @@ func (s *Server) handleGitWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := s.dispatchWebhookEvent(ctx, cfg, ev)
+	if result.run != nil {
+		async = true
+		go func() { defer func() { <-s.webhookSlots }(); result.run() }()
+	}
 	writeJSON(w, 200, map[string]any{"ok": true, "status": result.Status})
 }

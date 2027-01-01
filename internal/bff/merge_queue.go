@@ -1407,3 +1407,49 @@ func (s *Server) syncMergedMainToLedger(ctx context.Context, req MainLedgerSyncR
 	}
 	return nil
 }
+
+// MarkExternallyMerged 只接受 SCM 回读确认的合入，不覆盖正在执行或已终结的条目。
+func (q *StoryMergeQueue) MarkExternallyMerged(unitID string, prNumber int, mergeSHA string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return q.markExternallyMerged(ctx, unitID, prNumber, mergeSHA)
+}
+
+func (q *StoryMergeQueue) markExternallyMerged(ctx context.Context, unitID string, prNumber int, mergeSHA string) bool {
+	if prNumber <= 0 {
+		return false
+	}
+	uq := q.unitQueue(unitID)
+	// 与主动合入串行，避免已取出的 queued 快照在回调后覆写终态。
+	uq.execMu.Lock()
+	defer uq.execMu.Unlock()
+	uq.mu.Lock()
+	for id, e := range uq.entries {
+		if e.PRNumber != prNumber {
+			continue
+		}
+		switch e.Status {
+		case MergeStatusAwaitingApproval, MergeStatusConflict, MergeStatusQueued:
+			e.Status, e.MergeCommitSHA, e.UpdatedAt = MergeStatusMerged, mergeSHA, q.nowStamp()
+			e.Error, e.Detail, e.Conflicts = "", "", []string{}
+			uq.completingStory = id
+			merged := cloneMergeQueueEntry(*e)
+			uq.mu.Unlock()
+			defer func() {
+				uq.mu.Lock()
+				uq.completingStory = ""
+				uq.mu.Unlock()
+			}()
+			q.emitChange(unitID, "story.dag.updated", map[string]any{"unit": unitID, "storyId": id, "status": MergeStatusMerged})
+			// 沿用主动合入的回调释放 DAG 槽位，不重复执行合入或删除分支。
+			if q.deps.OnMerged != nil {
+				if _, err := q.deps.OnMerged(ctx, unitID, id, merged); err != nil {
+					slog.Warn("外部合入后唤醒下游 Story 失败", "unit", unitID, "story", id)
+				}
+			}
+			return true
+		}
+	}
+	uq.mu.Unlock()
+	return false
+}

@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -156,17 +157,18 @@ func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c req
 //
 // 只落一条新的 defect.issue 引用事实：缺陷事实不可变，重放时后到的引用覆盖状态字段。
 // 状态没变就不落，保持「同一 revision 不重复写」的口径。
-func (s *Server) mirrorDefectIssueStates(ctx context.Context, unit string, binding store.RepoBinding, issues []scm.Issue, actor string) {
+func (s *Server) mirrorDefectIssueStates(ctx context.Context, unit string, binding store.RepoBinding, issues []scm.Issue, actor string) (int, error) {
+	count := 0
 	if len(issues) == 0 {
-		return
+		return 0, nil
 	}
 	facts, err := s.Log.Load(ctx, unit)
 	if err != nil {
-		return
+		return count, err
 	}
 	v, err := store.Project(unit, facts)
 	if err != nil {
-		return
+		return count, err
 	}
 	byNumber := make(map[string]scm.Issue, len(issues))
 	for _, issue := range issues {
@@ -188,12 +190,14 @@ func (s *Server) mirrorDefectIssueStates(ctx context.Context, unit string, bindi
 		}
 		next.By, next.At = actor, nowStamp()
 		if _, err := s.Log.AppendOp(ctx, unit, defectIssueOp(defect.ID, next.Provider, next.Repo, next.Number)+
-			"/state/"+issue.State, store.FactDefectIssue, actor,
+			"/state/"+issue.State+"/"+url.PathEscape(issue.Revision)+"/"+fmt.Sprint(v.Seq), store.FactDefectIssue, actor,
 			map[string]any{"defect": defect.ID, "issue": next}); err != nil {
-			continue
+			return count, err
 		}
+		count++
 		s.publish(unit, store.FactDefectIssue, map[string]any{"defect": defect.ID, "state": issue.State})
 	}
+	return count, nil
 }
 
 // displayTitle 把 issue 标题裁到工作项标题上限（沿用 80 字），
@@ -233,7 +237,7 @@ func (s *Server) syncIssue(ctx context.Context, unit string, op itemNumberOperat
 			old := current.Source
 			// 旧快照缺字段时，同一 revision 的首次实读也要补一次判定。
 			sameReason := old.Reason != nil && src.Reason != nil && *old.Reason == *src.Reason
-			if old.Revision == src.Revision && old.State == src.State && old.Type == src.Type && old.Title == src.Title && sameReason {
+			if old.Revision == src.Revision && old.State == src.State && old.Type == src.Type && old.Title == src.Title && slices.Equal(old.Assignees, src.Assignees) && sameReason {
 				return current.ID, "", nil
 			}
 			// 来源关闭或重开只影响出处，交付历史仍由原来的事实重放。

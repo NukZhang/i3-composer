@@ -117,9 +117,10 @@ func (s *Server) refreshProjectRepoBaseline(w http.ResponseWriter, r *http.Reque
 }
 
 type repoBaselineSource struct {
-	ref    scm.Ref
-	branch string
-	head   scm.BranchHead
+	staticOnly bool
+	ref        scm.Ref
+	branch     string
+	head       scm.BranchHead
 }
 
 // 先验证仓库与分支，再落绑定事实。用同一个 head 继续读取现状，避免二次解析分支。
@@ -160,7 +161,7 @@ func (s *Server) readBaseline(ctx context.Context, proj string, source repoBasel
 			return base, err
 		}
 		base.Tree = &store.BaselineTree{Dirs: tree.Dirs, Files: tree.Files, Sample: tree.Sample, Truncated: tree.Truncated}
-		base.Stack, base.Test, err = s.baselineStack(ctx, ref, head.Commit, tree)
+		base.Stack, base.Test, err = s.baselineStack(ctx, ref, head.Commit, tree, source.staticOnly)
 		if err != nil {
 			return base, err
 		}
@@ -176,7 +177,7 @@ func (s *Server) readBaseline(ctx context.Context, proj string, source repoBasel
 //
 // 只读清单类文件，不把源码拉下来：判断「是什么栈、测试怎么跑」不需要源码，
 // 需要的是 go.mod / package.json / Makefile 这类声明。
-func (s *Server) baselineStack(ctx context.Context, ref scm.Ref, commit string, tree scm.TreeResult) (*store.BaselineStack, *store.BaselineTest, error) {
+func (s *Server) baselineStack(ctx context.Context, ref scm.Ref, commit string, tree scm.TreeResult, staticOnly bool) (*store.BaselineStack, *store.BaselineTest, error) {
 	gitee := ref.Provider == gitcred.GiteeProvider
 	stack := &store.BaselineStack{Language: "unknown"}
 	test := &store.BaselineTest{Result: "unknown"}
@@ -224,6 +225,10 @@ func (s *Server) baselineStack(ctx context.Context, ref scm.Ref, commit string, 
 		}
 		// 只有执行侧真的在（Pipe 非空）才跑；夹具里没有执行侧时如实标 unknown，
 		// 不能因为没有沙箱就编一个 pass。
+		if staticOnly {
+			test.Reason = "Webhook 仅刷新仓库现状，未执行测试"
+			return stack, test, nil
+		}
 		if s.Pipe != nil && goTestSourcePresent(tree.Paths, path.Dir(goMod)) {
 			pass, total, err := s.runRepoGoTest(ctx, ref, commit, tree.Paths, path.Dir(goMod))
 			if err != nil {

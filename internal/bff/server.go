@@ -130,7 +130,7 @@ type Server struct {
 }
 
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {
-	return &Server{webhookSlots: make(chan struct{}, 64), Log: log, Dapr: d, Sess: sess, Comp: comp,
+	s := &Server{webhookSlots: make(chan struct{}, 64), Log: log, Dapr: d, Sess: sess, Comp: comp,
 		Exec: &agentexec.Exec{}, agentInvokeDigest: agentInvokeVerifier(os.Getenv("I3_AGENT_INVOKE_TOKEN_SHA256")),
 		strictTestReleases: os.Getenv("I3_RELEASE_TEST_REQUIRE_GIT_REVIEW") == "1",
 		subs:               map[chan string]struct{}{}, activeWorkers: map[string]bool{},
@@ -139,6 +139,8 @@ func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *S
 		aiReviewStages: map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{},
 		brdReviewRuns: map[string]*brdReviewRun{}, sshTargets: map[string]*sshSITTarget{},
 		aiDraftRuns: map[string]*aiDraftRun{}}
+	s.webhookDispatcher = s.dispatchGitWebhookEvent
+	return s
 }
 
 // SetAppID 设置本实例的 sidecar app-id，用于隔离跨实例 pubsub 事件与 events 账本（Gitee #IL3GBJ）。
@@ -329,6 +331,7 @@ func (s *Server) Handler() http.Handler {
 	// 规则落在项目账本上，变更天然进同一条哈希链。
 	s.registerRuleRoutes(m)
 	// 005：仓库现状、issue 同步与交付评审。路由先定，handler 在后续任务里替换实现。
+	m.HandleFunc("GET /api/projects/{id}/repo/webhook-deliveries", s.wrap(s.webhookDeliveries))
 	m.HandleFunc("GET /api/projects/{id}/repo/baseline", s.wrap(s.repoBaseline))
 	m.HandleFunc("POST /api/projects/{id}/repo/baseline", s.wrap(s.refreshProjectRepoBaseline))
 	m.HandleFunc("POST /api/projects/{id}/issues/sync", s.wrap(s.syncProjectIssues))
@@ -598,8 +601,9 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 			return
 		}
 		id := r.PathValue("id")
-		// 通用入口不能用请求方提供的账本名绕过 Agent 私有数据的授权。
-		if store.IsPrivateAgentLedger(pbc) || store.IsPrivateAgentLedger(id) ||
+		// 通用入口不能用请求方提供的账本名绕过 Webhook 审计和 Agent 私有数据的授权。
+		if strings.HasPrefix(pbc, "webhooks:") || strings.HasPrefix(id, "webhooks:") ||
+			store.IsPrivateAgentLedger(pbc) || store.IsPrivateAgentLedger(id) ||
 			store.IsShadowLedger(pbc) || store.IsShadowLedger(id) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": ErrForbidden.Error()})
 			return

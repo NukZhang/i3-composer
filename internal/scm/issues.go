@@ -212,6 +212,9 @@ func GetIssue(ctx context.Context, client *http.Client, ref IssueRef) (Issue, er
 	switch ref.Provider {
 	case "github":
 		var row struct {
+			Assignees []struct {
+				Login string `json:"login"`
+			} `json:"assignees"`
 			Number    int64  `json:"number"`
 			Title     string `json:"title"`
 			Body      string `json:"body"`
@@ -230,10 +233,19 @@ func GetIssue(ctx context.Context, client *http.Client, ref IssueRef) (Issue, er
 		for i, label := range row.Labels {
 			labels[i] = label.Name
 		}
-		return Issue{Number: strconv.FormatInt(row.Number, 10), Title: row.Title, Body: row.Body,
+		var assignees []string
+		for _, a := range row.Assignees {
+			if a.Login != "" {
+				assignees = append(assignees, a.Login)
+			}
+		}
+		return Issue{Assignees: assignees, Number: strconv.FormatInt(row.Number, 10), Title: row.Title, Body: row.Body,
 			State: normalizeIssueState(row.State), Revision: row.UpdatedAt, Labels: labels, URL: row.HTMLURL}, nil
 	case "gitlab":
 		var row struct {
+			Assignees []struct {
+				Username string `json:"username"`
+			} `json:"assignees"`
 			IID         int64    `json:"iid"`
 			Title       string   `json:"title"`
 			Description string   `json:"description"`
@@ -247,7 +259,13 @@ func GetIssue(ctx context.Context, client *http.Client, ref IssueRef) (Issue, er
 		if err := ref.do(ctx, client, http.MethodGet, u, nil, &row); err != nil {
 			return Issue{}, fmt.Errorf("读取 Issue #%s：%w", number, err)
 		}
-		return Issue{Number: strconv.FormatInt(row.IID, 10), Title: row.Title, Body: row.Description,
+		var assignees []string
+		for _, a := range row.Assignees {
+			if a.Username != "" {
+				assignees = append(assignees, a.Username)
+			}
+		}
+		return Issue{Assignees: assignees, Number: strconv.FormatInt(row.IID, 10), Title: row.Title, Body: row.Description,
 			State: normalizeIssueState(row.State), Revision: row.UpdatedAt, Labels: row.Labels,
 			URL: normalizeReviewURL(row.WebURL, ref.BaseURL), TypeRaw: row.IssueType}, nil
 	}

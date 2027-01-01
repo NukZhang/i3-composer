@@ -163,6 +163,7 @@ const (
 	// 永不落明文 token；密文由 internal/gitcred 加密后进状态存储。
 	FactWebhookConfigured = "git.webhook.configured"
 	FactWebhookRevoked    = "git.webhook.revoked"
+	FactWebhookSynced     = "git.webhook.synced"
 	FactWebhookReceived   = "git.webhook.received"
 
 	FactGitCredentialAdded   = "git.credential.added"

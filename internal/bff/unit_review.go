@@ -143,22 +143,52 @@ func (s *Server) unitReview(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		writeJSON(w, http.StatusOK, resp)
 		return nil
 	}
-	// 状态变化才落新事实：读回本身也是「读到过什么」，但不该每次刷新都写一条。
-	// OpID 带状态：同一状态重复读只去重一次，状态再变才是一条新事实。
-	if rv.State != resp.Review.State || rv.Merged != resp.Review.Merged {
-		payload := map[string]any{
-			"unit": id, "number": rv.Number, "state": rv.State, "merged": rv.Merged,
-			"at": nowStamp(),
-		}
-		if _, err := s.Log.AppendOp(r.Context(), id, "review/read/"+rv.Number+"/"+rv.State,
-			store.FactReviewRead, c.Role.String(), payload); err != nil {
-			return err
-		}
-		resp.Review.State, resp.Review.Merged, resp.Review.ReadAt = rv.State, rv.Merged, nowStamp()
-		s.publish(id, store.FactReviewRead, map[string]any{"unit": id, "state": rv.State})
+	stamp, err := s.applyReviewRead(ctx, id, c.Role.String(), rv, cur, nil, facts)
+	if err != nil {
+		return err
+	}
+	if stamp != "" {
+		resp.Review.State, resp.Review.Merged, resp.Review.ReadAt = rv.State, rv.Merged, stamp
 	}
 	writeJSON(w, http.StatusOK, resp)
 	return nil
+}
+
+// 首次观察使用历史操作键。关闭、重开后再次关闭是新变化，按读前快照区分，
+// 同一快照的手动与自动刷新仍只写一次。
+func transitionOp(facts []store.Fact, key string) string {
+	if store.HasOp(facts, key) {
+		return fmt.Sprintf("%s/after/%d", key, len(facts))
+	}
+	return key
+}
+
+func (s *Server) applyReviewRead(ctx context.Context, id, actor string, rv scm.Review, cur *store.ReviewRef, extra map[string]any, facts []store.Fact) (string, error) {
+	if rv.Number == "" || rv.Number != cur.Number {
+		return "", store.ErrSnapshotChanged
+	}
+	gitee := cur.Provider == gitcred.GiteeProvider
+	if rv.State == cur.State && rv.Merged == cur.Merged && (!gitee || sameMergeability(rv.Mergeable, cur.Mergeable)) {
+		if gitee {
+			return "", checkReleaseSnapshot(ctx, s.Log, id, len(facts))
+		}
+		return "", nil
+	}
+	stamp := nowStamp()
+	payload := map[string]any{"unit": id, "number": rv.Number, "state": rv.State, "merged": rv.Merged, "at": stamp, "headSha": rv.HeadSHA, "mergeable": rv.Mergeable}
+	if gitee {
+		payload["project"], payload["tag"], payload["repoId"] = cur.Project, cur.Tag, cur.RepoID
+	}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	op := transitionOp(facts, "review/read/"+rv.Number+"/"+rv.State)
+	f, err := s.Log.AppendOp(ctx, id, op, store.FactReviewRead, actor, payload, store.AppendCondition{AfterSeq: len(facts)})
+	if err != nil || f.Seq <= len(facts) {
+		return "", err
+	}
+	s.publish(id, store.FactReviewRead, map[string]any{"unit": id, "state": rv.State})
+	return stamp, nil
 }
 
 func (s *Server) readReviewPreparation(ctx context.Context, id string, v *store.View) (*reviewPreparation, error) {
