@@ -27,11 +27,7 @@ import (
 const projectsLog = "projects"
 
 func (s *Server) loadProjects(ctx context.Context) (*store.ProjectsView, error) {
-	facts, err := s.Log.Load(ctx, projectsLog)
-	if err != nil {
-		return nil, err
-	}
-	pv, err := store.ProjectProjects(facts)
+	pv, err := s.Log.LoadProjectsView(ctx)
 	if err != nil {
 		return nil, err
 	}

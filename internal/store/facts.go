@@ -269,6 +269,7 @@ type head struct {
 
 // Store 是某个 app-id 下的事实日志。
 type Store struct {
+	*checkpointControl
 	c        *dapr.Client
 	state    string     // state store 组件名
 	prefix   string     // 账本前缀：同一套 Dapr 上跑多套账本时用它隔开
@@ -289,7 +290,10 @@ func New(c *dapr.Client, stateStore string, prefix ...string) *Store {
 	if len(prefix) > 0 {
 		p = prefix[0]
 	}
-	return &Store{c: c, state: stateStore, prefix: p, maxRetry: 32, cache: newLedgerCache()}
+	return &Store{
+		checkpointControl: &checkpointControl{ckptCfg: DefaultCheckpointConfig(), ckptInflight: make(map[string]bool)},
+		c:                 c, state: stateStore, prefix: p, maxRetry: 32, cache: newLedgerCache(),
+	}
 }
 
 // Prefix 是账本前缀（空表示默认账本）。
@@ -587,6 +591,7 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 		}
 	}
 
+	oldHead := h
 	written := make([]writtenFact, 0, len(before)+2)
 	for i, data := range before {
 		f, err := s.writeFact(ctx, pbc, "", condition.Before[i].Type, actor, data, h)
@@ -607,7 +612,7 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 		// 只推进一次 head，关联事实同时对读者可见。
 		_, err = s.c.SetState(ctx, s.state, s.headKey(pbc), head{Seq: f.Seq, Hash: f.Hash}, etag)
 		if err == nil && s.cache != nil {
-			s.cache.drop(s.prefix, pbc)
+			s.cache.advance(s.prefix, pbc, oldHead, head{Seq: f.Seq, Hash: f.Hash}, written)
 		}
 	} else if guard.Ledger == pbc {
 		// 同链凭据（凭据账本就是这条链）：两侧写进同一条链，head 只推进一次，
@@ -626,7 +631,7 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 		// 读入时拿到的 etag 就是 chain 本身的 etag：一次 CAS 把它推到凭据上。
 		_, err = s.c.SetState(ctx, s.state, s.headKey(pbc), head{Seq: proof.Seq, Hash: proof.Hash}, etag)
 		if err == nil && s.cache != nil {
-			s.cache.drop(s.prefix, pbc)
+			s.cache.advance(s.prefix, pbc, oldHead, head{Seq: proof.Seq, Hash: proof.Hash}, written)
 		}
 	} else {
 		// 两条链都要保留证据。旧版 Redis 事务失败时，另一侧 CAS 仍可能已成功。
@@ -749,6 +754,8 @@ func (s *Store) Shared() *Store {
 		return s
 	}
 	o := New(s.c, s.state, "")
+	o.checkpointControl = s.checkpointControl
+	o.cache = s.cache
 	o.Notify = s.Notify
 	return o
 }
@@ -780,7 +787,7 @@ func (s *Store) Load(ctx context.Context, pbc string) ([]Fact, error) {
 	if err == nil && s.cache != nil {
 		s.cache.put(s.prefix, pbc, h, facts)
 	}
-	return facts, err
+	return facts[:len(facts):len(facts)], err
 }
 
 // LoadRecent 从 head 往回最多读 limit 条事实，按 seq 升序返回（Gitee #IL3GBJ）。
@@ -907,7 +914,7 @@ func isLedgerFactSuffix(rest string) bool {
 //
 // 键带 head 的序号与哈希：账本一变 head 就换，旧条目自然失效，不会读到陈旧内容。
 // TTL 只覆盖「别的进程（工作流活动、另一个实例）在本进程没写过的账本上追加」——
-// 过期后重读一次 head，把那份写入也收进来。本进程自己的写入会就地丢掉这本账的缓存。
+// 过期后重读一次 head，把那份写入也收进来。本进程单链 CAS 成功后可以沿旧 head 推进。
 type ledgerCache struct {
 	mu      sync.Mutex
 	entries map[cacheKey]cacheEntry
@@ -940,7 +947,7 @@ func (c *ledgerCache) get(prefix, pbc string, h head) []Fact {
 		delete(c.entries, key)
 		return nil
 	}
-	return e.facts
+	return e.facts[:len(e.facts):len(e.facts)]
 }
 
 func (c *ledgerCache) put(prefix, pbc string, h head, facts []Fact) {
@@ -950,6 +957,30 @@ func (c *ledgerCache) put(prefix, pbc string, h head, facts []Fact) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.entries[cacheKey{prefix, pbc, h.Seq, h.Hash}] = cacheEntry{facts: facts, at: time.Now()}
+}
+
+// 只有旧游标完全相同才能沿用已验证前缀。限制返回切片容量，避免读者 append 覆盖后续写入。
+func (c *ledgerCache) advance(prefix, pbc string, old, next head, written []writtenFact) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key := cacheKey{prefix, pbc, old.Seq, old.Hash}
+	entry, ok := c.entries[key]
+	if !ok || time.Since(entry.at) > cacheTTL {
+		for k := range c.entries {
+			if k.prefix == prefix && k.pbc == pbc {
+				delete(c.entries, k)
+			}
+		}
+		return
+	}
+	delete(c.entries, key)
+	for _, w := range written {
+		f := w.fact
+		f.Payload = append(json.RawMessage(nil), f.Payload...)
+		entry.facts = append(entry.facts, f)
+	}
+	entry.at = time.Now()
+	c.entries[cacheKey{prefix, pbc, next.Seq, next.Hash}] = entry
 }
 
 // drop 丢掉一整本账的缓存：刚刚自己写过，之前读到的都不再是链尾。
@@ -1132,6 +1163,21 @@ func (s *Store) loadChain(ctx context.Context, pbc string, h head, limit int) ([
 		return nil, err
 	}
 	return reverse(back), nil
+}
+
+// 尾链内部损坏是事实错误，只有锚点不符才允许丢弃快照后重读。
+func (s *Store) loadChainSince(ctx context.Context, pbc string, h head, stopSeq int, stopHash string) ([]Fact, bool, error) {
+	if stopSeq < 0 || stopSeq > h.Seq {
+		return nil, false, nil
+	}
+	if stopSeq == h.Seq {
+		return nil, h.Hash == stopHash, nil
+	}
+	tail, err := s.loadChain(ctx, pbc, h, h.Seq-stopSeq)
+	if err != nil {
+		return nil, false, err
+	}
+	return tail, len(tail) == h.Seq-stopSeq && tail[0].Prev == stopHash, nil
 }
 
 func reverse(fs []Fact) []Fact {

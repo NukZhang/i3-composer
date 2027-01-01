@@ -51,27 +51,40 @@ func ProjectADEvalCases(facts []Fact, unit string) (*ADEvalCaseView, error) {
 	unit = strings.TrimSpace(unit)
 	v := &ADEvalCaseView{Unit: unit, Records: []domain.ADEvalCase{}}
 	for _, f := range facts {
-		if f.Type != FactADEvalCaseRegistered {
-			continue
+		if err := applyADEvalCaseFact(v, f); err != nil {
+			return nil, err
 		}
-		var c domain.ADEvalCase
-		if err := json.Unmarshal(f.Payload, &c); err != nil {
-			return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-		}
-		if unit != "" && strings.TrimSpace(c.Unit) != "" && strings.TrimSpace(c.Unit) != unit {
-			return nil, fmt.Errorf("重放 %s 失败：案例载荷的单元 %q 与本账 %q 不一致", f, c.Unit, unit)
-		}
-		if c.Unit == "" {
-			c.Unit = unit
-		}
-		v.Records = append(v.Records, c)
 	}
-	v.Seq = len(facts)
+	finalizeADEvalCase(v, len(facts))
+	return v, nil
+}
+
+func applyADEvalCaseFact(v *ADEvalCaseView, f Fact) error {
+	unit := v.Unit
+	if f.Type != FactADEvalCaseRegistered {
+		return nil
+	}
+	var c domain.ADEvalCase
+	if err := json.Unmarshal(f.Payload, &c); err != nil {
+		return fmt.Errorf("重放 %s 失败：%w", f, err)
+	}
+	if unit != "" && strings.TrimSpace(c.Unit) != "" && strings.TrimSpace(c.Unit) != unit {
+		return fmt.Errorf("重放 %s 失败：案例载荷的单元 %q 与本账 %q 不一致", f, c.Unit, unit)
+	}
+	if c.Unit == "" {
+		c.Unit = unit
+	}
+	v.Records = append(v.Records, c)
+	return nil
+}
+
+func finalizeADEvalCase(v *ADEvalCaseView, seq int) {
+	v.Seq = seq
+
 	if len(v.Records) > 0 {
 		last := v.Records[len(v.Records)-1]
 		v.Latest = &last
 	}
-	return v, nil
 }
 
 // Writes 是这本账上的案例登记写次数。

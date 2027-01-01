@@ -658,10 +658,15 @@ func ensureReviewStep(it *Item) bool {
 // Project 是真的是纯函数：同样的事实序列，必然得到同样的 View。
 // 不读时钟、不读环境、不访问网络。
 func Project(pbc string, facts []Fact) (*View, error) {
+	v, _, err := projectViewIncremental(nil, pbc, facts)
+	return v, err
+}
+
+func newViewState(pbc string) *View {
 	v := &View{
-		PBC:            pbc,
-		Kind:           string(domain.KindPBC),
-		Seq:            len(facts),
+		PBC:  pbc,
+		Kind: string(domain.KindPBC),
+
 		Versions:       map[domain.Artifact][]domain.Version{},
 		artifactSeq:    map[domain.Artifact]int{},
 		Builds:         map[string]string{},
@@ -674,46 +679,41 @@ func Project(pbc string, facts []Fact) (*View, error) {
 		legacySixStep:  map[string]bool{},
 		itemReview:     map[string]*itemReviewTrack{},
 	}
-	for _, f := range facts {
-		if err := apply(v, f); err != nil {
-			return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-		}
+
+	v.adAuth, _ = ProjectADAuthorizations(nil, pbc)
+	v.adEvals, _ = ProjectADEvaluations(nil, pbc)
+	v.adTraces, _ = ProjectADTracebacks(nil, pbc)
+	v.adCases, _ = ProjectADEvalCases(nil, pbc)
+	return v
+}
+
+func applyFact(v *View, f Fact) error {
+	if err := apply(v, f); err != nil {
+		return fmt.Errorf("重放 %s 失败：%w", f, err)
 	}
+	switch f.Type {
+	case FactADAuthorizationGranted, FactADAuthorizationRevoked:
+		return applyADAuthorizationFact(v.adAuth, f)
+	case FactADEvaluationRecorded:
+		return applyADEvaluationFact(v.adEvals, f)
+	case FactADTracebackRecorded:
+		return applyADTracebackFact(v.adTraces, f)
+	case FactADEvalCaseRegistered:
+		return applyADEvalCaseFact(v.adCases, f)
+	}
+	return nil
+}
+
+func finalizeView(v *View) {
 	if len(v.commitChecks) > 0 {
 		v.Checks = v.commitChecks
 		v.CheckCommit = v.Commits[0].No
 	}
 	v.reconcileItemReviewSteps()
-	// 授权投影与 View 一起算：授权事实和 AD 版本线在同一本账上，分开读会在
-	// 「读版本线」与「读授权」之间留一个竞态窗口。算失败（载荷与本账对不上）
-	// 要如实报出来，不能当成「没有授权」——那会把写坏的账本读成未授权。
-	auth, err := ProjectADAuthorizations(facts, pbc)
-	if err != nil {
-		return nil, err
-	}
-	v.adAuth = auth
-	// 评测投影同理：读坏了要如实报，不能当成「没有评测」——那会把写坏的账本
-	// 读成「这一版还没评」，构建前置的拒绝理由就变成了一条假原因。
-	evals, err := ProjectADEvaluations(facts, pbc)
-	if err != nil {
-		return nil, err
-	}
-	v.adEvals = evals
-	// 反查投影同理：读坏了要如实报，不能当成「没有反查」——那会把写坏的账本
-	// 读成「这一版还没查」，交付闸的拒绝理由就变成了一条假原因。
-	traces, err := ProjectADTracebacks(facts, pbc)
-	if err != nil {
-		return nil, err
-	}
-	v.adTraces = traces
-	// 案例登记投影同理：读坏了要如实报，不能当成「没有登记」——那会把写坏的账本
-	// 读成「这个案例没登记过」，评测写入的校验理由就变成了一条假原因。
-	cases, err := ProjectADEvalCases(facts, pbc)
-	if err != nil {
-		return nil, err
-	}
-	v.adCases = cases
-	return v, nil
+	finalizeADAuthorization(v.adAuth, v.Seq)
+	finalizeADEvaluation(v.adEvals, v.Seq)
+	finalizeADTraceback(v.adTraces, v.Seq)
+	finalizeADEvalCase(v.adCases, v.Seq)
 }
 
 // ADAuthorizations 取本账上的 AD 授权重放结果（Gitee #IL48ZS T6）。

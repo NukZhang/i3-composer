@@ -140,166 +140,8 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 	wsSeen := map[string]int{}
 	pjSeen := map[string]int{}
 	for _, f := range facts {
-		switch f.Type {
-		case FactWorkspaceCreated, FactWorkspaceJoined, FactWorkspaceArchived, FactWorkspaceRestored:
-			if f.Type == FactWorkspaceArchived || f.Type == FactWorkspaceRestored {
-				var p struct {
-					ID string `json:"id"`
-					By string `json:"by"`
-					At string `json:"at"`
-				}
-				if err := json.Unmarshal(f.Payload, &p); err != nil {
-					return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-				}
-				if i, ok := wsSeen[p.ID]; ok {
-					if f.Type == FactWorkspaceArchived {
-						v.Workspaces[i].Archived, v.Workspaces[i].ArchivedAt, v.Workspaces[i].ArchivedBy = true, p.At, p.By
-					} else {
-						v.Workspaces[i].Archived, v.Workspaces[i].ArchivedAt, v.Workspaces[i].ArchivedBy = false, "", ""
-					}
-				}
-				continue
-			}
-			var p struct {
-				ID      string `json:"id"`
-				Name    string `json:"name"`
-				Use     string `json:"use"`
-				Shared  bool   `json:"shared"`
-				Private bool   `json:"private"`
-			}
-			if err := json.Unmarshal(f.Payload, &p); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-			}
-			if p.ID == "" || p.Name == "" {
-				continue
-			}
-			w := Workspace{ID: p.ID, Name: p.Name, Use: p.Use, Shared: p.Shared, Private: p.Private, Seed: f.Actor == "seed"}
-			if i, ok := wsSeen[p.ID]; ok {
-				// 后来的同名登记（加入已有等）不该把归档状态、可见性与成员记录冲掉。
-				w.Archived, w.ArchivedAt, w.ArchivedBy = v.Workspaces[i].Archived, v.Workspaces[i].ArchivedAt, v.Workspaces[i].ArchivedBy
-				w.Private = w.Private || v.Workspaces[i].Private
-				w.Members = v.Workspaces[i].Members
-				w.MemberHistory = v.Workspaces[i].MemberHistory
-				w.Seed = w.Seed || v.Workspaces[i].Seed
-				v.Workspaces[i] = w
-			} else {
-				wsSeen[p.ID] = len(v.Workspaces)
-				v.Workspaces = append(v.Workspaces, w)
-			}
-
-		case FactWorkspaceMemberAdded, FactWorkspaceMemberRemoved, FactWorkspaceVisibilityUpdated:
-			if err := applyWorkspaceMemberFact(v, wsSeen, f); err != nil {
-				return nil, err
-			}
-
-		case FactProjectAssemblyRepoBound, FactProjectAssemblyRepoUnbound:
-			var p struct {
-				ID           string
-				Repo         *RepoBinding
-				AssemblyRepo *RepoBinding
-			}
-			if err := json.Unmarshal(f.Payload, &p); err != nil {
-				return nil, err
-			}
-			if i, ok := pjSeen[p.ID]; ok {
-				if p.AssemblyRepo == nil {
-					p.AssemblyRepo = p.Repo
-				}
-				if f.Type == FactProjectAssemblyRepoUnbound {
-					p.AssemblyRepo = nil
-				}
-				v.Projects[i].AssemblyRepo = p.AssemblyRepo
-			}
-		case FactProjectCreated, FactProjectJoined, FactProjectArchived, FactProjectRestored, FactProjectRepoBound, FactProjectRepoUnbound:
-			switch f.Type {
-			case FactProjectArchived, FactProjectRestored:
-				var p struct {
-					ID string `json:"id"`
-					By string `json:"by"`
-					At string `json:"at"`
-				}
-				if err := json.Unmarshal(f.Payload, &p); err != nil {
-					return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-				}
-				if i, ok := pjSeen[p.ID]; ok {
-					if f.Type == FactProjectArchived {
-						v.Projects[i].Archived, v.Projects[i].ArchivedAt, v.Projects[i].ArchivedBy = true, p.At, p.By
-					} else {
-						v.Projects[i].Archived, v.Projects[i].ArchivedAt, v.Projects[i].ArchivedBy = false, "", ""
-					}
-				}
-				continue
-			case FactProjectRepoBound, FactProjectRepoUnbound:
-				var p struct {
-					ID   string       `json:"id"`
-					Repo *RepoBinding `json:"repo"`
-				}
-				if err := json.Unmarshal(f.Payload, &p); err != nil {
-					return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-				}
-				if i, ok := pjSeen[p.ID]; ok {
-					if f.Type == FactProjectRepoBound {
-						v.Projects[i].Repo = p.Repo
-					} else {
-						v.Projects[i].Repo = nil
-					}
-				}
-				continue
-			}
-			var p struct {
-				ID      string         `json:"id"`
-				Ws      string         `json:"ws"`
-				Name    string         `json:"name"`
-				Owner   string         `json:"owner"`
-				Shared  bool           `json:"shared"`
-				Private bool           `json:"private"`
-				BRD     *ProjectBRDRef `json:"brd"`
-				Repo    *RepoBinding   `json:"repo"`
-			}
-			if err := json.Unmarshal(f.Payload, &p); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-			}
-			if p.ID == "" || p.Name == "" {
-				continue
-			}
-			pj := ProjectRow{ID: p.ID, Ws: p.Ws, Name: p.Name, Owner: p.Owner, Shared: p.Shared, Private: p.Private, BRD: p.BRD, Repo: p.Repo, Seed: f.Actor == "seed"}
-			if i, ok := pjSeen[p.ID]; ok {
-				// 后到的 BRD 摘要合并进已有项目（先建项目、再写 BRD 是正常顺序）。
-				if pj.BRD == nil {
-					pj.BRD = v.Projects[i].BRD
-				}
-				if pj.Repo == nil {
-					pj.Repo = v.Projects[i].Repo
-				}
-				// 归档状态、私有标记与 seed 标记不因后续登记被冲掉。
-				pj.AssemblyRepo = v.Projects[i].AssemblyRepo
-				pj.Private = pj.Private || v.Projects[i].Private
-				pj.Archived, pj.ArchivedAt, pj.ArchivedBy = v.Projects[i].Archived, v.Projects[i].ArchivedAt, v.Projects[i].ArchivedBy
-				pj.Seed = pj.Seed || v.Projects[i].Seed
-				v.Projects[i] = pj
-			} else {
-				pjSeen[p.ID] = len(v.Projects)
-				v.Projects = append(v.Projects, pj)
-			}
-
-		case FactBRDSaved:
-			// BRD 属于项目：保存时把摘要挂到项目上，侧栏才能显示 v1.2 / 待建。
-			var p struct {
-				Proj string `json:"proj"`
-				V    string `json:"v"`
-				At   string `json:"at"`
-				St   string `json:"st"`
-			}
-			if err := json.Unmarshal(f.Payload, &p); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-			}
-			pid := p.Proj
-			if pid == "" {
-				pid = DefaultProject
-			}
-			if i, ok := pjSeen[pid]; ok {
-				v.Projects[i].BRD = &ProjectBRDRef{V: p.V, File: v.Projects[i].Name + " · 需求说明书", At: p.At}
-			}
+		if err := applyProjectsFact(v, f, wsSeen, pjSeen); err != nil {
+			return nil, err
 		}
 	}
 	// 现状结论也重放在同一本账上：/api/projects 要一次带回，页面就不必再发一轮请求。
@@ -313,15 +155,186 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 			}
 		}
 	}
+	finalizeRepoModes(v)
+	return v, nil
+}
+
+// 快照可能保留上一轮的模式。解绑最后一个仓库后应与空白起点重放一样清空它。
+func finalizeRepoModes(v *ProjectsView) {
 	for i := range v.Projects {
 		p := &v.Projects[i]
+		p.RepoMode = ""
 		if p.AssemblyRepo != nil {
 			p.RepoMode = "multi-repo"
 		} else if p.Repo != nil {
 			p.RepoMode = "monorepo"
 		}
 	}
-	return v, nil
+}
+
+func applyProjectsFact(v *ProjectsView, f Fact, wsSeen, pjSeen map[string]int) error {
+	switch f.Type {
+	case FactWorkspaceCreated, FactWorkspaceJoined, FactWorkspaceArchived, FactWorkspaceRestored:
+		if f.Type == FactWorkspaceArchived || f.Type == FactWorkspaceRestored {
+			var p struct {
+				ID string `json:"id"`
+				By string `json:"by"`
+				At string `json:"at"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			if i, ok := wsSeen[p.ID]; ok {
+				if f.Type == FactWorkspaceArchived {
+					v.Workspaces[i].Archived, v.Workspaces[i].ArchivedAt, v.Workspaces[i].ArchivedBy = true, p.At, p.By
+				} else {
+					v.Workspaces[i].Archived, v.Workspaces[i].ArchivedAt, v.Workspaces[i].ArchivedBy = false, "", ""
+				}
+			}
+			return nil
+		}
+		var p struct {
+			ID      string `json:"id"`
+			Name    string `json:"name"`
+			Use     string `json:"use"`
+			Shared  bool   `json:"shared"`
+			Private bool   `json:"private"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		if p.ID == "" || p.Name == "" {
+			return nil
+		}
+		w := Workspace{ID: p.ID, Name: p.Name, Use: p.Use, Shared: p.Shared, Private: p.Private, Seed: f.Actor == "seed"}
+		if i, ok := wsSeen[p.ID]; ok {
+			// 后来的同名登记（加入已有等）不该把归档状态、可见性与成员记录冲掉。
+			w.Archived, w.ArchivedAt, w.ArchivedBy = v.Workspaces[i].Archived, v.Workspaces[i].ArchivedAt, v.Workspaces[i].ArchivedBy
+			w.Private = w.Private || v.Workspaces[i].Private
+			w.Members = v.Workspaces[i].Members
+			w.MemberHistory = v.Workspaces[i].MemberHistory
+			w.Seed = w.Seed || v.Workspaces[i].Seed
+			v.Workspaces[i] = w
+		} else {
+			wsSeen[p.ID] = len(v.Workspaces)
+			v.Workspaces = append(v.Workspaces, w)
+		}
+
+	case FactWorkspaceMemberAdded, FactWorkspaceMemberRemoved, FactWorkspaceVisibilityUpdated:
+		if err := applyWorkspaceMemberFact(v, wsSeen, f); err != nil {
+			return err
+		}
+
+	case FactProjectAssemblyRepoBound, FactProjectAssemblyRepoUnbound:
+		var p struct {
+			ID           string
+			Repo         *RepoBinding
+			AssemblyRepo *RepoBinding
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return err
+		}
+		if i, ok := pjSeen[p.ID]; ok {
+			if p.AssemblyRepo == nil {
+				p.AssemblyRepo = p.Repo
+			}
+			if f.Type == FactProjectAssemblyRepoUnbound {
+				p.AssemblyRepo = nil
+			}
+			v.Projects[i].AssemblyRepo = p.AssemblyRepo
+		}
+	case FactProjectCreated, FactProjectJoined, FactProjectArchived, FactProjectRestored, FactProjectRepoBound, FactProjectRepoUnbound:
+		switch f.Type {
+		case FactProjectArchived, FactProjectRestored:
+			var p struct {
+				ID string `json:"id"`
+				By string `json:"by"`
+				At string `json:"at"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			if i, ok := pjSeen[p.ID]; ok {
+				if f.Type == FactProjectArchived {
+					v.Projects[i].Archived, v.Projects[i].ArchivedAt, v.Projects[i].ArchivedBy = true, p.At, p.By
+				} else {
+					v.Projects[i].Archived, v.Projects[i].ArchivedAt, v.Projects[i].ArchivedBy = false, "", ""
+				}
+			}
+			return nil
+		case FactProjectRepoBound, FactProjectRepoUnbound:
+			var p struct {
+				ID   string       `json:"id"`
+				Repo *RepoBinding `json:"repo"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			if i, ok := pjSeen[p.ID]; ok {
+				if f.Type == FactProjectRepoBound {
+					v.Projects[i].Repo = p.Repo
+				} else {
+					v.Projects[i].Repo = nil
+				}
+			}
+			return nil
+		}
+		var p struct {
+			ID      string         `json:"id"`
+			Ws      string         `json:"ws"`
+			Name    string         `json:"name"`
+			Owner   string         `json:"owner"`
+			Shared  bool           `json:"shared"`
+			Private bool           `json:"private"`
+			BRD     *ProjectBRDRef `json:"brd"`
+			Repo    *RepoBinding   `json:"repo"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		if p.ID == "" || p.Name == "" {
+			return nil
+		}
+		pj := ProjectRow{ID: p.ID, Ws: p.Ws, Name: p.Name, Owner: p.Owner, Shared: p.Shared, Private: p.Private, BRD: p.BRD, Repo: p.Repo, Seed: f.Actor == "seed"}
+		if i, ok := pjSeen[p.ID]; ok {
+			// 后到的 BRD 摘要合并进已有项目（先建项目、再写 BRD 是正常顺序）。
+			if pj.BRD == nil {
+				pj.BRD = v.Projects[i].BRD
+			}
+			if pj.Repo == nil {
+				pj.Repo = v.Projects[i].Repo
+			}
+			// 归档状态、私有标记与 seed 标记不因后续登记被冲掉。
+			pj.AssemblyRepo = v.Projects[i].AssemblyRepo
+			pj.Private = pj.Private || v.Projects[i].Private
+			pj.Archived, pj.ArchivedAt, pj.ArchivedBy = v.Projects[i].Archived, v.Projects[i].ArchivedAt, v.Projects[i].ArchivedBy
+			pj.Seed = pj.Seed || v.Projects[i].Seed
+			v.Projects[i] = pj
+		} else {
+			pjSeen[p.ID] = len(v.Projects)
+			v.Projects = append(v.Projects, pj)
+		}
+
+	case FactBRDSaved:
+		// BRD 属于项目：保存时把摘要挂到项目上，侧栏才能显示 v1.2 / 待建。
+		var p struct {
+			Proj string `json:"proj"`
+			V    string `json:"v"`
+			At   string `json:"at"`
+			St   string `json:"st"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		pid := p.Proj
+		if pid == "" {
+			pid = DefaultProject
+		}
+		if i, ok := pjSeen[pid]; ok {
+			v.Projects[i].BRD = &ProjectBRDRef{V: p.V, File: v.Projects[i].Name + " · 需求说明书", At: p.At}
+		}
+	}
+	return nil
 }
 
 // AttachReviews 把按单元重放出的评审结论挂到对应项目行上。

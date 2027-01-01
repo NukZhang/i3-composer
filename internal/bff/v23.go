@@ -39,11 +39,7 @@ const (
 // （见 release.go 的 sharedLog）：隔离实例里 s.Log 是本实例账本，
 // 拿它去读只能读到种子与 BRD，本实例刚登记的单元反而查不到（#161 验收第 1 条）。
 func (s *Server) loadUnits(ctx context.Context) (*store.UnitsView, error) {
-	facts, err := s.sharedLog().Load(ctx, unitsLog)
-	if err != nil {
-		return nil, err
-	}
-	return store.ProjectUnits(facts)
+	return s.sharedLog().LoadUnitsView(ctx)
 }
 
 // requireRegisteredUnit 判单元是否在登记里。只看登记投影，不重放单元账本：

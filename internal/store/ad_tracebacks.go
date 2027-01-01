@@ -47,27 +47,40 @@ func ProjectADTracebacks(facts []Fact, unit string) (*ADTracebackView, error) {
 	unit = strings.TrimSpace(unit)
 	v := &ADTracebackView{Unit: unit, Records: []domain.ADTraceback{}}
 	for _, f := range facts {
-		if f.Type != FactADTracebackRecorded {
-			continue
+		if err := applyADTracebackFact(v, f); err != nil {
+			return nil, err
 		}
-		var rec domain.ADTraceback
-		if err := json.Unmarshal(f.Payload, &rec); err != nil {
-			return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-		}
-		if unit != "" && strings.TrimSpace(rec.Unit) != "" && strings.TrimSpace(rec.Unit) != unit {
-			return nil, fmt.Errorf("重放 %s 失败：反查载荷的单元 %q 与本账 %q 不一致", f, rec.Unit, unit)
-		}
-		if rec.Unit == "" {
-			rec.Unit = unit
-		}
-		v.Records = append(v.Records, rec)
 	}
-	v.Seq = len(facts)
+	finalizeADTraceback(v, len(facts))
+	return v, nil
+}
+
+func applyADTracebackFact(v *ADTracebackView, f Fact) error {
+	unit := v.Unit
+	if f.Type != FactADTracebackRecorded {
+		return nil
+	}
+	var rec domain.ADTraceback
+	if err := json.Unmarshal(f.Payload, &rec); err != nil {
+		return fmt.Errorf("重放 %s 失败：%w", f, err)
+	}
+	if unit != "" && strings.TrimSpace(rec.Unit) != "" && strings.TrimSpace(rec.Unit) != unit {
+		return fmt.Errorf("重放 %s 失败：反查载荷的单元 %q 与本账 %q 不一致", f, rec.Unit, unit)
+	}
+	if rec.Unit == "" {
+		rec.Unit = unit
+	}
+	v.Records = append(v.Records, rec)
+	return nil
+}
+
+func finalizeADTraceback(v *ADTracebackView, seq int) {
+	v.Seq = seq
+
 	if len(v.Records) > 0 {
 		last := v.Records[len(v.Records)-1]
 		v.Latest = &last
 	}
-	return v, nil
 }
 
 // Writes 是这本账上的反查写次数（反查事实数）。

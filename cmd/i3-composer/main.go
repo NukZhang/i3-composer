@@ -141,7 +141,27 @@ func run() error {
 		slog.Info("平台员工模型后端未配置", "backend", "none", "model", "")
 	}
 	dc := dapr.New(httpEnd)
-	log := store.New(dc, stateSt, ledger)
+	cfg := store.DefaultCheckpointConfig()
+	if raw := os.Getenv("I3_CHECKPOINT_ENABLED"); raw != "" {
+		enabled, err := strconv.ParseBool(raw)
+		if err != nil {
+			return fmt.Errorf("I3_CHECKPOINT_ENABLED: %w", err)
+		}
+		cfg.Enabled = enabled
+	}
+	if raw := os.Getenv("I3_CHECKPOINT_INTERVAL"); raw != "" {
+		interval, err := strconv.Atoi(raw)
+		if err != nil || interval < 0 {
+			return fmt.Errorf("I3_CHECKPOINT_INTERVAL 必须是非负整数")
+		}
+		cfg.Interval = interval
+	}
+	newLog := func(prefix string) *store.Store {
+		st := store.New(dc, stateSt, prefix)
+		st.SetCheckpointConfig(cfg)
+		return st
+	}
+	log := newLog(ledger)
 
 	srv := bff.NewServer(log, dc, bff.NewSessions([]byte(sessKey)), wfComp)
 	srv.ConfigureGatewayFromEnv()
@@ -210,7 +230,7 @@ func run() error {
 		if prefix == ledger {
 			return log
 		}
-		return store.New(dc, stateSt, prefix)
+		return newLog(prefix)
 	}
 
 	// worker 和需要强制实例号唯一的调度共享这条 sidecar gRPC 连接。

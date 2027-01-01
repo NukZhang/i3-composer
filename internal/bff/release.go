@@ -45,20 +45,11 @@ func (s *Server) factsLog(pbc string) *store.Store {
 // 隔离实例（LEDGER_PREFIX 非空）里 s.Log 是隔离账本，读批次也必须读主账本，
 // 否则「刚发的批次查不到」——接口回 201，回滚却 404（#41 自测遇过）。
 func (s *Server) sharedLog() *store.Store {
-	if s.Log.Prefix() == "" {
-		return s.Log
-	}
-	o := store.New(s.Log.Client(), s.Log.StateStore())
-	o.Notify = s.Log.Notify
-	return o
+	return s.Log.Shared()
 }
 
 func (s *Server) loadReleases(ctx context.Context) (*store.ReleasesView, error) {
-	facts, err := s.sharedLog().Load(ctx, releasesLog)
-	if err != nil {
-		return nil, err
-	}
-	return store.ProjectReleases(facts)
+	return s.sharedLog().LoadReleasesView(ctx)
 }
 
 // unitGates 按单元构成给出闸门。PBC 看四闸（含「判不了」的原型还原），

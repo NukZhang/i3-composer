@@ -224,125 +224,132 @@ func (b ReleaseBatch) CanaryStatus() CanaryStatus {
 func ProjectReleases(facts []Fact) (*ReleasesView, error) {
 	v := &ReleasesView{Seq: len(facts), Batches: []ReleaseBatch{}}
 	for _, f := range facts {
-		switch f.Type {
-		case FactReleaseBatch:
-			var b ReleaseBatch
-			if err := json.Unmarshal(f.Payload, &b); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-			}
-			if b.ID == "" || len(b.Units) == 0 {
+		if err := applyReleasesFact(v, f); err != nil {
+			return nil, err
+		}
+	}
+	return v, nil
+}
+
+func applyReleasesFact(v *ReleasesView, f Fact) error {
+	switch f.Type {
+	case FactReleaseBatch:
+		var b ReleaseBatch
+		if err := json.Unmarshal(f.Payload, &b); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		if b.ID == "" || len(b.Units) == 0 {
+			return nil
+		}
+		if b.Status == "" {
+			b.Status = "active"
+		}
+		v.Batches = append([]ReleaseBatch{b}, v.Batches...)
+	case FactReleaseProgress:
+		// 只记「这一批已部署到第几个单元」，不改锁定清单：tag / digest 是发布时定的。
+		// 必须带 unit：以前按「第一个还没有 URL 的单元」填，Agent 单元没有 URL、
+		// 也不会收到 progress（它不部署），于是 PBC 的地址被填到了排在它前面的 Agent 名下——
+		// 单元账本写着「上线了」，批次里那个 PBC 的 url 却是空，回滚时按 url 判空就跳过了它，
+		// 进程留在机器上（#41 自测遇过）。progress 自己说清是哪个单元。
+		var p struct {
+			ID   string `json:"id"`
+			Proj string `json:"proj"`
+			Unit string `json:"unit"`
+			URL  string `json:"url"`
+			// RuntimeID 是这条进度对应的那一个进程。回滚按它认人：
+			// 批次账本的写入顺序不代表进程身份，没有它就只能退回按 (pbc, env)
+			// 停，回滚旧批次会误杀新批次刚起的进程（#41 自测遇过）。
+			RuntimeID string `json:"runtimeId"`
+			At        string `json:"at"`
+			// BatchIndex 是分批放量的第几批（从 0 起）。老事实没有这个字段：
+			// 指针保持 nil，重放出来「没有分批证据」，页面照实说，不冒充已分批。
+			BatchIndex *int `json:"batchIndex"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		for i := range v.Batches {
+			if v.Batches[i].Remote != nil || v.Batches[i].ID != p.ID || (p.Proj != "" && v.Batches[i].Proj != p.Proj) {
 				continue
 			}
-			if b.Status == "" {
-				b.Status = "active"
-			}
-			v.Batches = append([]ReleaseBatch{b}, v.Batches...)
-		case FactReleaseProgress:
-			// 只记「这一批已部署到第几个单元」，不改锁定清单：tag / digest 是发布时定的。
-			// 必须带 unit：以前按「第一个还没有 URL 的单元」填，Agent 单元没有 URL、
-			// 也不会收到 progress（它不部署），于是 PBC 的地址被填到了排在它前面的 Agent 名下——
-			// 单元账本写着「上线了」，批次里那个 PBC 的 url 却是空，回滚时按 url 判空就跳过了它，
-			// 进程留在机器上（#41 自测遇过）。progress 自己说清是哪个单元。
-			var p struct {
-				ID   string `json:"id"`
-				Proj string `json:"proj"`
-				Unit string `json:"unit"`
-				URL  string `json:"url"`
-				// RuntimeID 是这条进度对应的那一个进程。回滚按它认人：
-				// 批次账本的写入顺序不代表进程身份，没有它就只能退回按 (pbc, env)
-				// 停，回滚旧批次会误杀新批次刚起的进程（#41 自测遇过）。
-				RuntimeID string `json:"runtimeId"`
-				At        string `json:"at"`
-				// BatchIndex 是分批放量的第几批（从 0 起）。老事实没有这个字段：
-				// 指针保持 nil，重放出来「没有分批证据」，页面照实说，不冒充已分批。
-				BatchIndex *int `json:"batchIndex"`
-			}
-			if err := json.Unmarshal(f.Payload, &p); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-			}
-			for i := range v.Batches {
-				if v.Batches[i].Remote != nil || v.Batches[i].ID != p.ID || (p.Proj != "" && v.Batches[i].Proj != p.Proj) {
+			for j := range v.Batches[i].Units {
+				u := &v.Batches[i].Units[j]
+				// 新事实带 unit，按名字认；老事实（没有 unit）按「第一个还没有 URL 的」认，
+				// 已有记录的重放结果不变。
+				if p.Unit != "" && u.ID != p.Unit {
 					continue
 				}
+				if p.Unit == "" && u.URL != "" {
+					continue
+				}
+				if p.URL != "" {
+					u.URL = p.URL
+				}
+				if p.RuntimeID != "" {
+					u.RuntimeID = p.RuntimeID
+				}
+				if p.BatchIndex != nil {
+					// 每个单元一份独立的值：批次里多个单元可能分在不同批。
+					idx := *p.BatchIndex
+					u.BatchIndex = &idx
+				}
+				u.Status = "deployed"
+				break
+			}
+		}
+	case FactReleaseRemote:
+		var update RemoteReleaseUpdate
+		if err := json.Unmarshal(f.Payload, &update); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		v.applyRemoteRelease(update)
+	case FactReleaseFailed:
+		var p struct {
+			ID     string `json:"id"`
+			Proj   string `json:"proj"`
+			Reason string `json:"reason"`
+			// BatchIndex 是分批放量里失败的那一批下标。老失败事实没有这个字段，
+			// 读出来 FailedBatches 为空，行为不变。
+			BatchIndex *int `json:"batchIndex"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		for i := range v.Batches {
+			if v.Batches[i].Remote == nil && v.Batches[i].ID == p.ID && (p.Proj == "" || v.Batches[i].Proj == p.Proj) {
+				v.Batches[i].Status = "failed"
+				v.Batches[i].Reason = p.Reason
+				if p.BatchIndex != nil {
+					v.Batches[i].FailedBatches = append(v.Batches[i].FailedBatches, *p.BatchIndex)
+				}
+			}
+		}
+	case FactReleaseRollback:
+		var p struct {
+			ID   string `json:"id"`
+			Proj string `json:"proj"`
+			By   string `json:"by"`
+			At   string `json:"at"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		for i := range v.Batches {
+			if v.Batches[i].Remote == nil && v.Batches[i].ID == p.ID && (p.Proj == "" || v.Batches[i].Proj == p.Proj) {
+				v.Batches[i].Status = "rolledback"
+				v.Batches[i].RollbackAt = p.At
+				v.Batches[i].RollbackBy = p.By
+				// 回滚是整批的：批次里每个真正上线的单元都随之撤销。
+				// 以前只改批次状态，单元行还写着 deployed、URL 还在，编排页读起来像「还在线上」（#29）。
 				for j := range v.Batches[i].Units {
-					u := &v.Batches[i].Units[j]
-					// 新事实带 unit，按名字认；老事实（没有 unit）按「第一个还没有 URL 的」认，
-					// 已有记录的重放结果不变。
-					if p.Unit != "" && u.ID != p.Unit {
-						continue
-					}
-					if p.Unit == "" && u.URL != "" {
-						continue
-					}
-					if p.URL != "" {
-						u.URL = p.URL
-					}
-					if p.RuntimeID != "" {
-						u.RuntimeID = p.RuntimeID
-					}
-					if p.BatchIndex != nil {
-						// 每个单元一份独立的值：批次里多个单元可能分在不同批。
-						idx := *p.BatchIndex
-						u.BatchIndex = &idx
-					}
-					u.Status = "deployed"
-					break
-				}
-			}
-		case FactReleaseRemote:
-			var update RemoteReleaseUpdate
-			if err := json.Unmarshal(f.Payload, &update); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-			}
-			v.applyRemoteRelease(update)
-		case FactReleaseFailed:
-			var p struct {
-				ID     string `json:"id"`
-				Proj   string `json:"proj"`
-				Reason string `json:"reason"`
-				// BatchIndex 是分批放量里失败的那一批下标。老失败事实没有这个字段，
-				// 读出来 FailedBatches 为空，行为不变。
-				BatchIndex *int `json:"batchIndex"`
-			}
-			if err := json.Unmarshal(f.Payload, &p); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-			}
-			for i := range v.Batches {
-				if v.Batches[i].Remote == nil && v.Batches[i].ID == p.ID && (p.Proj == "" || v.Batches[i].Proj == p.Proj) {
-					v.Batches[i].Status = "failed"
-					v.Batches[i].Reason = p.Reason
-					if p.BatchIndex != nil {
-						v.Batches[i].FailedBatches = append(v.Batches[i].FailedBatches, *p.BatchIndex)
-					}
-				}
-			}
-		case FactReleaseRollback:
-			var p struct {
-				ID   string `json:"id"`
-				Proj string `json:"proj"`
-				By   string `json:"by"`
-				At   string `json:"at"`
-			}
-			if err := json.Unmarshal(f.Payload, &p); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-			}
-			for i := range v.Batches {
-				if v.Batches[i].Remote == nil && v.Batches[i].ID == p.ID && (p.Proj == "" || v.Batches[i].Proj == p.Proj) {
-					v.Batches[i].Status = "rolledback"
-					v.Batches[i].RollbackAt = p.At
-					v.Batches[i].RollbackBy = p.By
-					// 回滚是整批的：批次里每个真正上线的单元都随之撤销。
-					// 以前只改批次状态，单元行还写着 deployed、URL 还在，编排页读起来像「还在线上」（#29）。
-					for j := range v.Batches[i].Units {
-						if v.Batches[i].Units[j].Status == "deployed" {
-							v.Batches[i].Units[j].Status = "rolledback"
-						}
+					if v.Batches[i].Units[j].Status == "deployed" {
+						v.Batches[i].Units[j].Status = "rolledback"
 					}
 				}
 			}
 		}
 	}
-	return v, nil
+	return nil
 }
 
 func (v *ReleasesView) applyRemoteRelease(update RemoteReleaseUpdate) {

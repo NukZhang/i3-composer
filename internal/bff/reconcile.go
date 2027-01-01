@@ -73,21 +73,13 @@ func (s *Server) reconcileRun(ctx context.Context, pbc string, v *store.View, id
 
 // loadState 是 /api/state 专用读取：先对账，再给投影。
 func (s *Server) loadState(r *http.Request, pbc string) (*store.View, error) {
-	facts, err := s.Log.Load(r.Context(), pbc)
-	if err != nil {
-		return nil, err
-	}
-	v, err := store.Project(pbc, facts)
+	v, err := s.Log.LoadView(r.Context(), pbc)
 	if err != nil {
 		return nil, err
 	}
 	if s.reconcileRuns(r.Context(), pbc, v) {
 		// 补落了事实：重投影一次，让这一轮读就带上失败，而不是等下一次刷新。
-		facts, err = s.Log.Load(r.Context(), pbc)
-		if err != nil {
-			return nil, err
-		}
-		return store.Project(pbc, facts)
+		return s.Log.LoadView(r.Context(), pbc)
 	}
 	return v, nil
 }

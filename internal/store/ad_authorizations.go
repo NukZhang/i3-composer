@@ -53,40 +53,53 @@ func ProjectADAuthorizations(facts []Fact, unit string) (*ADAuthorizationView, e
 	unit = strings.TrimSpace(unit)
 	v := &ADAuthorizationView{Unit: unit, Grants: []domain.ADAuthorization{}, Revokes: []domain.ADAuthorizationRevocation{}}
 	for _, f := range facts {
-		switch f.Type {
-		case FactADAuthorizationGranted:
-			var g domain.ADAuthorization
-			if err := json.Unmarshal(f.Payload, &g); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-			}
-			if unit != "" && strings.TrimSpace(g.Unit) != "" && strings.TrimSpace(g.Unit) != unit {
-				// 载荷说的单元与本账不一致：这条事实不属于这个单元，读它会把授权张冠李戴。
-				return nil, fmt.Errorf("重放 %s 失败：授权载荷的单元 %q 与本账 %q 不一致", f, g.Unit, unit)
-			}
-			if g.Unit == "" {
-				g.Unit = unit
-			}
-			v.Grants = append(v.Grants, g)
-		case FactADAuthorizationRevoked:
-			var r domain.ADAuthorizationRevocation
-			if err := json.Unmarshal(f.Payload, &r); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-			}
-			if unit != "" && strings.TrimSpace(r.Unit) != "" && strings.TrimSpace(r.Unit) != unit {
-				return nil, fmt.Errorf("重放 %s 失败：撤销载荷的单元 %q 与本账 %q 不一致", f, r.Unit, unit)
-			}
-			if r.Unit == "" {
-				r.Unit = unit
-			}
-			v.Revokes = append(v.Revokes, r)
+		if err := applyADAuthorizationFact(v, f); err != nil {
+			return nil, err
 		}
 	}
-	v.Seq = len(facts)
+	finalizeADAuthorization(v, len(facts))
+	return v, nil
+}
+
+func applyADAuthorizationFact(v *ADAuthorizationView, f Fact) error {
+	unit := v.Unit
+	switch f.Type {
+	case FactADAuthorizationGranted:
+		var g domain.ADAuthorization
+		if err := json.Unmarshal(f.Payload, &g); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		if unit != "" && strings.TrimSpace(g.Unit) != "" && strings.TrimSpace(g.Unit) != unit {
+			// 载荷说的单元与本账不一致：这条事实不属于这个单元，读它会把授权张冠李戴。
+			return fmt.Errorf("重放 %s 失败：授权载荷的单元 %q 与本账 %q 不一致", f, g.Unit, unit)
+		}
+		if g.Unit == "" {
+			g.Unit = unit
+		}
+		v.Grants = append(v.Grants, g)
+	case FactADAuthorizationRevoked:
+		var r domain.ADAuthorizationRevocation
+		if err := json.Unmarshal(f.Payload, &r); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		if unit != "" && strings.TrimSpace(r.Unit) != "" && strings.TrimSpace(r.Unit) != unit {
+			return fmt.Errorf("重放 %s 失败：撤销载荷的单元 %q 与本账 %q 不一致", f, r.Unit, unit)
+		}
+		if r.Unit == "" {
+			r.Unit = unit
+		}
+		v.Revokes = append(v.Revokes, r)
+	}
+	return nil
+}
+
+func finalizeADAuthorization(v *ADAuthorizationView, seq int) {
+	v.Seq = seq
+	v.Current = nil
 	if cur, ok := domain.EffectiveADAuthorization(v.Grants, v.Revokes); ok {
 		v.Current = &cur
 	}
 	v.History = domain.ADAuthorizationHistory(v.Grants, v.Revokes)
-	return v, nil
 }
 
 // Writes 是这本账上的授权写次数（授权 + 撤销事实数）。

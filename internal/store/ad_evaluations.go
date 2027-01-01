@@ -47,27 +47,40 @@ func ProjectADEvaluations(facts []Fact, unit string) (*ADEvaluationView, error) 
 	unit = strings.TrimSpace(unit)
 	v := &ADEvaluationView{Unit: unit, Records: []domain.ADEvaluation{}}
 	for _, f := range facts {
-		if f.Type != FactADEvaluationRecorded {
-			continue
+		if err := applyADEvaluationFact(v, f); err != nil {
+			return nil, err
 		}
-		var rec domain.ADEvaluation
-		if err := json.Unmarshal(f.Payload, &rec); err != nil {
-			return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-		}
-		if unit != "" && strings.TrimSpace(rec.Unit) != "" && strings.TrimSpace(rec.Unit) != unit {
-			return nil, fmt.Errorf("重放 %s 失败：评测载荷的单元 %q 与本账 %q 不一致", f, rec.Unit, unit)
-		}
-		if rec.Unit == "" {
-			rec.Unit = unit
-		}
-		v.Records = append(v.Records, rec)
 	}
-	v.Seq = len(facts)
+	finalizeADEvaluation(v, len(facts))
+	return v, nil
+}
+
+func applyADEvaluationFact(v *ADEvaluationView, f Fact) error {
+	unit := v.Unit
+	if f.Type != FactADEvaluationRecorded {
+		return nil
+	}
+	var rec domain.ADEvaluation
+	if err := json.Unmarshal(f.Payload, &rec); err != nil {
+		return fmt.Errorf("重放 %s 失败：%w", f, err)
+	}
+	if unit != "" && strings.TrimSpace(rec.Unit) != "" && strings.TrimSpace(rec.Unit) != unit {
+		return fmt.Errorf("重放 %s 失败：评测载荷的单元 %q 与本账 %q 不一致", f, rec.Unit, unit)
+	}
+	if rec.Unit == "" {
+		rec.Unit = unit
+	}
+	v.Records = append(v.Records, rec)
+	return nil
+}
+
+func finalizeADEvaluation(v *ADEvaluationView, seq int) {
+	v.Seq = seq
+
 	if len(v.Records) > 0 {
 		last := v.Records[len(v.Records)-1]
 		v.Latest = &last
 	}
-	return v, nil
 }
 
 // Writes 是这本账上的评测写次数（评测事实数）。

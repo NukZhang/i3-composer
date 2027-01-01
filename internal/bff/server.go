@@ -828,11 +828,7 @@ func toTaskWithSource(it *store.Item) taskWithSource {
 }
 
 func (s *Server) load(r *http.Request, pbc string) (*store.View, error) {
-	facts, err := s.Log.Load(r.Context(), pbc)
-	if err != nil {
-		return nil, err
-	}
-	return store.Project(pbc, facts)
+	return s.Log.LoadView(r.Context(), pbc)
 }
 
 // state 与 Agent 相关的读取在 v23.go：同一条 /api/state 路由，

@@ -1,0 +1,455 @@
+package store
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"math/rand"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/domain"
+)
+
+func checkpointStore(t *testing.T) (*Store, *memDapr, *atomic.Int64) {
+	m := newMem()
+	var gets atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			gets.Add(1)
+		}
+		m.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	s := New(dapr.New(srv.URL), "mem", "test/")
+	s.SetCheckpointConfig(CheckpointConfig{Enabled: true, Interval: 1})
+	return s, m, &gets
+}
+
+func checkpointJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func mixedFacts(t *testing.T) []Fact {
+	var fs []Fact
+	add := func(typ string, payload any) { fs = append(fs, factOf(t, len(fs)+1, typ, payload)) }
+	add(FactPBCCreated, map[string]string{"name": "fee"})
+	add(FactItemCreated, ItemCreated{Item: Item{ID: "i", Kind: "Story"}, ConversationLink: &ItemConversation{SessionID: "s"}})
+	add(FactItemRunStarted, map[string]string{"id": "i"})
+	add(FactArtifactDrafted, domain.Version{T: domain.Proto, V: "1", St: domain.StDraft})
+	add(FactCommitCreated, CommitCreated{Commit: domain.Commit{No: "c"}, Checks: []domain.Check{{ID: "x"}}, Spec: &SpecCommit{ItemID: "i"}})
+	add(FactCheckDecided, map[string]string{"id": "x", "commit": "c", "st": "fail"})
+	add(FactDefect, domain.Defect{ID: "d"})
+	add(FactItemNote, ItemNote{ID: "i", Kind: "ai", Action: "ai_review", Text: "changes_requested"})
+	add(FactTestRun, map[string]any{"id": "i", "commit": "c", "pass": 1, "total": 1})
+	add(FactTagCreated, map[string]string{"commit": "c", "tag": "v1"})
+	add(FactADAuthorizationGranted, domain.ADAuthorization{Unit: "fee", GrantID: "g"})
+	add(FactADEvaluationRecorded, domain.ADEvaluation{Unit: "fee"})
+	add(FactADTracebackRecorded, domain.ADTraceback{Unit: "fee"})
+	add(FactADEvalCaseRegistered, domain.ADEvalCase{Unit: "fee"})
+	add(FactADAuthorizationRevoked, domain.ADAuthorizationRevocation{GrantID: "g"})
+	add(FactItemWaiting, map[string]string{"id": "i"})
+	add(FactCapabilityManifestSaved, json.RawMessage(`{"manifest":{"apiVersion":"v1","kind":"PBC","metadata":{"id":"fee","slug":"fee","version":"1"},"runtime":{"port":8080,"daprAppId":"fee"}}}`))
+	add(FactUnitRepoBaseline, RepoBaseline{Unit: "fee", Proj: "p", Commit: "abc"})
+	return fs
+}
+
+func assertCheckpointEqual(t *testing.T, want, got any) {
+	t.Helper()
+	if !bytes.Equal(checkpointJSON(t, want), checkpointJSON(t, got)) {
+		t.Fatal("投影 JSON 字节不一致")
+	}
+	if !reflect.DeepEqual(want, got) {
+		t.Fatalf("内部状态不一致：%#v / %#v", want, got)
+	}
+}
+
+func TestCheckpointEverySplit(t *testing.T) {
+	fs := mixedFacts(t)
+	want, err := Project("fee", fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := 0; k <= len(fs); k++ {
+		_, snap, err := projectViewIncremental(nil, "fee", fs[:k])
+		if err != nil {
+			t.Fatal(k, err)
+		}
+		var base viewCheckpointSnapshot
+		if err := json.Unmarshal(checkpointJSON(t, snap), &base); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := projectViewIncremental(&base, "fee", fs[k:])
+		if err != nil {
+			t.Fatal(k, err)
+		}
+		assertCheckpointEqual(t, want, got)
+	}
+}
+
+func TestLoadViewColdTail(t *testing.T) {
+	s, m, gets := checkpointStore(t)
+	ctx := t.Context()
+	fs := mixedFacts(t)
+	var h head
+	// 直接装入已签链的测试数据，避免将 2000 次写入的 HTTP 耗时混入冷读测试。
+	for i := 0; i < 2000; i++ {
+		f := fs[i%len(fs)]
+		if i >= len(fs) {
+			f = fs[8+i%6]
+		}
+		f.Seq, f.Prev, f.PBC = i+1, h.Hash, "fee"
+		f.Hash = hashFact(f)
+		h = head{f.Seq, f.Hash}
+		m.data[s.factKey("fee", f.Seq, f.Hash)] = checkpointJSON(t, f)
+	}
+	m.data[s.headKey("fee")] = checkpointJSON(t, h)
+	s.SetCheckpointConfig(CheckpointConfig{Enabled: true, Interval: 200})
+	if _, err := s.LoadView(ctx, "fee"); err != nil {
+		t.Fatal(err)
+	}
+	cold := New(s.c, s.state, s.prefix)
+	gets.Store(0)
+	if _, err := cold.LoadView(ctx, "fee"); err != nil || gets.Load() != 2 {
+		t.Fatalf("同游标 GET=%d err=%v", gets.Load(), err)
+	}
+	for _, f := range fs[7:12] {
+		if _, err := s.Append(ctx, "fee", f.Type, "seed", f.Payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gets.Store(0)
+	got, err := cold.LoadView(ctx, "fee")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gets.Load() != 7 {
+		t.Fatalf("尾链 GET=%d", gets.Load())
+	}
+	t.Logf("2000 + 5 冷读 GET=%d，同游标 GET=2", gets.Load())
+	all, err := cold.Load(ctx, "fee")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := Project("fee", all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCheckpointEqual(t, want, got)
+}
+
+func TestCheckpointRecovery(t *testing.T) {
+	for _, fault := range []string{"json", "schema", "future", "checksum", "fork", "headHash", "missing"} {
+		t.Run(fault, func(t *testing.T) {
+			s, m, gets := checkpointStore(t)
+			ctx := t.Context()
+			f, err := s.Append(ctx, "fee", FactPBCCreated, "seed", map[string]string{"name": "old"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.LoadView(ctx, "fee"); err != nil {
+				t.Fatal(err)
+			}
+			key := s.checkpointKey("view", "fee")
+			var e checkpointEnvelope
+			if err := json.Unmarshal(m.data[key], &e); err != nil {
+				t.Fatal(err)
+			}
+			switch fault {
+			case "schema":
+				e.SchemaVersion++
+			case "future":
+				e.Seq += 50
+			case "checksum":
+				e.PayloadSHA256 = "bad"
+			case "fork", "headHash":
+				e.Hash = "other"
+				data, err := base64.StdEncoding.DecodeString(e.InlineB64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.PayloadSHA256 = e.digest(data)
+			}
+			m.data[key] = checkpointJSON(t, e)
+			if fault == "json" {
+				m.data[key] = []byte("{")
+			}
+			if fault == "missing" {
+				delete(m.data, key)
+				delete(m.etags, key)
+			}
+			if fault != "headHash" {
+				if _, err := s.Append(ctx, "fee", FactPBCCreated, "seed", map[string]string{"name": "new"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cold := New(s.c, s.state, s.prefix)
+			cold.SetCheckpointConfig(CheckpointConfig{Enabled: true, Interval: 1})
+			gets.Store(0)
+			got, err := cold.LoadView(ctx, "fee")
+			if err != nil || gets.Load() < 3 || (fault != "headHash" && got.Name != "new") {
+				t.Fatalf("回落失败 %v GET=%d", err, gets.Load())
+			}
+			gets.Store(0)
+			again, err := cold.LoadView(ctx, "fee")
+			if err != nil || gets.Load() != 2 {
+				t.Fatalf("重建失败 %v GET=%d", err, gets.Load())
+			}
+			assertCheckpointEqual(t, got, again)
+			m.data[s.factKey("fee", 1, f.Hash)] = []byte("{}")
+			m.data[key] = []byte("{")
+			if _, err := cold.LoadView(ctx, "fee"); err == nil {
+				t.Fatal("损坏的事实链被接受")
+			}
+		})
+	}
+}
+
+func TestCheckpointChunks(t *testing.T) {
+	s, m, gets := checkpointStore(t)
+	ctx := t.Context()
+	buf := make([]byte, 2<<20)
+	_, _ = rand.New(rand.NewSource(12)).Read(buf)
+	_, err := s.Append(ctx, "fee", FactArtifactDrafted, "seed", domain.Version{T: domain.Proto, V: "1", MD: base64.StdEncoding.EncodeToString(buf)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := s.LoadView(ctx, "fee")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e checkpointEnvelope
+	if err := json.Unmarshal(m.data[s.checkpointKey("view", "fee")], &e); err != nil || e.ChunkCount < 2 || e.InlineB64 != "" {
+		t.Fatalf("未分片 %d %v", e.ChunkCount, err)
+	}
+	for i := 0; i < e.ChunkCount; i++ {
+		if len(m.data[s.partKey(e, i)]) >= 4<<20 {
+			t.Fatal("单键过大")
+		}
+	}
+	gets.Store(0)
+	got, err := s.LoadView(ctx, "fee")
+	if err != nil || gets.Load() != int64(2+e.ChunkCount) {
+		t.Fatalf("分片回读失败 %v", err)
+	}
+	assertCheckpointEqual(t, want, got)
+	k := s.partKey(e, 1)
+	delete(m.data, k)
+	delete(m.etags, k)
+	got, err = s.LoadView(ctx, "fee")
+	if err != nil || len(m.data[k]) == 0 {
+		t.Fatalf("缺片未恢复 %v", err)
+	}
+	assertCheckpointEqual(t, want, got)
+	t.Logf("gzip 超过 1.5 MiB，分片数 %d", e.ChunkCount)
+}
+
+func TestCheckpointOtherProjections(t *testing.T) {
+	s, _, _ := checkpointStore(t)
+	ctx := t.Context()
+	appendOne := func(ledger, typ, payload string) []Fact {
+		t.Helper()
+		if _, err := s.Append(ctx, ledger, typ, "seed", json.RawMessage(payload)); err != nil {
+			t.Fatal(err)
+		}
+		fs, err := s.Load(ctx, ledger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fs
+	}
+	for _, x := range [][2]string{
+		{FactUnitCreated, `{"id":"u","proj":"p"}`}, {FactUnitRemoved, `{"id":"u"}`}, {FactUnitCreated, `{"id":"u","proj":"q"}`},
+		{FactUnitRepoBound, `{"id":"u","repo":{"repo":"a/b","subdir":"src","role":"source","autoPr":true,"webhookId":"hook"}}`},
+		{FactUnitCreated, `{"id":"u","proj":"q"}`},
+		{FactUnitRepoUnbound, `{"id":"u"}`},
+		{FactUnitRepoBound, `{"id":"u","repo":{"repo":"a/c"}}`},
+		{FactUnitRemoved, `{"id":"u"}`}, {FactUnitCreated, `{"id":"u","proj":"q"}`},
+	} {
+		fs := appendOne("units", x[0], x[1])
+		want, err := ProjectUnits(fs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.LoadUnitsView(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertCheckpointEqual(t, want, got)
+	}
+	for _, x := range [][2]string{
+		{FactWorkspaceCreated, `{"id":"w","name":"W"}`}, {FactWorkspaceMemberAdded, `{"ws":"w","id":"m","kind":"user"}`}, {FactRepoBaseline, `{"id":"p","commit":"abc"}`}, {FactProjectCreated, `{"id":"p","name":"P"}`},
+		{FactProjectRepoBound, `{"id":"p","repo":{"repo":"org/legacy"}}`},
+		{FactProjectAssemblyRepoBound, `{"id":"p","assemblyRepo":{"repo":"org/assembly","branch":"main","autoPr":true}}`},
+		{FactProjectJoined, `{"id":"p","name":"P2"}`},
+		{FactGatewayReconciled, `{"projectId":"p"}`},
+		{FactMeshDLQReplayed, `{"projectId":"p"}`},
+		{FactProjectAssemblyRepoUnbound, `{"id":"p"}`},
+		{FactProjectRepoUnbound, `{"id":"p"}`},
+		{FactProjectAssemblyRepoBound, `{"id":"p","repo":{"repo":"org/assembly"}}`},
+		{FactProjectAssemblyRepoUnbound, `{"id":"p"}`},
+		{FactProjectArchived, `{"id":"p"}`},
+	} {
+		fs := appendOne("projects", x[0], x[1])
+		want, err := ProjectProjects(fs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.LoadProjectsView(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertCheckpointEqual(t, want, got)
+	}
+	for _, x := range [][2]string{
+		{FactReleaseBatch, `{"id":"b","units":[{"id":"u"}]}`}, {FactReleaseProgress, `{"id":"b","unit":"u","batchIndex":0}`}, {FactReleaseRollback, `{"id":"b"}`},
+	} {
+		fs := appendOne("releases", x[0], x[1])
+		want, err := ProjectReleases(fs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.LoadReleasesView(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertCheckpointEqual(t, want, got)
+	}
+}
+
+func TestCheckpointConfigAndTailIntegrity(t *testing.T) {
+	s, m, gets := checkpointStore(t)
+	ctx := t.Context()
+	shared := s.Shared()
+	if _, err := shared.Append(ctx, "fee", FactPBCCreated, "seed", map[string]string{"name": "u"}); err != nil {
+		t.Fatal(err)
+	}
+	key := shared.checkpointKey("view", "fee")
+	for _, cfg := range []CheckpointConfig{{Enabled: false, Interval: 1}, {Enabled: true, Interval: 0}, {Enabled: true, Interval: 2}} {
+		s.SetCheckpointConfig(cfg)
+		if _, err := s.Shared().LoadView(ctx, "fee"); err != nil || m.data[key] != nil {
+			t.Fatalf("不应写入 %+v %v", cfg, err)
+		}
+	}
+	s.SetCheckpointConfig(CheckpointConfig{Enabled: true, Interval: 1})
+	if _, err := shared.LoadView(ctx, "fee"); err != nil || m.data[key] == nil || m.data[s.checkpointKey("view", "fee")] != nil {
+		t.Fatal("前缀或配置未隔离", err)
+	}
+	s.SetCheckpointConfig(CheckpointConfig{Enabled: true, Interval: 0})
+	f, err := shared.Append(ctx, "fee", FactPBCCreated, "seed", map[string]string{"name": "u2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gets.Store(0)
+	if _, err := shared.LoadView(ctx, "fee"); err != nil || gets.Load() != 3 || m.etags[key] != 1 {
+		t.Fatal("只读模式未使用快照或推进了游标", err)
+	}
+	f.Payload = json.RawMessage(`{}`)
+	m.data[shared.factKey("fee", f.Seq, f.Hash)] = checkpointJSON(t, f)
+	if _, err := shared.LoadView(ctx, "fee"); err == nil {
+		t.Fatal("尾链事实篡改未拦截")
+	}
+}
+
+func TestCheckpointAsyncSingleFlight(t *testing.T) {
+	ctx := t.Context()
+	m := newMem()
+	started, release := make(chan struct{}), make(chan struct{})
+	var block atomic.Bool
+	var posts atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if block.Load() && r.Method == http.MethodPost {
+			if posts.Add(1) == 1 {
+				close(started)
+			}
+			<-release
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		m.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	s := New(dapr.New(srv.URL), "mem", "test/")
+	s.SetCheckpointConfig(CheckpointConfig{Enabled: true, Interval: 1, AsyncWrite: true})
+	if _, err := s.Shared().Append(ctx, "units", FactUnitCreated, "seed", Unit{ID: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	block.Store(true)
+	v, err := s.Shared().LoadUnitsView(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Units[0].Name = "BFF"
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("未触发异步写入")
+	}
+	for range 5 {
+		v, err := s.Shared().LoadUnitsView(ctx)
+		if err != nil || v.Units[0].Name != "" {
+			t.Fatal("异步写入影响读取", err)
+		}
+	}
+	unblock()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.ckptMu.Lock()
+		done := len(s.ckptInflight) == 0
+		s.ckptMu.Unlock()
+		if done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("失败后未释放刷写标记")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if posts.Load() != 1 {
+		t.Fatalf("并发刷写 %d 次", posts.Load())
+	}
+}
+
+func TestCheckpointEverySevenFacts(t *testing.T) {
+	s, m, gets := checkpointStore(t)
+	ctx := t.Context()
+	s.SetCheckpointConfig(CheckpointConfig{Enabled: true, Interval: 7})
+	for i, f := range mixedFacts(t) {
+		if _, err := s.Append(ctx, "fee", f.Type, "seed", f.Payload); err != nil {
+			t.Fatal(err)
+		}
+		gets.Store(0)
+		fs, err := s.Load(ctx, "fee")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i > 0 && gets.Load() != 1 {
+			t.Fatalf("第 %d 条写入后未沿旧游标推进缓存，GET=%d", i+1, gets.Load())
+		}
+		want, err := Project("fee", fs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.LoadView(ctx, "fee")
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertCheckpointEqual(t, want, got)
+		if m.etags[s.checkpointKey("view", "fee")] != (i+1)/7 {
+			t.Fatalf("第 %d 条刷写次数不符", i+1)
+		}
+	}
+}

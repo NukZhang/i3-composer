@@ -306,92 +306,99 @@ func projectUnits(facts []Fact, recordRegistration func(Unit)) (*UnitsView, erro
 	v := &UnitsView{Seq: len(facts), Removed: map[string]Unit{}}
 	seen := map[string]bool{}
 	for _, f := range facts {
-		switch f.Type {
-		case FactUnitCreated:
-			var u Unit
-			if err := json.Unmarshal(f.Payload, &u); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-			}
-			if u.ID == "" {
-				return nil, fmt.Errorf("unit 事缺少 id")
-			}
-			if u.Proj == "" {
-				u.Proj = DefaultProject
-			}
-			u.Kind = domain.ParseKind(u.Kind).String()
-			u.RegistrySeq = f.Seq
-			if seen[u.ID] {
-				for i := range v.Units {
-					if v.Units[i].ID == u.ID {
-						u.Reregistered = v.Units[i].Reregistered
-						u.withPriorScope(v.Units[i])
-						if u.Repo == nil && v.Units[i].Repo != nil {
-							repoCopy := *v.Units[i].Repo
-							u.Repo = &repoCopy
-						}
-						v.Units[i] = u
-						if recordRegistration != nil {
-							recordRegistration(u)
-						}
-					}
-				}
-				continue
-			}
-			seen[u.ID] = true
-			previous, removed := v.Removed[u.ID]
-			u.Reregistered = removed
-			if removed {
-				u.withPriorScope(previous)
-			}
-			delete(v.Removed, u.ID)
-			v.Units = append(v.Units, u)
-			if recordRegistration != nil {
-				recordRegistration(u)
-			}
-
-		case FactUnitRemoved:
-			var p struct {
-				ID         string `json:"id"`
-				CreatedSeq int    `json:"createdSeq"`
-			}
-			if err := json.Unmarshal(f.Payload, &p); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-			}
-			for i := range v.Units {
-				// 旧账本的作废事实没有登记序号，仍按 ID 重放。
-				if v.Units[i].ID == p.ID && (p.CreatedSeq == 0 || v.Units[i].RegistrySeq == p.CreatedSeq) {
-					v.Removed[p.ID] = v.Units[i]
-					v.Units = append(v.Units[:i], v.Units[i+1:]...)
-					delete(seen, p.ID)
-					break
-				}
-			}
-
-		case FactUnitRepoBound, FactUnitRepoUnbound:
-			var p struct {
-				ID   string           `json:"id"`
-				Repo *UnitRepoBinding `json:"repo"`
-			}
-			if err := json.Unmarshal(f.Payload, &p); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
-			}
-			if p.ID == "" || (f.Type == FactUnitRepoBound && p.Repo == nil) {
-				continue
-			}
-			for i := range v.Units {
-				if v.Units[i].ID == p.ID {
-					if f.Type == FactUnitRepoUnbound {
-						v.Units[i].Repo = nil
-						break
-					}
-					repoCopy := *p.Repo
-					v.Units[i].Repo = &repoCopy
-					break
-				}
-			}
+		if err := applyUnitsFact(v, f, seen, recordRegistration); err != nil {
+			return nil, err
 		}
 	}
 	return v, nil
+}
+
+func applyUnitsFact(v *UnitsView, f Fact, seen map[string]bool, recordRegistration func(Unit)) error {
+	switch f.Type {
+	case FactUnitCreated:
+		var u Unit
+		if err := json.Unmarshal(f.Payload, &u); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		if u.ID == "" {
+			return fmt.Errorf("unit 事缺少 id")
+		}
+		if u.Proj == "" {
+			u.Proj = DefaultProject
+		}
+		u.Kind = domain.ParseKind(u.Kind).String()
+		u.RegistrySeq = f.Seq
+		if seen[u.ID] {
+			for i := range v.Units {
+				if v.Units[i].ID == u.ID {
+					u.Reregistered = v.Units[i].Reregistered
+					u.withPriorScope(v.Units[i])
+					if u.Repo == nil && v.Units[i].Repo != nil {
+						repoCopy := *v.Units[i].Repo
+						u.Repo = &repoCopy
+					}
+					v.Units[i] = u
+					if recordRegistration != nil {
+						recordRegistration(u)
+					}
+				}
+			}
+			return nil
+		}
+		seen[u.ID] = true
+		previous, removed := v.Removed[u.ID]
+		u.Reregistered = removed
+		if removed {
+			u.withPriorScope(previous)
+		}
+		delete(v.Removed, u.ID)
+		v.Units = append(v.Units, u)
+		if recordRegistration != nil {
+			recordRegistration(u)
+		}
+
+	case FactUnitRemoved:
+		var p struct {
+			ID         string `json:"id"`
+			CreatedSeq int    `json:"createdSeq"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		for i := range v.Units {
+			// 旧账本的作废事实没有登记序号，仍按 ID 重放。
+			if v.Units[i].ID == p.ID && (p.CreatedSeq == 0 || v.Units[i].RegistrySeq == p.CreatedSeq) {
+				v.Removed[p.ID] = v.Units[i]
+				v.Units = append(v.Units[:i], v.Units[i+1:]...)
+				delete(seen, p.ID)
+				break
+			}
+		}
+
+	case FactUnitRepoBound, FactUnitRepoUnbound:
+		var p struct {
+			ID   string           `json:"id"`
+			Repo *UnitRepoBinding `json:"repo"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		if p.ID == "" || (f.Type == FactUnitRepoBound && p.Repo == nil) {
+			return nil
+		}
+		for i := range v.Units {
+			if v.Units[i].ID == p.ID {
+				if f.Type == FactUnitRepoUnbound {
+					v.Units[i].Repo = nil
+					break
+				}
+				repoCopy := *p.Repo
+				v.Units[i].Repo = &repoCopy
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // 同一项目复登会保留原账本。只有归属改变才需要划定新旧制品的范围。
