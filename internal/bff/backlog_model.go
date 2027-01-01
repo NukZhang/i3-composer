@@ -3,6 +3,7 @@ package bff
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
@@ -72,7 +73,9 @@ func completeBacklog[T any](ctx context.Context, s *Server, worker, unit, id str
 				}
 			}
 			err = errors.New("模型输出截断，请精简内容")
+			slog.Warn("Backlog 模型生成输出截断", "worker", worker, "unit", unit, "generation", id, "attempt", attempt, "model", model.Name(), "tokens", result.Tokens)
 		case callErr != nil:
+			slog.Warn("Backlog 模型调用出错", "worker", worker, "unit", unit, "generation", id, "attempt", attempt, "model", model.Name(), "tokens", result.Tokens, "err", callErr)
 			if attempt == 3 || !agentexec.IsRetryableModelError(callErr) {
 				return result, errors.New("Backlog 模型调用失败")
 			}
@@ -81,7 +84,8 @@ func completeBacklog[T any](ctx context.Context, s *Server, worker, unit, id str
 			}
 			continue
 		default:
-			result.Output, err = parse([]byte(strings.TrimSpace(domain.UnwrapMarkdownFence(comp.Text))))
+			raw := extractBacklogJSON(comp.Text)
+			result.Output, err = parse(raw)
 			if err == nil {
 				result.Model = comp.Model
 				if result.Model == "" {
@@ -89,8 +93,23 @@ func completeBacklog[T any](ctx context.Context, s *Server, worker, unit, id str
 				}
 				return result, nil
 			}
+			slog.Warn("Backlog 模型输出未通过校验", "worker", worker, "unit", unit, "generation", id, "attempt", attempt, "model", model.Name(), "tokens", result.Tokens, "outputLen", len(comp.Text), "err", err)
 		}
 		task = user + "\n请重新输出完整 JSON。上次错误：" + err.Error()
 	}
 	return result, err
+}
+
+// extractBacklogJSON 兼容模型在 JSON 外包裹说明文字或 markdown 代码围栏的场景。
+func extractBacklogJSON(text string) []byte {
+	trimmed := strings.TrimSpace(domain.UnwrapMarkdownFence(text))
+	if strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}") {
+		return []byte(trimmed)
+	}
+	first := strings.IndexByte(trimmed, '{')
+	last := strings.LastIndexByte(trimmed, '}')
+	if first >= 0 && last > first {
+		return []byte(strings.TrimSpace(trimmed[first : last+1]))
+	}
+	return []byte(trimmed)
 }

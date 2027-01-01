@@ -461,15 +461,48 @@ func NormalizeBacklogTrace(values *[]string, pages bool) (*[]string, error) {
 	return &out, nil
 }
 
+// normalizeModelTrace 仅用于规整模型输出的追溯编号：
+// 展开并保留可识别的 GinSpace 条款编号与原型页码，忽略模型顺手写入的非跟踪编号（如 NF-01/R-01/EC-01）
+// 或页码后的中文标题，避免因辅助编号格式差异导致整次 AI Backlog 生成失败；
+// 人工编辑接口继续使用严格的 NormalizeBacklogTrace。
 func normalizeModelTrace(clauses, pages *[]string) error {
-	c, err := NormalizeBacklogTrace(clauses, false)
-	if err != nil {
-		return err
+	if clauses != nil {
+		extracted := ExtractGinSpaceClauses(strings.Join(*clauses, " "))
+		if extracted == nil {
+			extracted = []string{}
+		}
+		if len(extracted) > backlogEditFieldsLimit {
+			extracted = extracted[:backlogEditFieldsLimit]
+		}
+		*clauses = extracted
 	}
-	p, err := NormalizeBacklogTrace(pages, true)
-	if err != nil {
-		return err
+	if pages != nil {
+		out := []string{}
+		for _, raw := range *pages {
+			v := strings.TrimSpace(raw)
+			if v == "" {
+				continue
+			}
+			// 剥离模型可能附带的中文页名说明（例如 "p6-1 计量管理" 或 "P01（首页）"）。
+			if idx := strings.IndexAny(v, " \t(（:：—–"); idx > 0 {
+				v = strings.TrimSpace(v[:idx])
+			}
+			if m := pagePattern.FindStringSubmatch(v); m != nil && m[0] == v {
+				out = append(out, "P"+m[1])
+				continue
+			}
+			if pageKey.MatchString(v) {
+				out = append(out, pageCode(v))
+			}
+		}
+		out = uniqueTrace(out)
+		if out == nil {
+			out = []string{}
+		}
+		if len(out) > backlogEditFieldsLimit {
+			out = out[:backlogEditFieldsLimit]
+		}
+		*pages = out
 	}
-	*clauses, *pages = *c, *p
 	return nil
 }
