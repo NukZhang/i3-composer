@@ -414,6 +414,9 @@ func (s *Server) Handler() http.Handler {
 	// 依赖边是项目级的整张图，登记一次写一份全量快照；接口/事件挂在单元上。
 	m.HandleFunc("GET /api/units/{id}/manifest", s.wrap(s.getCapabilityManifest))
 	m.HandleFunc("PUT /api/units/{id}/manifest", s.wrap(s.putCapabilityManifest))
+	m.HandleFunc("POST /api/projects/{id}/mesh/render", s.wrap(s.renderMesh))
+	m.HandleFunc("GET /api/projects/{id}/mesh/topology", s.wrap(s.meshTopology))
+	m.HandleFunc("POST /api/projects/{id}/mesh/dlq/replay", s.wrap(s.replayMeshDLQ))
 	m.HandleFunc("POST /api/projects/{id}/manifests/validate", s.wrap(s.validateCapabilityManifests))
 	m.HandleFunc("GET /api/projects/{id}/blueprint", s.wrap(s.blueprint))
 	m.HandleFunc("GET /api/projects/{id}/blueprint/release", s.wrap(s.blueprintRelease))

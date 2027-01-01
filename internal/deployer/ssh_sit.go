@@ -31,6 +31,12 @@ type SSHSITConfig struct {
 
 // SSHDeployRequest 是发往远端 SIT 接收器的部署请求头（与产物字节分离，不经 shell 拼接）。
 type SSHDeployRequest struct {
+	MeshMode            string `json:"meshMode,omitempty"`
+	DaprAppID           string `json:"daprAppId,omitempty"`
+	DaprPlacementHost   string `json:"daprPlacementHost,omitempty"`
+	DaprPubsubRedisHost string `json:"daprPubsubRedisHost,omitempty"`
+	MeshNetwork         string `json:"meshNetwork,omitempty"`
+
 	Action    string `json:"action"` // deploy
 	Unit      string `json:"unit"`
 	Name      string `json:"name,omitempty"`

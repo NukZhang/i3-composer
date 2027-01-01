@@ -1,0 +1,24 @@
+services:
+  dapr-placement:
+    image: daprio/placement:1.19.0
+    command: ["./placement", "--port", "50005"]
+    networks: [ginloop-mesh]
+    restart: unless-stopped
+  dapr-scheduler:
+    image: daprio/scheduler:1.19.0
+    command: ["./scheduler", "--port", "50006", "--etcd-data-dir", "/data"]
+    tmpfs: ["/data"]
+    networks: [ginloop-mesh]
+    restart: unless-stopped
+  ginloop-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["streams:/data"]
+    networks: [ginloop-mesh]
+    restart: unless-stopped
+volumes:
+  streams:
+networks:
+  ginloop-mesh:
+    name: ${DOCKER_MESH_NETWORK:-ginloop-mesh}
+    internal: true

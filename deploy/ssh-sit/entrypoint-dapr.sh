@@ -3,7 +3,7 @@ set -euo pipefail
 
 # i3 Composer SIT 统一容器入口脚本：
 #   1. 根据 I3_DATA_STORE=mysql|postgres|redis|sqlite|none 启停容器内置存储（或接入 I3_DATA_EXTERNAL_DSN）；
-#   2. 渲染 /run/dapr/components/statestore.yaml 并启动单机模式 daprd（不依赖外部 placement/scheduler）；
+#   2. 渲染 /run/dapr/components/statestore.yaml 并启动 daprd（默认单机，显式启用共享网格）；
 #   3. 等待 Dapr outbound 健康就绪后启动业务进程，捕获 SIGTERM/SIGINT 按「业务 -> daprd -> 存储」顺序优雅落盘退出。
 
 I3_DATA_STORE=$(printf '%s' "${I3_DATA_STORE:-mysql}" | tr '[:upper:]' '[:lower:]')
@@ -22,6 +22,13 @@ I3_DB_USER=${I3_DB_USER:-i3}
 I3_DB_PASS=${I3_DB_PASS:-i3pass}
 I3_INIT_SQL_FILE=${I3_INIT_SQL_FILE:-}
 I3_DAPR_COMPONENTS_DIR=${I3_DAPR_COMPONENTS_DIR:-/run/dapr/components}
+I3_DAPR_MESH_MODE=${I3_DAPR_MESH_MODE:-standalone}
+I3_DAPR_PLACEMENT_HOST=${I3_DAPR_PLACEMENT_HOST:-}
+I3_DAPR_SCHEDULER_HOST=${I3_DAPR_SCHEDULER_HOST:-}
+I3_DAPR_PUBSUB_REDIS_HOST=${I3_DAPR_PUBSUB_REDIS_HOST:-}
+I3_DAPR_PUBSUB_REDIS_PASSWORD=${I3_DAPR_PUBSUB_REDIS_PASSWORD:-}
+I3_DAPR_PUBSUB_NAME=${I3_DAPR_PUBSUB_NAME:-ginloop-pubsub}
+I3_DAPR_EXTRA_COMPONENTS_DIR=${I3_DAPR_EXTRA_COMPONENTS_DIR:-/etc/ginloop/dapr-components}
 I3_MYSQL_RUN_DIR=${I3_MYSQL_RUN_DIR:-/run/mysqld}
 I3_PG_RUN_DIR=${I3_PG_RUN_DIR:-/run/postgresql}
 I3_DAPRD_BIN=${I3_DAPRD_BIN:-/usr/local/bin/daprd}
@@ -348,16 +355,98 @@ EOF
     esac
 }
 
+shared_mesh() {
+    [[ $I3_DAPR_MESH_MODE == shared && -n $I3_DAPR_PLACEMENT_HOST ]]
+}
+
+render_pubsub_component() {
+    local file="$I3_DAPR_COMPONENTS_DIR/pubsub.yaml"
+    [[ -n $I3_DAPR_PUBSUB_REDIS_HOST ]] || return 0
+    # 独立容器使用同一 app 的消费者组，密码只写入运行时私有文件。
+    (umask 077; cat > "$file" <<EOF
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: $(yaml_quote "$I3_DAPR_PUBSUB_NAME")
+spec:
+  type: pubsub.redis
+  version: v1
+  metadata:
+    - name: redisHost
+      value: $(yaml_quote "$I3_DAPR_PUBSUB_REDIS_HOST")
+    - name: consumerID
+      value: $(yaml_quote "${DAPR_APP_ID:-$I3_UNIT_ID}")
+    - {name: enableTLS, value: "false"}
+    - {name: maxLenApprox, value: "100000"}
+    - {name: redeliverInterval, value: "30s"}
+    - {name: processingTimeout, value: "60s"}
+    - {name: enableDeadLetter, value: "true"}
+EOF
+    )
+    if [[ -n $I3_DAPR_PUBSUB_REDIS_PASSWORD ]]; then
+        chmod 600 "$file"
+        printf '    - name: redisPassword\n      value: ' >> "$file"
+        printf '%s' "$I3_DAPR_PUBSUB_REDIS_PASSWORD" | jq -Rs . >> "$file"
+        unset I3_DAPR_PUBSUB_REDIS_PASSWORD
+    fi
+}
+
+# 独立模式加载器可能只读第一份 Resiliency，按渲染器文档边界拆开。
+install_dapr_documents() {
+    local base="$I3_DAPR_COMPONENTS_DIR/${2%.yaml}"
+    awk -v base="$base" '
+        BEGIN { file = base ".yaml" }
+        /^---[[:space:]]*$/ { close(file); file = base "-" ++n ".yaml"; next }
+        { print > file }
+    ' "$1"
+}
+
+sync_extra_dapr_components() {
+    local src=$I3_DAPR_EXTRA_COMPONENTS_DIR file
+    # daprd 的资源目录按平级文件扫描，订阅加前缀避免覆盖存储组件。
+    for file in "$src"/subscriptions/*.yaml; do
+        [[ -f $file ]] || continue
+        install_dapr_documents "$file" "sub-${file##*/}"
+    done
+    if [[ -f $src/resiliency.yaml ]]; then
+        install_dapr_documents "$src/resiliency.yaml" resiliency.yaml
+    fi
+}
+
 start_daprd() {
-    # 业务单元仅需 Dapr State Store HTTP API，不依赖外部 placement/scheduler，保持单容器自闭环。
+    local placement="" scheduler="" app_id=$I3_UNIT_ID
+    local -a extra=()
+    if shared_mesh; then
+        placement=$I3_DAPR_PLACEMENT_HOST
+        scheduler=$I3_DAPR_SCHEDULER_HOST
+        app_id=${DAPR_APP_ID:-$I3_UNIT_ID}
+        # Placement 仅负责 Actor 定位。内部 Docker 网络不保证 mDNS 组播，
+        # 使用 Dapr 内置 DNS 模板解析接收器注册的网络别名，固定 sidecar 间 gRPC 端口。
+        local config="$I3_DAPR_COMPONENTS_DIR/../mesh-config.yaml"
+        cat > "$config" <<'EOF'
+apiVersion: dapr.io/v1alpha1
+kind: Configuration
+metadata:
+  name: ginloop-mesh
+spec:
+  nameResolution:
+    component: kubernetes
+    version: v1
+    configuration:
+      template: "{{.ID}}:50002"
+EOF
+        extra=(--app-channel-address "${I3_DAPR_APP_CHANNEL_ADDR:-127.0.0.1}" --dapr-listen-addresses "0.0.0.0"
+            --config "$config" --dapr-internal-grpc-port 50002)
+    fi
     "$I3_DAPRD_BIN" \
-        --app-id "$I3_UNIT_ID" \
+        --app-id "$app_id" \
         --app-port "$CONTAINER_PORT" \
         --dapr-http-port "$DAPR_HTTP_PORT" \
         --dapr-grpc-port "$DAPR_GRPC_PORT" \
         --resources-path "$I3_DAPR_COMPONENTS_DIR" \
-        --placement-host-address "" \
-        --scheduler-host-address "" \
+        --placement-host-address "$placement" \
+        --scheduler-host-address "$scheduler" \
+        ${extra[@]+"${extra[@]}"} \
         --log-level "$DAPR_LOG_LEVEL" \
         >/tmp/i3-daprd.log 2>&1 &
     DAPR_PID=$!
@@ -519,11 +608,15 @@ if [[ $I3_DATA_STORE != "none" ]]; then
     else
         log "using external DSN for $I3_DATA_STORE (skipping embedded DB)"
     fi
+fi
 
-    if [[ $I3_DAPR_ENABLED == "true" ]]; then
-        render_statestore_component
-        start_daprd
+if [[ $I3_DAPR_ENABLED == true ]] && { [[ $I3_DATA_STORE != none ]] || shared_mesh; }; then
+    render_statestore_component
+    if shared_mesh; then
+        render_pubsub_component
+        sync_extra_dapr_components
     fi
+    start_daprd
 fi
 
 export_datasource_env

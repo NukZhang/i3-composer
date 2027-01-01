@@ -290,6 +290,10 @@ func (c *Client) Publish(ctx context.Context, pubsub, topic string, data any) er
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// 结构化 CloudEvent 已含业务 ID，普通 JSON 则沿用 sidecar 自动封装。
+	if _, ok := data.(interface{ IsCloudEvent() }); ok {
+		req.Header.Set("Content-Type", "application/cloudevents+json")
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return unwrapWriteErr(wctx, err)

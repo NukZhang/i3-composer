@@ -52,6 +52,7 @@ NAME=${NAME:-i3-sit-app}
 GATEWAY_NAME=${GATEWAY_NAME:-i3-sit-gateway}
 GATEWAY_IMAGE=${GATEWAY_IMAGE:-mirror.ccs.tencentyun.com/library/nginx:alpine}
 DOCKER_NETWORK=${DOCKER_NETWORK:-i3-sit-apps}
+DOCKER_MESH_NETWORK=${DOCKER_MESH_NETWORK:-ginloop-mesh}
 PUBLISH_PORT=${PUBLISH_PORT:?missing PUBLISH_PORT in config}
 BIND_IP=${BIND_IP:-0.0.0.0}
 PUBLIC_URL=${PUBLIC_URL:?missing PUBLIC_URL in config}
@@ -121,6 +122,23 @@ rollback_image=$(jq -r '.imageDigest // ""' "$work/header.json")
 req_data_store=$(jq -r '.dataStore // ""' "$work/header.json" | tr '[:upper:]' '[:lower:]')
 req_dapr=$(jq -r 'if has("dapr") and (.dapr != null) then (.dapr | tostring) else "" end' "$work/header.json" | tr '[:upper:]' '[:lower:]')
 req_allow_data_store_switch=$(jq -r 'if has("allowDataStoreSwitch") and (.allowDataStoreSwitch != null) then (.allowDataStoreSwitch | tostring) else "" end' "$work/header.json" | tr '[:upper:]' '[:lower:]')
+mesh_mode=$(jq -r '.meshMode // "standalone"' "$work/header.json")
+placement=$(jq -r '.daprPlacementHost // ""' "$work/header.json")
+shared=false
+[[ $mesh_mode == standalone || $mesh_mode == shared ]] || fail 'invalid mesh mode'
+if [[ $mesh_mode == shared && -n $placement ]]; then
+    shared=true
+    app_id=$(jq -r '.daprAppId // ""' "$work/header.json")
+    pubsub_host=$(jq -r '.daprPubsubRedisHost // ""' "$work/header.json")
+    MESH_NETWORK=$(jq -r '.meshNetwork // ""' "$work/header.json")
+    MESH_NETWORK=${MESH_NETWORK:-$DOCKER_MESH_NETWORK}
+    [[ $MESH_NETWORK == "$DOCKER_MESH_NETWORK" && $MESH_NETWORK != "$DOCKER_NETWORK" ]] || fail 'unauthorized mesh network'
+    [[ -z $app_id || $app_id =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$ ]] || fail 'invalid dapr app id'
+    for addr in "$placement" "${pubsub_host:-$placement}"; do
+        [[ $addr =~ ^[a-zA-Z0-9.-]+:[1-9][0-9]{0,4}$ ]] || fail 'invalid mesh host'
+    done
+    [[ $(docker network inspect "$MESH_NETWORK" --format '{{.Internal}}') == true ]] || fail 'mesh network must be internal'
+fi
 req_restore_snapshot=$(jq -r '.restoreSnapshot // ""' "$work/header.json")
 req_restore_data=$(jq -r 'if has("restoreData") and (.restoreData != null) then (.restoreData | tostring) else "" end' "$work/header.json" | tr '[:upper:]' '[:lower:]')
 
@@ -885,9 +903,23 @@ run_candidate_and_switch() {
         run_args+=(-p "$BIND_IP:$PUBLISH_PORT:$CONTAINER_PORT")
     fi
 
+    # 候选容器使用临时数据目录，不能抢占线上消费组。
+    if [[ $shared == true ]]; then
+        run_args+=(-e I3_DAPR_MESH_MODE=shared -e "DAPR_APP_ID=${app_id:-$target_unit}"
+            -e "I3_DAPR_PLACEMENT_HOST=$placement" -e "I3_DAPR_PUBSUB_REDIS_HOST=$pubsub_host"
+            -e "I3_DAPR_SCHEDULER_HOST=${I3_DAPR_SCHEDULER_HOST:-}")
+        if [[ -n ${I3_DAPR_EXTRA_COMPONENTS_DIR:-} ]]; then
+            run_args+=(-v "$I3_DAPR_EXTRA_COMPONENTS_DIR:/etc/ginloop/dapr-components:ro")
+        fi
+    fi
     if ! docker run "${run_args[@]}" "$image_id" >/dev/null; then
         restore_previous "$had_old" "$had_route" "$had_meta"
         fail "failed to start SIT container $target_container"
+    fi
+    if [[ $shared == true ]] && ! docker network connect --alias "${app_id:-$target_unit}" "$MESH_NETWORK" "$target_container"; then
+        stop_and_remove_managed_container "$target_container"
+        restore_previous "$had_old" "$had_route" "$had_meta"
+        fail "failed to join mesh network"
     fi
 
     if [[ $ROUTING_MODE == path ]]; then
@@ -930,6 +962,9 @@ case "$action" in
         dapr_enabled=${req_dapr:-$ENABLE_DAPR}
         [[ $dapr_enabled == true || $dapr_enabled == false ]] || fail "invalid dapr flag: $dapr_enabled"
 
+        if [[ $shared == true && $dapr_enabled != true ]]; then
+            fail 'shared mesh requires dapr'
+        fi
         expected_hex=${digest#sha256:}
         artifact_file="$work/artifact.bin"
         cat > "$artifact_file"
@@ -952,7 +987,7 @@ case "$action" in
         elif [[ $dapr_enabled == true || $data_store != none ]]; then
             if (( has_runtime_dapr == 1 )); then
                 use_runtime_dapr=1
-            elif [[ -n $req_data_store || $req_dapr == true ]]; then
+            elif [[ -n $req_data_store || $req_dapr == true || $shared == true ]]; then
                 fail "missing Dapr runtime base image: $RUNTIME_DAPR_IMAGE"
             else
                 # 未预装统一运行时镜像且调用方未显式要求时，兼容旧环境行为。

@@ -85,7 +85,16 @@ def find_image(ref):
             return info
     return None
 
+if args[:2] == ["network", "connect"]:
+    db["containers"][args[-1]]["mesh"] = args[-2]
+    db["containers"][args[-1]]["alias"] = args[args.index("--alias")+1]
+    save()
+    sys.exit(0)
+
 if args[:2] == ["network", "inspect"]:
+    if args[2] == "ginloop-mesh":
+        print("true")
+        sys.exit(0)
     sys.exit(0 if args[2] in db["networks"] else 1)
 
 if args[:2] == ["network", "create"]:
@@ -464,6 +473,25 @@ sys.stdout.write("200")
         self.assertFalse((self.state_dir / "gateway" / "conf.d" / "pbc-alpha.conf").exists())
         self.assertTrue((self.state_dir / "gateway" / "conf.d" / "pbc-beta.conf").exists())
 
+    def test_shared_mesh_receiver(self) -> None:
+        self.seed_runtime_dapr_image()
+        conf = self.write_conf("path")
+        binary = b"\x7fELFgo"
+        req = {"action": "deploy", "unit": "meter", "commit": "v1", "kind": "go",
+               "digest": "sha256:" + hashlib.sha256(binary).hexdigest(),
+               "meshMode": "shared", "daprAppId": "pbc02", "meshNetwork": "ginloop-mesh",
+               "daprPlacementHost": "placement:50005", "daprPubsubRedisHost": "redis:6379"}
+        result = self.run_receiver(conf, req, binary)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        container = json.loads(self.mock_db.read_text())["containers"]["i3-sit-meter"]
+        self.assertEqual(container["mesh"], "ginloop-mesh")
+        self.assertEqual(container["alias"], "pbc02")
+        self.assertEqual(container["env"]["DAPR_APP_ID"], "pbc02")
+        self.assertEqual(container["env"]["I3_DAPR_PLACEMENT_HOST"], "placement:50005")
+        self.assertEqual(container["env"]["I3_DAPR_PUBSUB_REDIS_HOST"], "redis:6379")
+        req["meshNetwork"] = "dmz"
+        self.assertNotEqual(self.run_receiver(conf, req, binary).returncode, 0)
+
     def test_runtime_dapr_go_jar_node_deploy_and_rollback(self) -> None:
         self.seed_runtime_dapr_image()
         conf = self.write_conf("path")
@@ -838,6 +866,40 @@ sys.stdout.write("200")
         self.assertEqual(proc.returncode, 0, proc.stderr.decode())
         captured = json.loads(proc.stdout.decode().strip().splitlines()[-1])
         return captured, data_dir, sql_log
+
+    def test_entrypoint_mesh_and_fallback(self) -> None:
+        args_file = self.tmp / "args"
+        write_executable(self.bin_dir / "daprd", f'#!/bin/sh\nprintf "%s\\n" "$@" > "{args_file}"\nexec sleep 30\n')
+        write_executable(self.bin_dir / "curl", f'#!/bin/sh\n[ -s "{args_file}" ] && echo 204\n')
+        extra = self.tmp / "extra"
+        (extra / "subscriptions").mkdir(parents=True)
+        (extra / "subscriptions/pbc02.yaml").write_text("kind: Subscription")
+        (extra / "resiliency.yaml").write_text("kind: Resiliency\n---\nkind: Resiliency")
+        for mode, host in [("shared", "placement:50005"), ("shared", ""), ("standalone", "unused:50005")]:
+            args_file.unlink(missing_ok=True)
+            _, data_dir, _ = self._run_entrypoint_and_capture_env("sqlite", {
+                "PATH": f"{self.bin_dir}:{os.environ['PATH']}",
+                "I3_DAPRD_BIN": str(self.bin_dir / "daprd"), "I3_DAPR_ENABLED": "true",
+                "I3_DAPR_MESH_MODE": mode, "I3_DAPR_PLACEMENT_HOST": host,
+                "I3_DAPR_EXTRA_COMPONENTS_DIR": str(extra), "I3_UNIT_ID": "meter",
+                "DAPR_APP_ID": "pbc02", "I3_DAPR_SCHEDULER_HOST": "scheduler:50006",
+                "I3_DAPR_PUBSUB_REDIS_HOST": "redis:6379",
+            })
+            args = args_file.read_text().splitlines()
+            shared = mode == "shared" and bool(host)
+            self.assertEqual(args[args.index("--placement-host-address")+1], host if shared else "")
+            self.assertEqual(args[args.index("--scheduler-host-address")+1], "scheduler:50006" if shared else "")
+            self.assertEqual(args[args.index("--app-id")+1], "pbc02" if shared else "meter")
+            components = data_dir.parent / "components"
+            self.assertEqual((components / "pubsub.yaml").exists(), shared)
+            if shared:
+                self.assertIn("ginloop-pubsub", (components / "pubsub.yaml").read_text())
+                self.assertIn("pbc02", (components / "pubsub.yaml").read_text())
+                self.assertTrue((components / "sub-pbc02.yaml").exists())
+                self.assertTrue((components / "resiliency.yaml").exists())
+                self.assertTrue((components / "resiliency-1.yaml").exists())
+                self.assertEqual(args[args.index("--dapr-internal-grpc-port")+1], "50002")
+                self.assertIn("{{.ID}}:50002", Path(args[args.index("--config")+1]).read_text())
 
     def test_entrypoint_jdbc_exports_for_all_engines_and_override(self) -> None:
         # 1. mysql + preflight SQL 导入
