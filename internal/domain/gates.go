@@ -424,3 +424,24 @@ func E2EGate(e *E2EEvidence) Gate {
 func VisualGateDetail(unhandled, pages int, maxRatio float64) string {
 	return fmt.Sprintf("还有 %d 页差异未处理（%d 次页面比对，阈值 %.3f%%）", unhandled, pages, maxRatio*100)
 }
+
+type MigrationEvidence struct{ Status string }
+
+func MigrationGate(ev *MigrationEvidence, hasMigrations, strict bool) Gate {
+	g := Gate{Key: "migration", Label: "双库迁移与种子隔离"}
+	switch {
+	case !hasMigrations:
+		g.OK = true
+		g.Detail = "无迁移脚本"
+	case ev != nil && ev.Status == "passed":
+		g.OK = true
+		g.Detail = "迁移与种子隔离验证通过"
+	case ev != nil && ev.Status == "failed":
+		g.Detail = "迁移或种子隔离验证失败"
+	default:
+		g.OK = !strict
+		g.Unknown = true
+		g.Detail = "判不了，缺少真实数据库验证结果"
+	}
+	return g
+}

@@ -78,6 +78,9 @@ func (s *viewCheckpointSnapshot) restore() *View {
 	if v.E2E != nil {
 		v.E2E = v.E2EByCommit[v.E2E.Commit]
 	}
+	if v.MigrationVerify != nil {
+		v.MigrationVerify = v.MigrationVerifyByCommit[v.MigrationVerify.Commit]
+	}
 	v.registrySeq, v.artifactSeq = s.RegistrySeq, s.ArtifactSeq
 	v.SpecCommits, v.specBases = s.SpecCommits, s.SpecBases
 	v.TestsByCommit, v.TestsByItem = s.TestsByCommit, s.TestsByItem

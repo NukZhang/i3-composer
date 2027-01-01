@@ -528,3 +528,48 @@ func TestCheckpointBrowserAcceptanceEverySplit(t *testing.T) {
 		assertCheckpointEqual(t, want, got)
 	}
 }
+
+func TestCheckpointMigrationEverySplit(t *testing.T) {
+	var facts []Fact
+	add := func(typ string, payload any) { facts = append(facts, factOf(t, len(facts)+1, typ, payload)) }
+	add(FactCommitCreated, CommitCreated{Commit: domain.Commit{No: "old"}})
+	add(FactMigrationVerified, MigrationVerifyResult{Commit: "old", Status: "passed", BaselineDB: MigrationDBCheck{Status: "initial_no_prior_tag"}})
+	add(FactCommitCreated, CommitCreated{Commit: domain.Commit{No: "head"}})
+	add(FactMigrationVerified, MigrationVerifyResult{Commit: "head", Status: "unknown"})
+	add(FactMigrationVerified, MigrationVerifyResult{Commit: "head", Dialect: "postgres", Status: "passed",
+		EmptyDB:       MigrationDBCheck{Status: "passed", AppliedVersions: []string{"V001", "V002"}, History: []MigrationHistory{{Version: "V001", Checksum: -1, Success: true}, {Version: "V002", Checksum: 2, Success: true}}},
+		BaselineDB:    MigrationDBCheck{Status: "passed", BaselineTag: "v1", BaselineCommit: "old", PreservedRows: 1, SentinelHashes: []string{"biz:hash"}},
+		SeedIsolation: SeedIsolationCheck{Passed: true, CheckedTables: 1}, PGConstraints: &PGConstraintCheck{Extensions: []string{"btree_gist"}, PartialIndexes: 1, ExclusionCount: 1, CheckConstraints: 1}})
+	// 旧提交晚归的结果只能更新旧提交，不能覆盖 HEAD。
+	add(FactMigrationVerified, MigrationVerifyResult{Commit: "old", Status: "failed", SeedIsolation: SeedIsolationCheck{LeakedTables: []string{"biz"}}})
+	for end := 1; end <= len(facts); end++ {
+		want, err := Project("fee", facts[:end])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if end == 3 && want.MigrationVerify != nil {
+			t.Fatal("新提交不得继承旧迁移结果")
+		}
+		if end == len(facts) && (want.MigrationVerify.Status != "passed" || want.MigrationVerifyByCommit["old"].Status != "failed") {
+			t.Fatal("迁移结果串版")
+		}
+		for k := 0; k <= end; k++ {
+			_, snap, err := projectViewIncremental(nil, "fee", facts[:k])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var base viewCheckpointSnapshot
+			if err = json.Unmarshal(checkpointJSON(t, snap), &base); err != nil {
+				t.Fatal(err)
+			}
+			got, _, err := projectViewIncremental(&base, "fee", facts[k:end])
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertCheckpointEqual(t, want, got)
+			if got.MigrationVerify != got.MigrationVerifyByCommit[got.Commits[0].No] {
+				t.Fatalf("切分 %d/%d 后 HEAD 引用不一致", k, end)
+			}
+		}
+	}
+}

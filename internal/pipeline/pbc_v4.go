@@ -318,13 +318,24 @@ func v4SkillRoot() (string, error) {
 // 使用随 Composer 分发的检查脚本。工作树中的同名脚本可由用户编辑，不能取来执行。
 // 脚本用父目录的上一级定位工程，所以在构建目录下创建独立的临时脚本目录。
 func verifyV4Jar(ctx context.Context, dir, jar string) error {
+	_, err := verifyMigrationArtifact(ctx, dir, jar, "auto")
+	return err
+}
+
+type migrationArtifact struct {
+	Dialect string
+	Files   map[string]string
+}
+
+func verifyMigrationArtifact(ctx context.Context, dir, jar, dialect string) (migrationArtifact, error) {
+	var summary migrationArtifact
 	root, err := v4SkillRoot()
 	if err != nil {
-		return err
+		return summary, err
 	}
 	script, err := os.ReadFile(filepath.Join(root, "assets/scripts/migrations.py"))
 	if err != nil {
-		return err
+		return summary, err
 	}
 	vendor := "mysql"
 	if pgManifest(filepath.Join(dir, "pbc.yaml")) {
@@ -333,17 +344,19 @@ func verifyV4Jar(ctx context.Context, dir, jar string) error {
 	script = []byte(strings.ReplaceAll(string(script), "@@dbVendor@@", vendor))
 	check, err := os.MkdirTemp(dir, ".verify-")
 	if err != nil {
-		return err
+		return summary, err
 	}
 	defer os.RemoveAll(check)
 	path := filepath.Join(check, "migrations.py")
 	if err := os.WriteFile(path, script, 0600); err != nil {
-		return err
+		return summary, err
 	}
-	cmd := exec.CommandContext(ctx, "python3", "-I", "-B", path, "check", "--jar", jar)
+	cmd := exec.CommandContext(ctx, "python3", "-I", "-B", path, "check", "--jar", jar, "--dialect", dialect, "--json")
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
-	if output, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("V4 JAR 迁移与测试数据隔离检查失败 %w %s", err, trimTail(string(output), 600))
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return summary, fmt.Errorf("V4 JAR 迁移与测试数据隔离检查失败 %w %s", err, trimTail(string(output), 600))
 	}
-	return nil
+	err = json.Unmarshal(output, &summary)
+	return summary, err
 }

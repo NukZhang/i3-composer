@@ -63,6 +63,25 @@ class GuardTests(unittest.TestCase):
             shutil.copytree(ROOT/folder,self.copy/folder)
         self.dir = self.copy/'database/migrations/common'
 
+        if not (self.copy/'database/migrations.lock.json').exists():
+            self.migration('record')
+
+    def test_dialects(self):
+        for dialect,folder in [('postgres','postgresql'),('mysql','mysql')]:
+            target=self.dir.parent/folder
+            target.mkdir(exist_ok=True)
+            path=target/'V999__ddl.sql'
+            for sql in ['DROP /* x */ TABLE t','TRUNCATE TABLE t',"SELECT 'demo_user'"]:
+                path.write_text(sql)
+                self.migration('check','--dialect',dialect,fail='联调' if 'demo' in sql else 'DDL')
+            path.write_text('SELECT 1;')
+            lock=self.copy/'database/migrations.lock.json'
+            old=lock.read_bytes()
+            lock.unlink()
+            self.migration('record','--dialect',dialect)
+            self.assertIn(folder+'/',self.migration('check','--dialect',dialect,'--json'))
+            lock.write_bytes(old)
+
     def migration(self,*args,fail=''):
         result = subprocess.run([sys.executable,'scripts/migrations.py',*args],
                                 cwd=self.copy,capture_output=True,text=True)
@@ -72,6 +91,23 @@ class GuardTests(unittest.TestCase):
         else:
             self.assertEqual(result.returncode,0,result.stderr)
         return result.stdout.strip()
+
+    def test_resource_jar(self):
+        shutil.rmtree(self.copy/'database')
+        root=self.copy/'backend/src/main/resources/db/migration'
+        root.mkdir(parents=True)
+        name='V001__base.sql'
+        (root/name).write_text('CREATE TABLE biz(id BIGSERIAL PRIMARY KEY);')
+        with zipfile.ZipFile(self.copy/'ready.jar','w') as jar:
+            jar.write(root/name,'BOOT-INF/classes/db/migration/'+name)
+        self.assertIn('postgres', self.migration('check','--dialect','postgres','--jar','ready.jar','--json'))
+        with zipfile.ZipFile(self.copy/'ready.jar','w') as jar:
+            jar.writestr('BOOT-INF/classes/db/migration/'+name,'SELECT 1;')
+        self.migration('check','--dialect','postgres','--jar','ready.jar',fail='不一致')
+
+    def test_missing_lock(self):
+        (self.copy/'database/migrations.lock.json').unlink()
+        self.migration('check',fail='缺少迁移锁文件')
 
     def test_modified_history(self):
         next(self.dir.glob('V001*')).write_text('SELECT 1;')
@@ -89,9 +125,9 @@ class GuardTests(unittest.TestCase):
         self.migration('record')
         self.migration('check')
 
-@@postgresql@@
     def test_pg_guards(self):
         vendor = self.dir.parent/'postgresql'
+        vendor.mkdir(exist_ok=True)
         for ddl, error in [
             ('CREATE TABLE biz_bad (id INT);', 'tenant_id'),
             ('DROP /* blocked */ TABLE biz_bad;', '禁止'),
@@ -101,22 +137,28 @@ class GuardTests(unittest.TestCase):
         ]:
             with self.subTest(ddl=ddl):
                 (vendor/'V009__invalid.sql').write_text(ddl)
-                self.migration('record',fail=error)
+                self.migration('record','--dialect','postgres',fail=error)
         (vendor/'V009__invalid.sql').unlink()
         (vendor/'V002__collision.sql').write_text('SELECT 1;')
-        self.migration('check',fail='版本冲突')
+        self.migration('check','--dialect','postgres',fail='版本冲突')
 
-@@enddb@@
     def test_illegal_artifact(self):
         with zipfile.ZipFile(self.copy/'bad.jar','w') as f:
             f.writestr('BOOT-INF/classes/demo/seed.sql','SELECT 1;')
         self.migration('check','--jar','bad.jar',fail='禁止打包')
 
     def test_nonlocal_seed(self):
-        result=subprocess.run([sys.executable,'scripts/seed.py','demo'],cwd=self.copy,
-            env={**os.environ,'COMPOSE_PROJECT_NAME':'production'},capture_output=True,text=True)
-        self.assertNotEqual(result.returncode,0)
-        self.assertIn('仅允许本地',result.stderr)
+        # 在源码模板目录运行时，先按生成器的规则展开两个数据库分支。
+        script=self.copy/'scripts/seed.py'
+        source=script.read_text()
+        blocks=r'@{2}(mysql|postgresql)@{2}\n(.*?)@{2}enddb@{2}\n'
+        for vendor in (('postgresql','mysql') if re.search(blocks,source,re.S) else ('generated',)):
+            with self.subTest(vendor=vendor):
+                script.write_text(re.sub(blocks,lambda m: m[2] if m[1]==vendor else '',source,flags=re.S))
+                result=subprocess.run([sys.executable,'scripts/seed.py','demo'],cwd=self.copy,
+                    env={**os.environ,'COMPOSE_PROJECT_NAME':'production'},capture_output=True,text=True)
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn('仅允许本地',result.stderr)
 
 
 if __name__=='__main__':

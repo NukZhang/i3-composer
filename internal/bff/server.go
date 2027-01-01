@@ -90,6 +90,7 @@ type Server struct {
 	mu                    sync.Mutex
 	appID                 string                   // 本实例 sidecar 的 app-id，用于隔离 pubsub 事件与 events 账本（#IL3GBJ）
 	subs                  map[chan string]struct{} // SSE 订阅者（进程内即可：断线重连是常态）
+	migrationRuns         sync.Map
 	testRuntimeMu         sync.Mutex
 	prototypeSnapshotMu   sync.Mutex
 	releaseMu             sync.Mutex
@@ -569,6 +570,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/agents/{id}/cases", s.wrap(s.agentCase))
 	m.HandleFunc("POST /api/agents/{id}/kb/{idx}/dispatch", s.wrap(s.kbDispatch))
 	// v2.5：真人验收台；#IL1ZDQ 新增 AI 协助预审与批量采纳
+	m.HandleFunc("POST /api/units/{id}/verify/migration", s.wrap(s.startMigrationVerify))
+	m.HandleFunc("GET /api/units/{id}/verify/migration", s.wrap(s.getMigrationVerify))
 	m.HandleFunc("POST /api/checks/ai-review", s.wrap(s.checkAIReview))
 	m.HandleFunc("POST /api/checks/batch-decide", s.wrap(s.checkBatchDecide))
 	m.HandleFunc("POST /api/checks/{id}/decide", s.wrap(s.checkDecide))

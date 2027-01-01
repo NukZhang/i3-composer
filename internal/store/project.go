@@ -18,6 +18,9 @@ type View struct {
 	VisualDiff          *VisualDiffResult            `json:"visualDiff,omitempty"`
 	VisualDiffsByCommit map[string]*VisualDiffResult `json:"visualDiffsByCommit,omitempty"`
 
+	MigrationVerify         *MigrationVerifyResult            `json:"migrationVerify,omitempty"`
+	MigrationVerifyByCommit map[string]*MigrationVerifyResult `json:"migrationVerifyByCommit,omitempty"`
+
 	PBC          string `json:"pbc"`
 	Name         string `json:"name"`
 	Kind         string `json:"kind"`              // pbc | agent | hybrid
@@ -888,11 +891,24 @@ func apply(v *View, f Fact) error {
 		v.Versions[ver.T] = append(arr, ver)
 		v.artifactSeq[ver.T] = f.Seq
 
+	case FactMigrationVerified:
+		var result MigrationVerifyResult
+		if err := dec(&result); err != nil {
+			return err
+		}
+		if v.MigrationVerifyByCommit == nil {
+			v.MigrationVerifyByCommit = make(map[string]*MigrationVerifyResult)
+		}
+		v.MigrationVerifyByCommit[result.Commit] = &result
+		if len(v.Commits) > 0 && v.Commits[0].No == result.Commit {
+			v.MigrationVerify = &result
+		}
 	case FactCommitCreated:
 		var c CommitCreated
 		if err := dec(&c); err != nil {
 			return err
 		}
+		v.MigrationVerify = v.MigrationVerifyByCommit[c.No]
 		v.Commits = append([]domain.Commit{c.Commit}, v.Commits...) // 新的在前
 		if c.Spec != nil {
 			if v.SpecCommits == nil {
@@ -2380,4 +2396,51 @@ func (v *View) E2EEvidenceFor(commit string) *domain.E2EEvidence {
 		return nil
 	}
 	return &domain.E2EEvidence{Status: e.Status, Pass: e.Pass, Total: e.Total, Failures: e.Failures, ConsoleErrors: e.ConsoleErrors}
+}
+
+type MigrationHistory struct {
+	Version  string `json:"version"`
+	Checksum int64  `json:"checksum"`
+	Success  bool   `json:"success"`
+}
+
+type MigrationDBCheck struct {
+	Database        string             `json:"database"`
+	Status          string             `json:"status"`
+	AppliedVersions []string           `json:"appliedVersions,omitempty"`
+	BaselineTag     string             `json:"baselineTag,omitempty"`
+	BaselineCommit  string             `json:"baselineCommit,omitempty"`
+	PreservedRows   int                `json:"preservedRows,omitempty"`
+	DurationMS      int64              `json:"durationMs"`
+	Error           string             `json:"error,omitempty"`
+	History         []MigrationHistory `json:"history,omitempty"`
+	SentinelHashes  []string           `json:"sentinelHashes,omitempty"`
+}
+
+type SeedIsolationCheck struct {
+	Passed        bool     `json:"passed"`
+	CheckedTables int      `json:"checkedTables"`
+	LeakedTables  []string `json:"leakedTables,omitempty"`
+	ArtifactClean bool     `json:"artifactClean"`
+	Detail        string   `json:"detail,omitempty"`
+}
+
+type PGConstraintCheck struct {
+	Extensions       []string `json:"extensions,omitempty"`
+	PartialIndexes   int      `json:"partialIndexes"`
+	ExclusionCount   int      `json:"exclusionCount"`
+	CheckConstraints int      `json:"checkConstraints"`
+}
+
+type MigrationVerifyResult struct {
+	Commit        string             `json:"commit"`
+	Dialect       string             `json:"dialect"`
+	EngineVersion string             `json:"engineVersion,omitempty"`
+	Status        string             `json:"status"`
+	EmptyDB       MigrationDBCheck   `json:"emptyDb"`
+	BaselineDB    MigrationDBCheck   `json:"baselineDb"`
+	SeedIsolation SeedIsolationCheck `json:"seedIsolation"`
+	PGConstraints *PGConstraintCheck `json:"pgConstraints,omitempty"`
+	At            string             `json:"at"`
+	By            string             `json:"by"`
 }

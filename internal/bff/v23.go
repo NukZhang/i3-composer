@@ -298,6 +298,9 @@ func pbcGates(v *store.View) []domain.Gate {
 	if commit != "" {
 		g = append(g, domain.E2EGate(v.E2EEvidenceFor(commit)))
 	}
+	if gate, ok := migrationGate(v); ok {
+		g = append(g, gate)
+	}
 	return g
 }
 

@@ -909,6 +909,10 @@ func collectVerifyCheckKeywords(checks []domain.Check) []string {
 
 func buildVerifyAIEvidencePack(v *store.View, commit string, checks ...domain.Check) string {
 	var b strings.Builder
+	if result := v.MigrationVerifyByCommit[commit]; result != nil {
+		raw, _ := json.Marshal(result)
+		fmt.Fprintf(&b, "【双库迁移与种子隔离】%s\n", raw)
+	}
 	fmt.Fprintf(&b, "【单元信息】ID=%s 名称=%s 类型=%s\n", v.PBC, v.Name, v.Kind)
 	var codeVer string
 	if len(v.Commits) > 0 {
