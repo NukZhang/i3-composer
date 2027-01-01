@@ -672,6 +672,7 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 		return fail("远端 " + env + " 已上线，但批次完成事实未落账：" + err.Error())
 	}
 	s.publish("releases", "release.batch.created", map[string]any{"id": batch.ID, "proj": proj})
+	s.triggerObservabilitySync(r.Context(), proj, env, batch.ID, string(c.Role))
 
 	batch.Status = "active"
 	batch.Remote.ImageDigest = update.ImageDigest
@@ -748,6 +749,7 @@ func (s *Server) executeSSHSITRollback(r *http.Request, c reqCtx, proj string, t
 			return nil, err
 		}
 		s.publish("releases", "release.batch.rolledback", map[string]any{"id": target.ID})
+		s.triggerObservabilitySync(r.Context(), proj, target.Env, target.ID, string(c.Role))
 		opsOK = true
 		return map[string]any{"id": target.ID, "status": "rolledback"}, nil
 	}
@@ -827,6 +829,7 @@ func (s *Server) executeSSHSITRollback(r *http.Request, c reqCtx, proj string, t
 		return fail("回滚批次完成事实未落账：" + err.Error())
 	}
 	s.publish("releases", "release.batch.rolledback", map[string]any{"id": target.ID})
+	s.triggerObservabilitySync(r.Context(), proj, rbBatch.Env, rbBatch.ID, string(c.Role))
 
 	rbBatch.Status = "active"
 	rbBatch.Remote.ImageDigest = res.ImageDigest

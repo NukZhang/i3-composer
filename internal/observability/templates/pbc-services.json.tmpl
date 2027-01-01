@@ -1,0 +1,242 @@
+{
+  "uid": {{json .uid}},
+  "title": "多 PBC 服务 · {{.project}} / {{.env}}",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "tags": [
+    "GinLoop",
+    {{json .project}},
+    {{json .env}}
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "应用存活",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": {{json .ds}}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{ginloop_project=\"{{.project}}\",ginloop_env=\"{{.env}}\",ginloop_unit!=\"\",ginloop_component=\"\"}",
+          "legendFormat": "__auto"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Blackbox 探活",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": {{json .ds}}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "probe_success{ginloop_project=\"{{.project}}\",ginloop_env=\"{{.env}}\"}",
+          "legendFormat": "__auto"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "24h SLA",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": {{json .ds}}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * avg_over_time(probe_success{ginloop_project=\"{{.project}}\",ginloop_env=\"{{.env}}\",module=\"http_healthz_2xx\"}[24h])",
+          "legendFormat": "__auto"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "QPS",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": {{json .ds}}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(ginloop_unit)(rate(http_server_requests_seconds_count{ginloop_project=\"{{.project}}\",ginloop_env=\"{{.env}}\"}[5m]) or rate(http_requests_total{ginloop_project=\"{{.project}}\",ginloop_env=\"{{.env}}\"}[5m]))",
+          "legendFormat": "__auto"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "P95",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": {{json .ds}}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95,sum by(le,ginloop_unit)(rate(http_server_requests_seconds_bucket{ginloop_project=\"{{.project}}\",ginloop_env=\"{{.env}}\"}[5m]) or rate(http_request_duration_seconds_bucket{ginloop_project=\"{{.project}}\",ginloop_env=\"{{.env}}\"}[5m])))",
+          "legendFormat": "__auto"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "title": "5xx 错误率",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": {{json .ds}}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * sum by(ginloop_unit)(rate(http_server_requests_seconds_count{ginloop_project=\"{{.project}}\",ginloop_env=\"{{.env}}\",status=~\"5..\"}[5m]) or rate(http_requests_total{ginloop_project=\"{{.project}}\",ginloop_env=\"{{.env}}\",code=~\"5..\"}[5m])) / sum by(ginloop_unit)(rate(http_server_requests_seconds_count{ginloop_project=\"{{.project}}\",ginloop_env=\"{{.env}}\"}[5m]) or rate(http_requests_total{ginloop_project=\"{{.project}}\",ginloop_env=\"{{.env}}\"}[5m]))",
+          "legendFormat": "__auto"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "title": "Dapr 调用",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": {{json .ds}}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(ginloop_unit)(rate(dapr_http_server_request_count{ginloop_project=\"{{.project}}\",ginloop_env=\"{{.env}}\"}[5m]))",
+          "legendFormat": "__auto"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "title": "Dapr PubSub 延迟",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": {{json .ds}}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95,sum by(le,ginloop_unit)(rate(dapr_component_pubsub_ingress_latency_ms_bucket{ginloop_project=\"{{.project}}\",ginloop_env=\"{{.env}}\"}[5m])))",
+          "legendFormat": "__auto"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

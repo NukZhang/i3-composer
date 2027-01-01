@@ -6,6 +6,8 @@ import (
 )
 
 const (
+	FactObservabilityDiscoverySynced = "observability.discovery.synced"
+	FactObservabilityDashboardSynced = "observability.dashboard.synced"
 	ObservabilityLog                 = "observability"
 	FactObservabilityProfileSaved    = "observability.profile.saved"
 	FactObservabilityProfileDisabled = "observability.profile.disabled"
@@ -32,4 +34,28 @@ func ProjectObservability(facts []Fact) map[string]map[string]domain.Observabili
 		out[p.Proj][p.Env] = p
 	}
 	return out
+}
+
+// 只投影最新回执，独立于配置重放，兼容无回执的历史账本。
+type ObservabilityView struct {
+	Discovery json.RawMessage `json:"discovery,omitempty"`
+	Dashboard json.RawMessage `json:"dashboard,omitempty"`
+}
+
+func ObservabilityReceipts(facts []Fact, proj, env string) (v ObservabilityView) {
+	for _, f := range facts {
+		if f.Type != FactObservabilityDiscoverySynced && f.Type != FactObservabilityDashboardSynced {
+			continue
+		}
+		var key struct{ Proj, Env string }
+		if json.Unmarshal(f.Payload, &key) != nil || key.Proj != proj || key.Env != env {
+			continue
+		}
+		if f.Type == FactObservabilityDiscoverySynced {
+			v.Discovery = f.Payload
+		} else {
+			v.Dashboard = f.Payload
+		}
+	}
+	return
 }

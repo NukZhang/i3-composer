@@ -199,6 +199,10 @@ func (s *Server) executeJoint(w http.ResponseWriter, r *http.Request, b store.Re
 	if e != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, e)
 	}
+	if mode == "helm" {
+		// 动态环境允许指定独立命名空间，回滚对账不能从当前配置反推旧批次。
+		b.Remote.HelmNamespace = spec.Namespace
+	}
 	for i, u := range b.Units {
 		facts, e := s.Log.Load(ctx, u.ID)
 		if e != nil {
@@ -318,6 +322,10 @@ func (s *Server) executeJoint(w http.ResponseWriter, r *http.Request, b store.Re
 	}
 	for _, current := range view.Batches {
 		if current.Proj == b.Proj && current.ID == b.ID {
+			// 部署已落账，网关即使同步失败也要监控实际运行的批次。
+			if current.Status == "active" {
+				s.triggerObservabilitySync(r.Context(), b.Proj, b.Env, b.ID, b.By)
+			}
 			if cfg.Gateway.Provider != "" {
 				if current.Status != "active" {
 					return errGatewaySync
@@ -416,6 +424,7 @@ func (s *Server) rollbackJoint(w http.ResponseWriter, r *http.Request, actor str
 		return e
 	}
 	s.publish("releases", "release.batch.rolledback", map[string]any{"id": b.ID, "proj": b.Proj})
+	s.triggerObservabilitySync(r.Context(), b.Proj, b.Env, b.ID, actor)
 	writeJSON(w, http.StatusOK, map[string]string{"id": b.ID, "status": "rolledback", "active": target.Target.Batch})
 	return nil
 }

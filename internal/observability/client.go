@@ -1,4 +1,4 @@
-// Package observability 只读取组件健康状态，不持久化请求或响应原文。
+// Package observability 负责组件健康探测与监控同步，不持久化请求或响应原文。
 package observability
 
 import (
@@ -49,26 +49,8 @@ func (c Client) Probe(ctx context.Context, name string, e domain.ObsEndpoint, se
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
-	var client http.Client
-	if c.HTTP != nil {
-		client = *c.HTTP
-	}
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if e.TLSInsecureSkip {
-		tr := client.Transport
-		if tr == nil {
-			tr = http.DefaultTransport
-		}
-		if base, ok := tr.(*http.Transport); ok {
-			clone := base.Clone()
-			if clone.TLSClientConfig == nil {
-				clone.TLSClientConfig = &tls.Config{}
-			}
-			clone.TLSClientConfig.InsecureSkipVerify = true // 仅本次探测，不能改动共享 Transport。
-			client.Transport = clone
-			defer clone.CloseIdleConnections()
-		}
-	}
+	client, closeClient := c.httpClient(e)
+	defer closeClient()
 	get := func(path string) ([]byte, string) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.BaseURL+path, nil)
 		if err != nil {
@@ -144,4 +126,28 @@ func (c Client) Probe(ctx context.Context, name string, e domain.ObsEndpoint, se
 		}
 	}
 	return
+}
+
+func (c Client) httpClient(e domain.ObsEndpoint) (*http.Client, func()) {
+	var client http.Client
+	if c.HTTP != nil {
+		client = *c.HTTP
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if e.TLSInsecureSkip {
+		tr := client.Transport
+		if tr == nil {
+			tr = http.DefaultTransport
+		}
+		if base, ok := tr.(*http.Transport); ok {
+			clone := base.Clone()
+			if clone.TLSClientConfig == nil {
+				clone.TLSClientConfig = &tls.Config{}
+			}
+			clone.TLSClientConfig.InsecureSkipVerify = true // 仅本次探测，不能改动共享 Transport。
+			client.Transport = clone
+			return &client, clone.CloseIdleConnections
+		}
+	}
+	return &client, func() {}
 }

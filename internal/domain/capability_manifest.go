@@ -17,16 +17,22 @@ type CapabilityManifestRecord struct {
 	Manifest CapabilityManifest `json:"manifest"`
 }
 
+type ManifestObservability struct {
+	MetricsPath string `json:"metricsPath,omitempty" yaml:"metricsPath,omitempty"`
+	MetricsPort int    `json:"metricsPort,omitempty" yaml:"metricsPort,omitempty"`
+}
+
 type CapabilityManifest struct {
-	APIVersion  string              `json:"apiVersion" yaml:"apiVersion"`
-	Kind        string              `json:"kind" yaml:"kind"`
-	Metadata    ManifestMetadata    `json:"metadata" yaml:"metadata"`
-	Runtime     ManifestRuntime     `json:"runtime,omitempty" yaml:"runtime,omitempty"`
-	AgentSlot   *ManifestAgentSlot  `json:"agentSlot,omitempty" yaml:"agentSlot,omitempty"`
-	NorthSouth  ManifestNorthSouth  `json:"northSouth" yaml:"northSouth"`
-	EastWest    ManifestEastWest    `json:"eastWest,omitempty" yaml:"eastWest,omitempty"`
-	Middlewares ManifestMiddlewares `json:"middlewares,omitempty" yaml:"middlewares,omitempty"`
-	Portal      ManifestPortal      `json:"portal,omitempty" yaml:"portal,omitempty"`
+	Observability *ManifestObservability `json:"observability,omitempty" yaml:"observability,omitempty"`
+	APIVersion    string                 `json:"apiVersion" yaml:"apiVersion"`
+	Kind          string                 `json:"kind" yaml:"kind"`
+	Metadata      ManifestMetadata       `json:"metadata" yaml:"metadata"`
+	Runtime       ManifestRuntime        `json:"runtime,omitempty" yaml:"runtime,omitempty"`
+	AgentSlot     *ManifestAgentSlot     `json:"agentSlot,omitempty" yaml:"agentSlot,omitempty"`
+	NorthSouth    ManifestNorthSouth     `json:"northSouth" yaml:"northSouth"`
+	EastWest      ManifestEastWest       `json:"eastWest,omitempty" yaml:"eastWest,omitempty"`
+	Middlewares   ManifestMiddlewares    `json:"middlewares,omitempty" yaml:"middlewares,omitempty"`
+	Portal        ManifestPortal         `json:"portal,omitempty" yaml:"portal,omitempty"`
 	// 仅迁移工具保留旧模板的构建与集成信息，原文不随清单入账。
 	LegacyYAML string `json:"-" yaml:"-"`
 }
@@ -322,6 +328,9 @@ func manifestPath(s string) bool {
 }
 
 func validateManifest(m CapabilityManifest) error {
+	if o := m.Observability; o != nil && (o.MetricsPort < 0 || o.MetricsPort > 65535 || o.MetricsPath != "" && !manifestPath(o.MetricsPath)) {
+		return errors.New("observability 指标地址不合法")
+	}
 	meta, r, n := m.Metadata, m.Runtime, m.NorthSouth
 	if meta.AssetKind == "model" || meta.AssetKind == "llm" {
 		// 由联检统一输出 FORBIDDEN_MODEL_IN_BLUEPRINT，单份保存也走同一门禁。

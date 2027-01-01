@@ -605,6 +605,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			ID: u.ID, Name: u.Name, Kind: u.Kind, AgentID: u.AgentID,
 			Tag: h.Tag, Commit: h.No, Digest: h.Digest, Binary: v.Binaries[h.No], Execution: h.Execution,
 		})
+		s.lockObservability(&locked[len(locked)-1], v)
 		// 只有纯定义交付沿用 Agent 的闸；旧记录若包含可执行产物仍须有 Git 证据。
 		if requireGitReview && (domain.ParseKind(u.Kind) != domain.KindAgent || v.Binaries[h.No] || h.Execution != nil) {
 			code, _ := domain.Find(v.Versions, domain.Code, h.Tree[domain.Code])
@@ -882,6 +883,7 @@ func (s *Server) executeLocalRelease(r *http.Request, c reqCtx, proj, env, mode 
 	// 现实里进程已经没了，还一声不吭（宪法 I：事实日志是唯一权威；判不了就说判不了）。
 	// 部署器自己看得到的（登记表里那份）不算「lost」：那是正常换版本留下的。
 	s.reviewReleasedUnits(r, c, &b, env, id)
+	s.triggerObservabilitySync(r.Context(), proj, env, id, string(c.Role))
 	s.publish("releases", "release.batch.created", map[string]any{"id": id, "proj": proj})
 	opsOK = true
 	return s.releaseBatchView(r, b, byID), nil
@@ -1101,6 +1103,7 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 		return err
 	}
 	s.publish("releases", "release.batch.rolledback", map[string]any{"id": b.ID})
+	s.triggerObservabilitySync(r.Context(), b.Proj, b.Env, b.ID, string(c.Role))
 	opsOK = true
 	writeJSON(w, http.StatusOK, map[string]any{"id": b.ID, "status": "rolledback"})
 	return nil

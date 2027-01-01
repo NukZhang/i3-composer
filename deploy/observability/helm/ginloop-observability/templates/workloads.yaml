@@ -46,6 +46,9 @@ spec:
           {{- if eq $key "prometheus" }}
           args: ["--config.file=/config/prometheus.yml", "--storage.tsdb.path=/prometheus", "--web.enable-lifecycle"]
           volumeMounts: [{name: config, mountPath: /config}]
+          {{- else if eq $key "blackbox" }}
+          args: ["--config.file=/config/blackbox.yml"]
+          volumeMounts: [{name: config, mountPath: /config}]
           {{- else if eq $key "grafana" }}
           env:
             - name: GF_SECURITY_ADMIN_PASSWORD

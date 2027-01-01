@@ -1,6 +1,16 @@
 # Ginloop 监控栈
 
-每个项目、环境只选择一种运行形态和一种管理模式。托管模式部署社区组件，接管模式保留客户的存储、权限和保留策略。控制面只导出文本，不会自动修改客户主机或集群。
+每个项目、环境只选择一种运行形态和一种管理模式。托管模式部署社区组件，接管模式保留客户的存储、权限和保留策略。控制面按配置写入本地挂载目录或调用监控 API。Kubernetes 清单由运维通过 GitOps 应用和清理。
+
+## 发布联动
+
+本地、SSH 和联合发布或整批回滚成功后，控制面异步重读当前生效批次。监控故障只影响回执。以下接口均位于 `/api/projects/{id}/observability` 下，读取需 ActView，手工同步需 SA 管理权限。
+
+- `GET /targets?env=SIT` 和 `GET /dashboards?env=SIT` 返回目标或面板键及最近回执。向 `/discovery/sync` 或 `/dashboards/sync` POST `{"env":"SIT"}` 可重试，面板可另传 `keys` 数组。以回执的 `ok` 判断结果。
+- Compose 将 `prometheus.fileSdDir` 设为 BFF 可写、与 Prometheus 共享的绝对目录。托管模式有 `reloadEndpoint` 时触发重载，否则检查就绪状态。带认证的重载地址须为原端点下的 `/-/reload`。应用清单可设置 `observability.metricsPath` 和 `metricsPort`，未设置时使用发布端口以及 JAR 的 `/actuator/prometheus` 或其他产物的 `/metrics`。
+- Kubernetes 可从同一目录或 `GET /targets?env=SIT&format=yaml` 获取 ServiceMonitor 与 Probe。按环境设置 `namespace` 及 `prometheus.blackboxProber`，例如 `ginloop-obs-blackbox.monitoring.svc:9115`。由 Prometheus Operator 选择这些资源，GitOps 需开启清理已移除对象。联合 Compose 需将采集器和探针接入发布共享网络。
+- 中间件默认使用 exporter 所在主机和数据库或消息服务的标准端口。独立部署时在 `middleware` 内用 `postgresAddress`、`redisAddress`、`emqxAddress`、`tsdbAddress` 指定真实的 `host:port`。
+- 托管模式优先使用 `grafana.provisioningDir` 指向共享面板绝对目录。未配置目录时，有凭据的端点只向项目专属 `GinLoop-<项目>` 文件夹写入。也可用 `GET /dashboards/{key}/json?env=SIT` 导入。按现场设置 `grafana.datasourceUid`（默认 `prometheus`）。供热写入面板依赖采集端提供 `timescaledb_points_written_total` 或 `tdengine_points_written_total` 累计点数，热层默认挂载点为 `/`。
 
 ## 配置与探针
 

@@ -31,6 +31,8 @@ import (
 
 // Server 是 L4 的 HTTP 面。
 type Server struct {
+	obsSyncMu          sync.Mutex
+	obsDashboardMu     sync.Mutex
 	gatewayMu          sync.Mutex
 	gatewayReconcilers map[string]gateway.Reconciler
 
@@ -252,6 +254,11 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects", s.wrap(s.projects))
 	m.HandleFunc("POST /api/projects", s.wrap(s.createProject))
 	m.HandleFunc("POST /api/projects/join", s.wrap(s.joinProject))
+	m.HandleFunc("GET /api/projects/{id}/observability/targets", s.wrap(s.observabilitySync))
+	m.HandleFunc("POST /api/projects/{id}/observability/discovery/sync", s.wrap(s.observabilitySync))
+	m.HandleFunc("GET /api/projects/{id}/observability/dashboards", s.wrap(s.observabilitySync))
+	m.HandleFunc("POST /api/projects/{id}/observability/dashboards/sync", s.wrap(s.observabilitySync))
+	m.HandleFunc("GET /api/projects/{id}/observability/dashboards/{key}/json", s.wrap(s.observabilitySync))
 	m.HandleFunc("GET /api/projects/{id}/observability/profiles", s.wrap(s.observabilityProfiles))
 	m.HandleFunc("PUT /api/projects/{id}/observability/profiles/{env}", s.wrap(s.observabilityProfiles))
 	m.HandleFunc("POST /api/projects/{id}/observability/profiles/{env}/test", s.wrap(s.observabilityProfiles))

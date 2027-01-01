@@ -17,24 +17,27 @@ import (
 
 // ReleaseUnit 是批次里锁定的一个交付物。
 type ReleaseUnit struct {
-	DeployOrder    int                   `json:"deployOrder,omitempty"`
-	ImageRef       string                `json:"imageRef,omitempty"`
-	ImageDigest    string                `json:"imageDigest,omitempty"`
-	ManifestDigest string                `json:"manifestDigest,omitempty"`
-	Execution      *domain.ExecutionPlan `json:"execution,omitempty"`
-	ID             string                `json:"id"`
-	Name           string                `json:"name"`
-	Kind           string                `json:"kind"`
-	AgentID        string                `json:"agentId,omitempty"`
-	Tag            string                `json:"tag"`
-	Commit         string                `json:"commit"`
-	Digest         string                `json:"digest"`
-	GitReview      *ReleaseGitReview     `json:"gitReview,omitempty"`
-	Binary         bool                  `json:"binary"`
-	URL            string                `json:"url,omitempty"` // Agent 产物没有进程，就是空
-	BrowserURL     string                `json:"browserUrl,omitempty"`
-	RuntimeID      string                `json:"runtimeId,omitempty"`
-	Status         string                `json:"status"` // deployed | activated | rolledback
+	Metrics        *domain.ManifestObservability `json:"metrics,omitempty"`
+	DaprEnabled    bool                          `json:"daprEnabled,omitempty"`
+	ArtifactKind   string                        `json:"artifactKind,omitempty"`
+	DeployOrder    int                           `json:"deployOrder,omitempty"`
+	ImageRef       string                        `json:"imageRef,omitempty"`
+	ImageDigest    string                        `json:"imageDigest,omitempty"`
+	ManifestDigest string                        `json:"manifestDigest,omitempty"`
+	Execution      *domain.ExecutionPlan         `json:"execution,omitempty"`
+	ID             string                        `json:"id"`
+	Name           string                        `json:"name"`
+	Kind           string                        `json:"kind"`
+	AgentID        string                        `json:"agentId,omitempty"`
+	Tag            string                        `json:"tag"`
+	Commit         string                        `json:"commit"`
+	Digest         string                        `json:"digest"`
+	GitReview      *ReleaseGitReview             `json:"gitReview,omitempty"`
+	Binary         bool                          `json:"binary"`
+	URL            string                        `json:"url,omitempty"` // Agent 产物没有进程，就是空
+	BrowserURL     string                        `json:"browserUrl,omitempty"`
+	RuntimeID      string                        `json:"runtimeId,omitempty"`
+	Status         string                        `json:"status"` // deployed | activated | rolledback
 	// BatchIndex 是这条单元属于分批放量的第几批（从 0 起）。它不写在批次事实里，
 	// 而是重放 progress 事实时填上：只有已发生的进度能回答「这一批上到第几批了」。
 	// 老批次（包括早年那种「灰度但没真分批」的）没有它，保持 nil，页面据此照实说。
@@ -62,6 +65,7 @@ type ReleaseMigrationReceipt struct {
 
 // RemoteRelease 保存可恢复的远端 SIT 发布证据（支持 GitLab CI 与直连 SSH 两种通道）。
 type RemoteRelease struct {
+	HelmNamespace          string                   `json:"helmNamespace,omitempty"`
 	PublicPreviewURL       string                   `json:"publicPreviewUrl,omitempty"`
 	InternalPreviewURL     string                   `json:"internalPreviewUrl,omitempty"`
 	UnitPublicURLs         map[string]string        `json:"unitPublicUrls,omitempty"`

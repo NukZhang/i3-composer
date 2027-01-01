@@ -64,6 +64,11 @@ func markCurrentEnvBatches(batches []releaseBatchView) {
 		}
 		if batches[i].Status == "active" && latestActiveID[env] == "" {
 			latestActiveID[env] = batches[i].ID
+			// 联合回滚明确恢复上一批。普通回滚没有恢复证据，仍不提升历史 active。
+			top := batches[latestSettledIdx[env]]
+			if top.Status == "rolledback" && top.Remote.Joint() && top.Remote.PreviousBatch == batches[i].ID && batches[i].Remote.Joint() {
+				latestSettledIdx[env] = i
+			}
 		}
 	}
 	for i := range batches {

@@ -8,6 +8,9 @@ scrape_configs:
     file_sd_configs:
       - files: ['/etc/prometheus/targets.d/*.json']
         refresh_interval: 15s
+    # 保留原有手工目标，只排除单独接入探针的文件。
+    relabel_configs:
+      - {source_labels: [__meta_filepath], regex: '.*/ginloop-blackbox-.*[.]json', action: drop}
   - job_name: node_exporter
     static_configs: [{targets: ['node_exporter:9100']}]
   - job_name: cadvisor
@@ -16,6 +19,16 @@ scrape_configs:
   # @REDIS_EXPORTER_URL redis_exporter
   # @EMQX_METRICS_URL emqx
   # @TSDB_EXPORTER_URL timescaledb_tdengine
+  - job_name: ginloop_blackbox
+    metrics_path: /probe
+    file_sd_configs:
+      - files: ['/etc/prometheus/targets.d/ginloop-blackbox-*.json']
+        refresh_interval: 15s
+    relabel_configs:
+      - {source_labels: [module], target_label: __param_module}
+      - {source_labels: [__address__], target_label: __param_target}
+      - {source_labels: [__param_target], target_label: instance}
+      - {target_label: __address__, replacement: 'blackbox_exporter:9115'}
   - job_name: blackbox_http
     metrics_path: /probe
     params: {module: [http_healthz_2xx]}

@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -16,6 +18,8 @@ const (
 )
 
 type ObsEndpoint struct {
+	DatasourceUID   string `json:"datasourceUid,omitempty"`
+	BlackboxProber  string `json:"blackboxProber,omitempty"`
 	Enabled         bool   `json:"enabled"`
 	BaseURL         string `json:"baseUrl"`
 	AuthType        string `json:"authType,omitempty"`
@@ -31,6 +35,12 @@ type ObsEndpoint struct {
 }
 
 type ObsMiddlewareTarget struct {
+	// 独立 exporter 与被探测服务可能不在同一台主机。
+	PostgresAddress string `json:"postgresAddress,omitempty"`
+	RedisAddress    string `json:"redisAddress,omitempty"`
+	EMQXAddress     string `json:"emqxAddress,omitempty"`
+	TSDBAddress     string `json:"tsdbAddress,omitempty"`
+
 	PostgresCredentialID   string  `json:"postgresCredentialId,omitempty"`
 	PostgresCredentialMask string  `json:"postgresCredentialMask,omitempty"`
 	PostgresExporterURL    string  `json:"postgresExporterUrl,omitempty"`
@@ -57,6 +67,7 @@ type ObservabilityProfile struct {
 	At          string              `json:"at,omitempty"`
 }
 
+var obsHost = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 var obsLabel = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9_.-]{0,61}[a-zA-Z0-9])?$`)
 
 // 地址会进账本和运维文件，认证参数只允许经独立凭据字段提交。
@@ -73,8 +84,12 @@ func normalizeObsURL(raw *string) error {
 	return nil
 }
 
+func ValidObservabilityScope(proj, env string) bool {
+	return obsLabel.MatchString(proj) && obsLabel.MatchString(env)
+}
+
 func (p ObservabilityProfile) Normalize() (ObservabilityProfile, error) {
-	if !obsLabel.MatchString(p.Env) || !obsLabel.MatchString(p.Proj) {
+	if !ValidObservabilityScope(p.Proj, p.Env) {
 		return p, errors.New("项目或环境标识无效")
 	}
 	if p.Mode != ObsModeManaged && p.Mode != ObsModeTakeover && p.Mode != ObsModeDisabled {
@@ -103,6 +118,19 @@ func (p ObservabilityProfile) Normalize() (ObservabilityProfile, error) {
 		}
 	}
 	m := &p.Middleware
+	for _, address := range []string{p.Prometheus.BlackboxProber, m.PostgresAddress, m.RedisAddress, m.EMQXAddress, m.TSDBAddress} {
+		if address == "" {
+			continue
+		}
+		host, port, err := net.SplitHostPort(address)
+		n, portErr := strconv.ParseUint(port, 10, 16)
+		if err != nil || portErr != nil || n == 0 || (!obsHost.MatchString(host) && net.ParseIP(host) == nil) {
+			return p, errors.New("探测地址应为 host:port")
+		}
+	}
+	if p.Grafana.DatasourceUID != "" && !obsLabel.MatchString(p.Grafana.DatasourceUID) {
+		return p, errors.New("数据源 UID 不合法")
+	}
 	for _, raw := range []*string{&m.PostgresExporterURL, &m.RedisExporterURL, &m.EMQXMetricsURL, &m.TSDBExporterURL} {
 		if err := normalizeObsURL(raw); err != nil {
 			return p, err

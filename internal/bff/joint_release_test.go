@@ -56,6 +56,7 @@ func TestJointRelease(t *testing.T) {
 	for _, mode := range []string{"compose", "helm"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("I3_JOINT_SIT_ROOT", "../..")
+			t.Setenv("I3_JOINT_SIT_NAMESPACE", "heating-sit")
 			t.Setenv("I3_JOINT_SIT_SNAPSHOTS", t.TempDir())
 			h := newHarness(t)
 			cli := &jointTestCLI{}
@@ -135,6 +136,18 @@ func TestJointRelease(t *testing.T) {
 			view, e = h.bff.loadReleases(t.Context())
 			if e != nil || view.Batches[0].Status != "rolledback" || view.Batches[2].Status != "active" {
 				t.Fatal(view, e)
+			}
+			snap, err := h.bff.obsSnapshot(t.Context(), domain.ObservabilityProfile{Proj: "p1", Env: "SIT"})
+			if err != nil || snap.BatchID != previous.ID || len(snap.Targets) != 12 {
+				t.Fatal(err, snap)
+			}
+			if mode == "helm" {
+				data, err := snap.Kubernetes(domain.ObservabilityProfile{Namespace: "monitoring"})
+				if err != nil || !strings.Contains(string(data), "app: ginloop-p1-sit-asset") || !strings.Contains(string(data), "ginloop-p1-sit-asset.heating-sit.svc:8080") || !strings.Contains(string(data), "namespaceSelector:") {
+					t.Fatal(err, string(data))
+				}
+			} else if snap.Targets[0].Address != "asset:8080" {
+				t.Fatal(snap)
 			}
 			t.Setenv("I3_JOINT_UAT_MODE", "helm")
 			t.Setenv("I3_JOINT_UAT_SNAPSHOTS", t.TempDir())

@@ -6,6 +6,14 @@ kind: ConfigMap
 metadata:
   name: {{ $name }}-config
 data:
+  blackbox.yml: |
+    modules:
+      http_2xx: {prober: http, timeout: 5s}
+      http_healthz_2xx:
+        prober: http
+        timeout: 5s
+        http: {preferred_ip_protocol: ip4, follow_redirects: false}
+      tcp_connect: {prober: tcp, timeout: 5s}
   prometheus.yml: |
     global:
       scrape_interval: 15s
@@ -44,7 +52,7 @@ data:
   datasources.yml: |
     apiVersion: 1
     datasources:
-      - {name: Prometheus, type: prometheus, access: proxy, url: "http://{{ $name }}-prometheus:9090", isDefault: true}
+      - {name: Prometheus, uid: prometheus, type: prometheus, access: proxy, url: "http://{{ $name }}-prometheus:9090", isDefault: true}
       - {name: Loki, type: loki, access: proxy, url: "http://{{ $name }}-loki:3100"}
   dashboards.yml: |
     apiVersion: 1
