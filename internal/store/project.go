@@ -13,6 +13,11 @@ import (
 type View struct {
 	CapabilityManifest *domain.CapabilityManifestRecord `json:"capabilityManifest,omitempty"`
 
+	E2E                 *E2EVerifyResult             `json:"e2e,omitempty"`
+	E2EByCommit         map[string]*E2EVerifyResult  `json:"e2eByCommit,omitempty"`
+	VisualDiff          *VisualDiffResult            `json:"visualDiff,omitempty"`
+	VisualDiffsByCommit map[string]*VisualDiffResult `json:"visualDiffsByCommit,omitempty"`
+
 	PBC          string `json:"pbc"`
 	Name         string `json:"name"`
 	Kind         string `json:"kind"`              // pbc | agent | hybrid
@@ -1685,6 +1690,46 @@ func apply(v *View, f Fact) error {
 		}
 		v.SvcVerify = &sv
 
+	case FactAcceptanceE2ERun:
+		var e E2EVerifyResult
+		if err := dec(&e); err != nil {
+			return err
+		}
+		e.At, e.By = f.At, f.Actor
+		if v.E2EByCommit == nil {
+			v.E2EByCommit = map[string]*E2EVerifyResult{}
+		}
+		v.E2EByCommit[e.Commit], v.E2E = &e, &e
+	case FactVisualDiffRun:
+		var d VisualDiffResult
+		if err := dec(&d); err != nil {
+			return err
+		}
+		d.At, d.By = f.At, f.Actor
+		if v.VisualDiffsByCommit == nil {
+			v.VisualDiffsByCommit = map[string]*VisualDiffResult{}
+		}
+		for i := range d.Pages {
+			d.Pages[i].Waived = false
+			d.Pages[i].WaiveReason = ""
+		}
+		d.recount()
+		v.VisualDiffsByCommit[d.Commit], v.VisualDiff = &d, &d
+	case FactVisualDiffWaived:
+		var w VisualWaiver
+		if err := dec(&w); err != nil {
+			return err
+		}
+		if d := v.VisualDiffsByCommit[w.Commit]; d != nil && w.Reason != "" && v.VisualUnhandledFor(w.Commit) != nil {
+			for i := range d.Pages {
+				p := &d.Pages[i]
+				if p.PageID == w.PageID && !p.Passed {
+					p.Waived = true
+					p.WaiveReason = w.Reason
+				}
+			}
+			d.recount()
+		}
 	case FactTestRun:
 		var p struct {
 			Execution *domain.ExecutionPlan `json:"execution"`
@@ -2241,4 +2286,98 @@ func normalizeItemDependsOn(selfID string, deps []string) []string {
 		return nil
 	}
 	return out
+}
+
+type VisualWaiver struct {
+	Commit string `json:"commit"`
+	PageID string `json:"pageId"`
+	Reason string `json:"reason"`
+}
+type VisualPageDiff struct {
+	PageID         string  `json:"pageId"`
+	Route          string  `json:"route"`
+	Viewport       [2]int  `json:"viewport"`
+	DiffPixels     int     `json:"diffPixels"`
+	TotalPixels    int     `json:"totalPixels"`
+	DiffRatio      float64 `json:"diffRatio"`
+	MaxDiffRatio   float64 `json:"maxDiffRatio"`
+	Passed         bool    `json:"passed"`
+	Waived         bool    `json:"waived,omitempty"`
+	WaiveReason    string  `json:"waiveReason,omitempty"`
+	BaselineDigest string  `json:"baselineDigest,omitempty"`
+	ActualDigest   string  `json:"actualDigest,omitempty"`
+	DiffDigest     string  `json:"diffDigest,omitempty"`
+}
+type VisualDiffResult struct {
+	Commit          string           `json:"commit"`
+	Digest          string           `json:"digest,omitempty"`
+	PrototypeDigest string           `json:"prototypeDigest"`
+	Status          string           `json:"status"`
+	UnhandledDiffs  int              `json:"unhandledDiffs"`
+	MaxDiffRatio    float64          `json:"maxDiffRatio"`
+	BrowserVersion  string           `json:"browserVersion,omitempty"`
+	Pages           []VisualPageDiff `json:"pages,omitempty"`
+	Error           string           `json:"error,omitempty"`
+	At              string           `json:"at"`
+	By              string           `json:"by"`
+}
+type E2EVerifyResult struct {
+	Commit        string   `json:"commit"`
+	Digest        string   `json:"digest,omitempty"`
+	Status        string   `json:"status"`
+	Pass          int      `json:"pass"`
+	Total         int      `json:"total"`
+	Failures      []string `json:"failures,omitempty"`
+	ConsoleErrors int      `json:"consoleErrors,omitempty"`
+	Sandbox       string   `json:"sandbox,omitempty"`
+	At            string   `json:"at"`
+	By            string   `json:"by"`
+}
+
+func (v *View) HTMLDigest() string {
+	for i := len(v.ProtoImports) - 1; i >= 0; i-- {
+		if p := v.ProtoImports[i]; p.MediaType == "text/html" {
+			return p.Digest
+		}
+	}
+	return ""
+}
+
+// 同一页面跨视口只需复核一次。新一轮结果不继承旧豁免。
+func (d *VisualDiffResult) recount() {
+	failed := map[string]bool{}
+	for _, p := range d.Pages {
+		if !p.Passed && !p.Waived {
+			failed[p.PageID] = true
+		}
+	}
+	d.UnhandledDiffs = len(failed)
+}
+func (v *View) VisualUnhandledFor(commit string) *int {
+	d := v.VisualDiffsByCommit[commit]
+	if d == nil || d.Status != "completed" || d.PrototypeDigest == "" || d.PrototypeDigest != v.HTMLDigest() || len(d.Pages) == 0 || !v.matchesBuild(commit, d.Digest) {
+		return nil
+	}
+	for _, p := range d.Pages {
+		if p.BaselineDigest == "" || p.ActualDigest == "" || p.DiffDigest == "" || p.TotalPixels <= 0 {
+			return nil
+		}
+	}
+	n := d.UnhandledDiffs
+	return &n
+}
+func (v *View) matchesBuild(commit, digest string) bool {
+	for _, c := range v.Commits {
+		if c.No == commit {
+			return digest == "" || c.Digest == digest
+		}
+	}
+	return false
+}
+func (v *View) E2EEvidenceFor(commit string) *domain.E2EEvidence {
+	e := v.E2EByCommit[commit]
+	if e == nil || !v.matchesBuild(commit, e.Digest) {
+		return nil
+	}
+	return &domain.E2EEvidence{Status: e.Status, Pass: e.Pass, Total: e.Total, Failures: e.Failures, ConsoleErrors: e.ConsoleErrors}
 }

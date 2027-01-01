@@ -60,9 +60,11 @@ COPY docs/proposals/2026-12-multi-agent/ad-workbench/brd.md ./docs/proposals/202
 COPY docs/selftest-conv-e2e-rerun/ledger/session-WNUY56DMZOVWLTX6AYMDN4PLSS.json ./docs/selftest-conv-e2e-rerun/ledger/
 
 FROM node-build AS e2e
-RUN apk add --no-cache chromium \
+RUN apk add --no-cache chromium font-noto-cjk \
     && npm install --prefix /tmp/regression --no-audit --no-fund --no-save playwright@1.58.2
-ENV CHROMIUM_PATH=/usr/bin/chromium
+COPY internal/pipeline/scripts/browser_verify.cjs /opt/i3-acceptance/
+RUN mkdir /out && chown 65532:65532 /out
+ENV CHROMIUM_PATH=/usr/bin/chromium NODE_PATH=/tmp/regression/node_modules
 
 FROM ${I3_COMPOSER_BASE_PREFIX}node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS app
 ARG APK_MIRROR=https://mirrors.aliyun.com/alpine

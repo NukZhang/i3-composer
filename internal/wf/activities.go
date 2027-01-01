@@ -1385,8 +1385,7 @@ func (a *Activities) Publish(ctx context.Context, in StepInput) (StepResult, err
 		return StepResult{OK: false, Step: in.Step, Detail: "当前提交已打 tag " + head.Tag}, nil
 	}
 
-	// 视觉比对未接入：传 nil。这条闸会说「判不了」，而不是「无差异」。
-	pbcGates := domain.CheckCommit(head, v.Versions, nil)
+	pbcGates := domain.CheckCommit(head, v.Versions, v.VisualUnhandledFor(head.No))
 	// 闸的构成跟单元类型走：PBC 看四闸，Agent 看四闸（上游/工具/digest/评测），
 	// 组合两边都要过 + 服务验收。以前这里一律按 PBC 四闸判——
 	// 结果是 Agent / 组合单元只要制品齐了就能发，它自己的评测与服务验收根本没参与。
@@ -1394,6 +1393,8 @@ func (a *Activities) Publish(ctx context.Context, in StepInput) (StepResult, err
 	unit := a.unitOf(ctx, in.Input)
 	kind := domain.ParseKind(unit.Kind)
 	switch kind {
+	case domain.KindPBC:
+		gates = append(gates, domain.E2EGate(v.E2EEvidenceFor(head.No)))
 	case domain.KindAgent:
 		gates = domain.AgentGates(a.agentOf(ctx, in.Input, unit.AgentID))
 	case domain.KindHybrid:

@@ -129,7 +129,7 @@ func CheckCommit(c Commit, versions map[Artifact][]Version, unhandled *int) []Ga
 	// 闸四：原型还原。没有比对结果就不判——判不了就如实说判不了，
 	// 不能拿「未处理差异数默认为 0」假装比过了。
 	visual := Gate{Key: "visual", Label: "原型还原", OK: true, Unknown: true,
-		Detail: "视觉比对未接入：这条判不了，别当成证据"}
+		Detail: "缺少当前提交与原型的有效比对，判不了"}
 	if unhandled != nil {
 		visual.OK = *unhandled == 0
 		visual.Unknown = false
@@ -404,4 +404,23 @@ func lessTuple(a, b [3]int) bool {
 		}
 	}
 	return false
+}
+
+type E2EEvidence struct {
+	Status                     string
+	Pass, Total, ConsoleErrors int
+	Failures                   []string
+}
+
+func E2EGate(e *E2EEvidence) Gate {
+	g := Gate{Key: "e2e", Label: "浏览器端到端验收", OK: true, Unknown: true, Detail: "缺少有效浏览器实测，判不了"}
+	if e != nil && e.Status == "completed" && e.Total > 0 {
+		g.Unknown = false
+		g.OK = e.Pass == e.Total && len(e.Failures) == 0 && e.ConsoleErrors == 0
+		g.Detail = fmt.Sprintf("通过 %d/%d，失败用例 %d，控制台错误 %d", e.Pass, e.Total, len(e.Failures), e.ConsoleErrors)
+	}
+	return g
+}
+func VisualGateDetail(unhandled, pages int, maxRatio float64) string {
+	return fmt.Sprintf("还有 %d 页差异未处理（%d 次页面比对，阈值 %.3f%%）", unhandled, pages, maxRatio*100)
 }

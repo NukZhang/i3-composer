@@ -115,6 +115,7 @@ type gateSet struct {
 }
 
 type stateView struct {
+	BrowserVerifyStatus *browserVerifyStatus `json:"browserVerifyStatus,omitempty"`
 	*store.View
 	Agent          *domain.Agent          `json:"agent,omitempty"`
 	Gates          gateSet                `json:"gates"`
@@ -195,7 +196,7 @@ type invalidatedEvidence struct {
 }
 
 func (s *Server) stateWithAgent(ctx context.Context, v *store.View, proj string) (stateView, error) {
-	sv := stateView{View: v}
+	sv := stateView{View: v, BrowserVerifyStatus: s.browserStatus(v.PBC)}
 	sv.SpecHead = projectSpecHead(v)
 	sv.CheckAIReviewStatus = s.getCheckAIReviewStatus(v.PBC)
 	sv.ItemStageKeys = domain.ItemStageKeys()
@@ -293,16 +294,29 @@ func pbcGates(v *store.View) []domain.Gate {
 	if len(v.Commits) != 0 {
 		commit = v.Commits[0].No
 	}
-	return append(serviceCommitGates(v), v.StructureGate(commit))
+	g := append(serviceCommitGates(v), v.StructureGate(commit))
+	if commit != "" {
+		g = append(g, domain.E2EGate(v.E2EEvidenceFor(commit)))
+	}
+	return g
 }
 
 func serviceCommitGates(v *store.View) []domain.Gate {
 	if len(v.Commits) == 0 {
 		return nil
 	}
-	// 视觉比对还没接：传 nil，让这条闸显示「判不了」，
-	// 而不是拿默认 0 显示成「比过了、没差异」。
-	return domain.CheckCommit(v.Commits[0], v.Versions, nil)
+	head := v.Commits[0]
+	n := v.VisualUnhandledFor(head.No)
+	gates := domain.CheckCommit(head, v.Versions, n)
+	if n != nil {
+		d := v.VisualDiffsByCommit[head.No]
+		for i, g := range gates {
+			if g.Key == "visual" {
+				gates[i].Detail = domain.VisualGateDetail(*n, len(d.Pages), d.MaxDiffRatio)
+			}
+		}
+	}
+	return gates
 }
 
 // state 返回完整投影：版本线、提交线、部署、批注、工作项，外加 v2.3 的

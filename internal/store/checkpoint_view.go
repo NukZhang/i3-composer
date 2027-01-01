@@ -71,6 +71,13 @@ func snapshotView(v *View) *viewCheckpointSnapshot {
 
 func (s *viewCheckpointSnapshot) restore() *View {
 	v := s.View
+	// JSON 解码会拆开同一结果的两处引用。恢复共享对象，保证尾段豁免也更新最新结果。
+	if v.VisualDiff != nil {
+		v.VisualDiff = v.VisualDiffsByCommit[v.VisualDiff.Commit]
+	}
+	if v.E2E != nil {
+		v.E2E = v.E2EByCommit[v.E2E.Commit]
+	}
 	v.registrySeq, v.artifactSeq = s.RegistrySeq, s.ArtifactSeq
 	v.SpecCommits, v.specBases = s.SpecCommits, s.SpecBases
 	v.TestsByCommit, v.TestsByItem = s.TestsByCommit, s.TestsByItem

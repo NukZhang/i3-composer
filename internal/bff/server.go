@@ -133,6 +133,10 @@ type Server struct {
 	workerPersistWG       sync.WaitGroup // 追踪平台员工执行记录异步落账协程
 	opsMu                 sync.Mutex     // 串行化运营权限矩阵与成员管理写入（Gitee #IL2RJ6）
 
+	browserVerifyMu     sync.Mutex
+	browserVerifyStatus map[string]*browserVerifyStatus
+	browserRunner       func(context.Context, pipeline.BrowserJob) (store.VisualDiffResult, store.E2EVerifyResult)
+
 	// canarySleep 是分批放量的批间等待。生产走真实计时；单测注入它来观测
 	// 「上一批过完健康门禁之后才等，等到才起下一批」，不靠真实睡眠断言顺序（#IL2RJ2）。
 	canarySleep func(context.Context, time.Duration) error
@@ -145,7 +149,8 @@ func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *S
 		subs:               map[chan string]struct{}{}, activeWorkers: map[string]bool{},
 		aiReworkStages: map[string]string{}, unitAutoRework: map[string]bool{}, itemAutoRework: map[string]bool{},
 		autoReworkTriggered: map[string]string{}, autoReworkChecking: map[string]bool{}, autoReworkCheckQueued: map[string]bool{},
-		aiReviewStages: map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{},
+		browserVerifyStatus: map[string]*browserVerifyStatus{},
+		aiReviewStages:      map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{},
 		brdReviewRuns: map[string]*brdReviewRun{}, sshTargets: map[string]*sshSITTarget{},
 		aiDraftRuns: map[string]*aiDraftRun{}}
 	s.webhookDispatcher = s.dispatchGitWebhookEvent
@@ -567,6 +572,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/checks/ai-review", s.wrap(s.checkAIReview))
 	m.HandleFunc("POST /api/checks/batch-decide", s.wrap(s.checkBatchDecide))
 	m.HandleFunc("POST /api/checks/{id}/decide", s.wrap(s.checkDecide))
+	m.HandleFunc("POST /api/units/{id}/verify/browser", s.wrap(s.startBrowserVerify))
+	m.HandleFunc("GET /api/units/{id}/verify/browser", s.wrap(s.getBrowserVerify))
+	m.HandleFunc("GET /api/units/{id}/verify/browser/images/{digest}", s.wrap(s.readBrowserVerifyImage))
+	m.HandleFunc("POST /api/units/{id}/verify/visual/waive", s.wrap(s.waiveVisualDiff))
 	m.HandleFunc("POST /api/units/{id}/chat", s.wrap(s.verifyChat))
 	// v2.6：pubsub 收发。/dapr/subscribe 是 sidecar 问订阅的地方；
 	// /api/events/{topic} 是事件投递进来的地方。

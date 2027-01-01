@@ -31,7 +31,7 @@ func (b *fakeReleaseBuilder) BuildAndPush(_ context.Context, r pipeline.OCIBuild
 	return pipeline.OCIBuildReceipt{ImageRef: ref, ImageDigest: d}, nil
 }
 func TestReleasePreflightThreePBCs(t *testing.T) {
-	for _, scenario := range []string{"ssh", "compose", "helm", "cycle", "conflict", "orphan", "missing", "mutable", "draft", "drift", "gate"} {
+	for _, scenario := range []string{"ssh", "compose", "helm", "cycle", "conflict", "orphan", "missing", "mutable", "draft", "drift", "gate", "e2e"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := newHarness(t)
 			t.Setenv("I3_JOINT_SIT_ROOT", "../..")
@@ -83,6 +83,9 @@ northSouth:
 				if scenario == "drift" {
 					digest = artifacts.DigestOf(nil)
 				}
+				if scenario == "e2e" && id == "energy" {
+					add(store.FactAcceptanceE2ERun, store.E2EVerifyResult{Commit: "c1", Digest: digest, Status: "completed", Total: 1, Failures: []string{"case1"}})
+				}
 				if scenario == "gate" {
 					add(store.FactGateEvaluated, store.GateEvaluation{Commit: "c1", Tag: "v1", Gates: []domain.Gate{{Key: "required", Unknown: true}}})
 				}
@@ -98,7 +101,7 @@ northSouth:
 			appendReleaseReviewFact(t, h.st, unitsLog, store.FactBlueprintEdge, store.BlueprintEdgeSet{Proj: "p1", Edges: edges})
 			slices.Reverse(picks)
 			resp, out := h.do(t, "POST", "/api/projects/p1/orch/preflight", map[string]any{"env": "SIT", "units": picks}, RoleSA)
-			blocked := map[string]int{"cycle": 0, "conflict": 1, "orphan": 2, "missing": 1, "draft": 3, "drift": 3, "gate": 3}
+			blocked := map[string]int{"cycle": 0, "conflict": 1, "orphan": 2, "missing": 1, "draft": 3, "drift": 3, "gate": 3, "e2e": 3}
 			idx, block := blocked[scenario]
 			if resp.StatusCode != 200 || out["passed"] != !block {
 				t.Fatal(resp.StatusCode, out)

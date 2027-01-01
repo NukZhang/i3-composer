@@ -493,3 +493,38 @@ func TestSpecSyncCheckpointEverySplit(t *testing.T) {
 		assertCheckpointEqual(t, want, got)
 	}
 }
+
+func TestCheckpointBrowserAcceptanceEverySplit(t *testing.T) {
+	var facts []Fact
+	add := func(typ string, payload any) { facts = append(facts, factOf(t, len(facts)+1, typ, payload)) }
+	add(FactCommitCreated, CommitCreated{Commit: domain.Commit{No: "c", Digest: "build"}})
+	add(FactPrototypeImported, PrototypeImport{MediaType: "text/html", Digest: "proto"})
+	add(FactVisualDiffRun, VisualDiffResult{Commit: "c", Digest: "build", PrototypeDigest: "proto", Status: "completed", MaxDiffRatio: .005, Pages: []VisualPageDiff{
+		{PageID: "home", Route: "/", Viewport: [2]int{1680, 1000}, DiffPixels: 16800, TotalPixels: 1680000, DiffRatio: .01, MaxDiffRatio: .005, BaselineDigest: "baseline", ActualDigest: "actual", DiffDigest: "diff"},
+	}})
+	add(FactAcceptanceE2ERun, E2EVerifyResult{Commit: "c", Digest: "build", Status: "completed", Pass: 1, Total: 2, Failures: []string{"case2"}})
+	add(FactVisualDiffWaived, VisualWaiver{Commit: "c", PageID: "home", Reason: "动态列已复核"})
+	want, err := Project("fee", facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := want.VisualUnhandledFor("c"); n == nil || *n != 0 || !want.VisualDiff.Pages[0].Waived || want.E2E.Pass != 1 {
+		t.Fatal("全量重放未保留豁免和 E2E 证据")
+	}
+	for k := 0; k <= len(facts); k++ {
+		_, snap, err := projectViewIncremental(nil, "fee", facts[:k])
+		if err != nil {
+			t.Fatal(k, err)
+		}
+		var base viewCheckpointSnapshot
+		if err = json.Unmarshal(checkpointJSON(t, snap), &base); err != nil {
+			t.Fatal(k, err)
+		}
+		got, _, err := projectViewIncremental(&base, "fee", facts[k:])
+		if err != nil {
+			t.Fatal(k, err)
+		}
+		t.Logf("检查点位于第 %d 条事实之后", k)
+		assertCheckpointEqual(t, want, got)
+	}
+}

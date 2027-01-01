@@ -929,6 +929,15 @@ func buildVerifyAIEvidencePack(v *store.View, commit string, checks ...domain.Ch
 		b.WriteString("【真实自动测试证据】暂无\n")
 	}
 
+	if e := v.E2EByCommit[commit]; e != nil {
+		fmt.Fprintf(&b, "【浏览器 E2E】%s 通过=%d/%d 控制台错误=%d 失败用例=%v\n", e.Status, e.Pass, e.Total, e.ConsoleErrors, e.Failures)
+	}
+	if d := v.VisualDiffsByCommit[commit]; d != nil {
+		fmt.Fprintf(&b, "【视觉比对】%s 有效=%t\n", d.Status, v.VisualUnhandledFor(commit) != nil)
+		for _, p := range d.Pages {
+			fmt.Fprintf(&b, "%s %v diffRatio=%.6f 豁免=%t\n", p.PageID, p.Viewport, p.DiffRatio, p.Waived)
+		}
+	}
 	_, files := resolveVerifyCodeFiles(v, commit)
 	if len(files) == 0 {
 		b.WriteString("\n【当前代码树】无源码文件\n")

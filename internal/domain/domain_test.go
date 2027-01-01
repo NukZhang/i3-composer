@@ -561,3 +561,24 @@ func TestIsManualSource(t *testing.T) {
 		}
 	}
 }
+
+func TestE2EGate(t *testing.T) {
+	for _, c := range []struct {
+		ev          *E2EEvidence
+		ok, unknown bool
+	}{
+		{nil, true, true}, {&E2EEvidence{Status: "error"}, true, true},
+		{&E2EEvidence{Status: "completed", Pass: 1, Total: 1}, true, false},
+		{&E2EEvidence{Status: "completed", Pass: 1, Total: 2, Failures: []string{"case2"}}, false, false},
+	} {
+		if g := E2EGate(c.ev); g.OK != c.ok || g.Unknown != c.unknown {
+			t.Fatal(g)
+		}
+	}
+	for _, n := range []*int{nil, intPtr(0), intPtr(2)} {
+		g := CheckCommit(Commit{}, nil, n)[3]
+		if g.Unknown != (n == nil) || g.OK != (n == nil || *n == 0) {
+			t.Fatal(g)
+		}
+	}
+}
