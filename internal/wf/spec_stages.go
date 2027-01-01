@@ -620,7 +620,8 @@ func buildDeterministicPlanMarkdown(v *store.View, it *store.Item, fallbackReaso
 		if vs := v.Versions[domain.AD]; len(vs) > 0 {
 			lastAD := vs[len(vs)-1]
 			fmt.Fprintf(&b, "- **锁定 AD 版本**：`%s`（来源：%s）\n", lastAD.V, nonEmptyDash(lastAD.Source))
-			if excerpt := summarizeMarkdownExcerpt(lastAD.MD, 420); excerpt != "" {
+			adMD := domain.EffectiveADMarkdown(lastAD, domain.ADMarkdownMeta{UnitID: v.PBC, UnitName: v.Name})
+			if excerpt := summarizeMarkdownExcerpt(adMD, 420); excerpt != "" {
 				b.WriteString("\n" + excerpt + "\n")
 			}
 		} else {

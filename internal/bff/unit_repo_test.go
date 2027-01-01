@@ -1,9 +1,11 @@
 package bff
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -611,4 +613,242 @@ func TestProvisionUnitDefaultGitLabRespectsTimeout(t *testing.T) {
 	if elapsed > 3*time.Second {
 		t.Fatalf("expected provisioning timeout to fire promptly, took %v", elapsed)
 	}
+}
+
+func TestUnitRepoFilesStructuredADFallbackGzipAndAutoSync(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		filesByRepo = map[string]map[string]string{}
+		commitCount int
+	)
+	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("PRIVATE-TOKEN") != "gl-sync-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		esc := r.URL.EscapedPath()
+		switch {
+		case r.Method == http.MethodGet && esc == "/api/v4/groups/i3-products":
+			_, _ = w.Write([]byte(`{"id":9,"full_path":"i3-products"}`))
+		case r.Method == http.MethodGet && esc == "/api/v4/projects/i3-products%2Fiot-svc":
+			if filesByRepo["i3-products/iot-svc"] == nil {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":202,"name":"物联接入域","path":"iot-svc","path_with_namespace":"i3-products/iot-svc","web_url":"http://gitlab.local/i3-products/iot-svc","default_branch":"main"}`))
+		case r.Method == http.MethodPost && esc == "/api/v4/projects":
+			filesByRepo["i3-products/iot-svc"] = map[string]string{"README.md": "init"}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":202,"name":"物联接入域","path":"iot-svc","path_with_namespace":"i3-products/iot-svc","web_url":"http://gitlab.local/i3-products/iot-svc","default_branch":"main"}`))
+		case r.Method == http.MethodGet && esc == "/api/v4/projects/i3-products%2Fiot-svc/repository/tree":
+			entries := make([]map[string]string, 0)
+			for p := range filesByRepo["i3-products/iot-svc"] {
+				entries = append(entries, map[string]string{"path": p, "type": "blob"})
+			}
+			_ = json.NewEncoder(w).Encode(entries)
+		case r.Method == http.MethodPost && esc == "/api/v4/projects/i3-products%2Fiot-svc/repository/commits":
+			var body struct {
+				Actions []struct {
+					Action  string `json:"action"`
+					Path    string `json:"file_path"`
+					Content string `json:"content"`
+				} `json:"actions"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			repoFiles := filesByRepo["i3-products/iot-svc"]
+			for _, a := range body.Actions {
+				repoFiles[a.Path] = a.Content
+			}
+			commitCount++
+			_, _ = w.Write([]byte(`{"id":"sha-sync-` + strings.Repeat("b", commitCount) + `"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer gl.Close()
+
+	origClient := scmHTTPClient
+	scmHTTPClient = gl.Client()
+	t.Cleanup(func() { scmHTTPClient = origClient })
+
+	h := newHarness(t)
+	h.bff.SetDefaultGitLab(&scm.DefaultGitLab{
+		BaseURL:    gl.URL,
+		Group:      "i3-products",
+		Token:      "gl-sync-token",
+		Branch:     "main",
+		Visibility: "private",
+	})
+	type syncEvent struct {
+		unitID string
+		synced bool
+		err    error
+	}
+	syncDone := make(chan syncEvent, 4)
+	origHook := onDefaultGitLabDocSyncDone
+	onDefaultGitLabDocSyncDone = func(unitID, _ string, synced bool, err error) {
+		syncDone <- syncEvent{unitID: unitID, synced: synced, err: err}
+	}
+	t.Cleanup(func() { onDefaultGitLabDocSyncDone = origHook })
+
+	// 1) 创建项目、宏观 AD 运行快照、交付单元及结构化详细 AD（存量 MD 为空）。
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-iot", "name": "智慧园区平台",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	macroContract := domain.ADContract{
+		SchemaVersion: domain.ADContractSchemaVersion,
+		StageScope:    domain.ADStageScopeMacroSkeleton,
+		PBCs:          []domain.ADPBC{{ID: "PBC-001", Name: "物联接入域", Responsibility: "设备接入与遥测"}},
+	}
+	if _, err := h.st.Append(t.Context(), store.ADDesignLedger, store.FactADDesignRunStarted, "PA", domain.ADDesignRun{
+		RunID: "adrun-macro-iot", ProjectID: "p-iot", Scope: domain.ADDesignScopeSystem,
+		Mode: domain.ADDesignModeMacro, BRDVersion: "v1.0", Model: "claude-sonnet",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), store.ADDesignLedger, store.FactADDesignStageFinished, "x-architect", domain.ADDesignStageFact{
+		RunID: "adrun-macro-iot", ProjectID: "p-iot", Stage: domain.ADDesignStageB, Design: &macroContract,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), store.ADDesignLedger, store.FactADDesignRunFinished, "x-architect", domain.ADDesignRunResult{
+		RunID: "adrun-macro-iot", ProjectID: "p-iot", State: domain.ADDesignStateDone, Stage: domain.ADDesignStageB,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: "iot-svc", Name: "物联接入域", Code: "PBC-IOT", Kind: "pbc", Proj: "p-iot",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	detailContract := &domain.ADContract{
+		SchemaVersion: domain.ADContractSchemaVersion,
+		StageScope:    domain.ADStageScopePBCDetail,
+		PBCs:          macroContract.PBCs,
+		Tables: []domain.ADTable{{
+			ID: "TBL-001", PBCID: "PBC-001", Name: "iot_telemetry_rule",
+			Columns: []domain.ADColumn{{Name: "id", Type: "BIGINT", PrimaryKey: true}},
+		}},
+		APIs: []domain.ADAPI{{
+			ID: "API-001", ProviderPBCID: "PBC-001", Direction: "north_south", Name: "上报遥测", Method: "POST", Path: "/api/iot/telemetry",
+		}},
+	}
+	if _, err := h.st.Append(t.Context(), "iot-svc", store.FactArtifactDrafted, "x-architect", domain.Version{
+		T: domain.AD, V: "1.0.2", St: domain.StDraft, By: "x-architect", MD: "", Structured: detailContract,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2) 验证 GET /api/units/iot-svc/repo/files（含 Accept-Encoding: gzip）返回 docs/ad.md、docs/ad-contract.json、docs/project-ad.md。
+	req, err := http.NewRequest(http.MethodGet, h.srv.URL+"/api/units/iot-svc/repo/files", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	NewSessions([]byte("test-key")).Issue(rec, RoleBA)
+	for _, ck := range rec.Result().Cookies() {
+		req.AddCookie(ck)
+	}
+	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+	rawResp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawResp.Body.Close()
+	if rawResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /repo/files status = %d", rawResp.StatusCode)
+	}
+	if rawResp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzip response for /repo/files, got %q", rawResp.Header.Get("Content-Encoding"))
+	}
+	gzr, err := gzip.NewReader(rawResp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodyBytes, err := io.ReadAll(gzr)
+	_ = gzr.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(bodyBytes, &out); err != nil {
+		t.Fatal(err)
+	}
+	repoFiles, _ := out["repoFiles"].(map[string]any)
+	fileMeta, _ := out["fileMeta"].(map[string]any)
+	for _, want := range []string{"docs/ad.md", "docs/ad-contract.json", "docs/project-ad.md", "README.md"} {
+		if s, _ := repoFiles[want].(string); strings.TrimSpace(s) == "" {
+			t.Fatalf("missing repoFiles[%q] in /repo/files response", want)
+		}
+	}
+	if meta, _ := fileMeta["docs/ad-contract.json"].(map[string]any); meta == nil || meta["target"] != "plan/ad" {
+		t.Fatalf("unexpected fileMeta[docs/ad-contract.json] = %+v", meta)
+	}
+	if meta, _ := fileMeta["docs/project-ad.md"].(map[string]any); meta == nil || meta["target"] != "ad-overview" {
+		t.Fatalf("unexpected fileMeta[docs/project-ad.md] = %+v", meta)
+	}
+
+	// 3) 验证 GET /api/artifacts/versions?pbc=iot-svc&artifact=ad&v=1.0.2 返回非空 words 且 md 与 docs/ad.md 逐字节一致。
+	vResp, vOut := h.do(t, http.MethodGet, "/api/artifacts/versions?pbc=iot-svc&artifact=ad&v=1.0.2", nil, RoleBA)
+	if vResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/artifacts/versions = %d %+v", vResp.StatusCode, vOut)
+	}
+	versions, _ := vOut["versions"].([]any)
+	if len(versions) != 1 {
+		t.Fatalf("expected 1 version row, got %+v", versions)
+	}
+	vRow, _ := versions[0].(map[string]any)
+	if gotMD, _ := vRow["md"].(string); gotMD != repoFiles["docs/ad.md"] {
+		t.Fatalf("artifactVersions md should match repoFiles[docs/ad.md] byte-for-byte (len %d vs %d)", len(gotMD), len(repoFiles["docs/ad.md"].(string)))
+	}
+	if words, _ := vRow["words"].(float64); words <= 0 {
+		t.Fatalf("expected positive words count for structured AD, got %v", words)
+	}
+
+	// 4) 触发默认托管 GitLab 自动同步：应自动建仓并写入 docs/ad.md、docs/ad-contract.json、docs/project-ad.md。
+	h.bff.TriggerDefaultGitLabDocSync("iot-svc", "x-architect", "docs(ad): test sync")
+	select {
+	case ev := <-syncDone:
+		if !ev.synced || ev.err != nil {
+			t.Fatalf("expected synced=true err=nil, got %+v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for TriggerDefaultGitLabDocSync")
+	}
+	mu.Lock()
+	synced := filesByRepo["i3-products/iot-svc"]
+	commitsAfterLocal := commitCount
+	mu.Unlock()
+	for _, want := range []string{"docs/ad.md", "docs/ad-contract.json", "docs/project-ad.md"} {
+		if strings.TrimSpace(synced[want]) == "" {
+			t.Fatalf("auto-synced GitLab repo missing %q", want)
+		}
+	}
+
+	// 5) 绑定外部项目仓库后，严禁自动直推：TriggerDefaultGitLabDocSync 必须静默跳过，不产生新的提交。
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectRepoBound, "PA", map[string]any{
+		"id":   "p-iot",
+		"repo": store.RepoBinding{Provider: "github", Repo: "org/external-iot", Branch: "main"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.bff.TriggerDefaultGitLabDocSync("iot-svc", "PA", "should-skip-external")
+	select {
+	case ev := <-syncDone:
+		if ev.synced {
+			t.Fatalf("TriggerDefaultGitLabDocSync must skip when project has external repo bound: %+v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for skipped sync hook")
+	}
+	mu.Lock()
+	if commitCount != commitsAfterLocal {
+		t.Fatalf("external bound project must not trigger auto-sync commits (%d -> %d)", commitsAfterLocal, commitCount)
+	}
+	mu.Unlock()
 }

@@ -700,7 +700,11 @@ func ResolveADStructure(unit string, v Version) ADResolution {
 			res.Issues = structureIssues
 		}
 		if res.Preview != nil {
-			res.Conflicts = ADMarkdownConflicts(*res.Preview, draft)
+			// 若 MD 由当前结构化契约确定性派生（首行生成标记摘要与 ADStructureDigest 一致），
+			// 则跳过由 Mermaid/DLQ/引文产生的误报冲突；一旦人工改动正文导致标记缺失或摘要不符，立即恢复比对。
+			if genDigest, ok := ADMarkdownGeneratedDigest(v.MD); !ok || genDigest != ADStructureDigest(draft) {
+				res.Conflicts = ADMarkdownConflicts(*res.Preview, draft)
+			}
 		}
 	}
 
@@ -1012,9 +1016,26 @@ func ExtractADStructure(md, adVersion string) (ADContract, []ADIssue) {
 
 	section := adSecNone
 	var header *adTableHead
+	inFence := false
+	fenceChar := byte(0)
 
 	for i := 0; i < len(lines); i++ {
 		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+			ch := line[0]
+			if !inFence {
+				inFence = true
+				fenceChar = ch
+				header = nil
+			} else if ch == fenceChar {
+				inFence = false
+				fenceChar = 0
+			}
+			continue
+		}
+		if inFence {
+			continue
+		}
 		if line == "" {
 			header = nil
 			continue

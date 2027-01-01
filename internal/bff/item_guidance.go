@@ -366,7 +366,7 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 
 	var adText, backlogText string
 	if vs := v.Versions[domain.AD]; len(vs) > 0 {
-		adText = vs[len(vs)-1].MD
+		adText = domain.EffectiveADMarkdown(vs[len(vs)-1], domain.ADMarkdownMeta{UnitID: v.PBC, UnitName: v.Name})
 	}
 	if vs := v.Versions[domain.Backlog]; len(vs) > 0 {
 		backlogText = vs[len(vs)-1].MD
@@ -776,8 +776,11 @@ func (s *Server) buildItemPromptContext(ledger *itemStatusLedger, it *store.Item
 		}
 	}
 	// 单元 AD（严格保留技术栈与架构约束）
-	if vs := v.Versions[domain.AD]; len(vs) > 0 && strings.TrimSpace(vs[len(vs)-1].MD) != "" {
-		b.WriteString("\n【单元 AD 架构设计（" + vs[len(vs)-1].V + "）】\n" + truncateRunes(vs[len(vs)-1].MD, 2800) + "\n")
+	if vs := v.Versions[domain.AD]; len(vs) > 0 {
+		lastAD := vs[len(vs)-1]
+		if adMD := domain.EffectiveADMarkdown(lastAD, domain.ADMarkdownMeta{UnitID: v.PBC, UnitName: v.Name}); strings.TrimSpace(adMD) != "" {
+			b.WriteString("\n【单元 AD 架构设计（" + lastAD.V + "）】\n" + truncateRunes(adMD, 2800) + "\n")
+		}
 	}
 	// 单元已上传交互原型（100% 视觉与交互还原基线）
 	if protoMeta, protoVer := latestUploadedHTMLProto(v); protoMeta != nil {

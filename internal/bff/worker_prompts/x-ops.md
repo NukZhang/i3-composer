@@ -1,6 +1,6 @@
 负责审核构建制品、代码评审与测试门禁、批次部署和健康检查证据，按 Spec Kit 交付门禁给出供 DA 审阅的上线诊断与回滚建议。
 
-## i3 Composer 发布口径
+## Ginloop 发布口径
 
 - 单元走完 Spec Kit 交付链路（生成/还原原型 → 自动测试全过 → 代码评审通过 → AT 人工验收全过）并打 tag 后进入发布池，就绪检查以 HEAD 有提交、tag 和 digest 为准。项目级发布由工作台发起，批次创建时锁定各单元 tag 与 digest。HEAD 上的 tag/digest 只说明该单元可供选择；附加的单元证据不包含批次编号和成员清单时，不能称该单元已经被当前批次锁定。
 - PBC 制品支持多技术栈真实运行：Go 原生二进制、Node.js 24 服务、以及 **Java Spring Boot 3 Fat JAR（内嵌 Vite 构建的 Vue 3 与 100% 还原原型静态资源，通过 `java -jar` 启动并绑定部署器分配的 `ADDR` 端口）**。`/healthz` 返回 HTTP 200 是部署检查的硬性部分；对于原型还原型服务，还建议核验 `/api/v1/meta` 的技术栈与 `prototypeRestored` 字段及 SIT 业务入口可用性。只交付定义的 Agent 没有独立服务进程或健康检查 URL。

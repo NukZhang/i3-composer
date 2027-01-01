@@ -120,6 +120,10 @@ func classifyUnitRepoFile(p string) unitRepoFileMeta {
 		return unitRepoFileMeta{Kind: "doc", Target: "plan/prd", Label: "需求规格 PRD"}
 	case "docs/ad.md":
 		return unitRepoFileMeta{Kind: "doc", Target: "plan/ad", Label: "架构设计 AD"}
+	case "docs/ad-contract.json":
+		return unitRepoFileMeta{Kind: "doc", Target: "plan/ad", Label: "AD 结构化契约"}
+	case "docs/project-ad.md":
+		return unitRepoFileMeta{Kind: "doc", Target: "ad-overview", Label: "项目宏观 AD"}
 	case "docs/at.md":
 		return unitRepoFileMeta{Kind: "doc", Target: "plan/at", Label: "验收测试 AT"}
 	case "docs/backlog.md":
@@ -192,8 +196,17 @@ func (s *Server) loadUnitRepoBundle(ctx context.Context, unitID string) (unitRep
 		return unitRepoBundle{}, err
 	}
 	var brd *store.BRDView
+	var projectMacroAD *store.ADDesignRunView
 	if unit.Proj != "" {
 		brd, _ = store.ProjectBRD(unitFacts, unit.Proj)
+		if designFacts, derr := s.sharedLog().Load(ctx, store.ADDesignLedger); derr == nil {
+			if runs, rerr := store.ProjectADDesignRuns(designFacts, unit.Proj); rerr == nil {
+				if doneRun := adFindDoneSnapshotRun(runs, ""); doneRun != nil {
+					cp := *doneRun
+					projectMacroAD = &cp
+				}
+			}
+		}
 	}
 	pbcFacts, err := s.Log.Load(ctx, unitID)
 	if err != nil {
@@ -205,11 +218,12 @@ func (s *Server) loadUnitRepoBundle(ctx context.Context, unitID string) (unitRep
 	}
 
 	allFiles := store.BuildUnitRepoFiles(store.UnitRepoBundleInput{
-		ProjectName:   projectName,
-		Unit:          unit,
-		BRD:           brd,
-		View:          v,
-		ReadPrototype: s.ReadPrototypeBytes,
+		ProjectName:    projectName,
+		Unit:           unit,
+		BRD:            brd,
+		View:           v,
+		ProjectMacroAD: projectMacroAD,
+		ReadPrototype:  s.ReadPrototypeBytes,
 	})
 
 	// 与 store.BuildUnitRepoFiles 保持同一源码选择规则，供 /repo/files 剔除源码文件，
@@ -264,7 +278,7 @@ func (s *Server) unitRepoFiles(w http.ResponseWriter, r *http.Request, c reqCtx)
 		repoFiles[p] = content
 		fileMeta[p] = classifyUnitRepoFile(p)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeJSONGzip(w, r, http.StatusOK, map[string]any{
 		"unit":      id,
 		"repoFiles": repoFiles,
 		"fileMeta":  fileMeta,
@@ -518,6 +532,79 @@ func (s *Server) provisionUnitDefaultGitLab(ctx context.Context, unit store.Unit
 		return nil, err
 	}
 	return &res, nil
+}
+
+// onDefaultGitLabDocSyncDone 仅供单测等待异步文档同步完成，生产环境恒为 nil。
+var onDefaultGitLabDocSyncDone func(unitID, message string, synced bool, err error)
+
+// TriggerDefaultGitLabDocSync 在 AD / PRD / AT 等工程文档落账后异步将单元工程文档同步到默认托管 GitLab。
+// 严守安全红线：仅在 defaultGitLab != nil && projectRepo == nil 且单元无活跃 DAG Worktree 批次时触发，
+// 绝不私自直推外部绑定仓库主干；60 秒超时，失败仅记告警日志，绝不阻断主流程。
+func (s *Server) TriggerDefaultGitLabDocSync(unitID, actor, message string) {
+	unitID = strings.TrimSpace(unitID)
+	if s == nil || s.defaultGitLab == nil || unitID == "" {
+		return
+	}
+	hook := onDefaultGitLabDocSyncDone
+	if s.unitHasActiveWorktreeBatch(unitID) {
+		slog.Info("单元正处于活跃 DAG Worktree 批次中，跳过直推 main 同步工程文档", "unit", unitID, "message", message)
+		if hook != nil {
+			hook(unitID, message, false, nil)
+		}
+		return
+	}
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		actor = "system"
+	}
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		msg = "同步交付单元工程文档"
+	}
+	go func() {
+		var (
+			synced  bool
+			syncErr error
+		)
+		defer func() {
+			if hook != nil {
+				hook(unitID, msg, synced, syncErr)
+			}
+		}()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+
+		unit, err := s.registeredUnit(ctx, unitID)
+		if err != nil {
+			syncErr = err
+			slog.Warn("自动同步工程文档跳过：读取交付单元失败", "unit", unitID, "err", err)
+			return
+		}
+		if domain.ParseKind(unit.Kind) != domain.KindPBC {
+			return
+		}
+		projectRepo, err := s.projectRepoForProject(ctx, unit.Proj)
+		if err != nil {
+			syncErr = err
+			slog.Warn("自动同步工程文档跳过：读取项目仓库绑定失败", "unit", unitID, "err", err)
+			return
+		}
+		if projectRepo != nil {
+			// 项目已绑定外部仓库时，绝不私自直推外部主干，交由显式同步或 AutoPR 流程处理。
+			return
+		}
+		if s.unitHasActiveWorktreeBatch(unitID) {
+			slog.Info("单元正处于活跃 DAG Worktree 批次中，跳过直推 main 同步工程文档", "unit", unitID, "message", msg)
+			return
+		}
+		if _, err := s.syncUnitRepoInternal(ctx, unitID, actor, msg); err != nil {
+			syncErr = err
+			slog.Warn("自动同步工程文档到默认托管 GitLab 失败（不影响主业务，可稍后手动重试）", "unit", unitID, "message", msg, "err", err)
+			return
+		}
+		synced = true
+	}()
 }
 
 func repoWebURL(provider, baseURL, repo string) string {

@@ -108,6 +108,7 @@ func (s *Server) uploadArtifact(w http.ResponseWriter, r *http.Request, c reqCtx
 		return err
 	}
 	s.publish(c.PBC, "artifact.drafted", map[string]any{"artifact": string(t), "version": nv, "file": name})
+	s.TriggerDefaultGitLabDocSync(c.PBC, by, fmt.Sprintf("同步上传 %s %s（%s）", artifactAction(t), nv, name))
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"artifact": t, "version": nv, "proj": r.URL.Query().Get("proj"), "pbc": c.PBC,
 		"by": by, "at": ver.At, "source": ver.Source, "file": name,
@@ -242,22 +243,23 @@ func artifactTextFromUpload(t domain.Artifact, name string, data []byte) (string
 	return text, note, nil
 }
 
-// loadArtifactVersions 取某个单元的某类制品版本线，并核对单元在注册表里。
+// loadArtifactUnitView 取某个单元的注册信息与完整投影视图，并核对单元在注册表里。
 //
 // 与 /api/state 同一口径：注册表里没有的 id 是 404，在注册表里、日志还空的是 200 空版本线。
-func (s *Server) loadArtifactVersions(ctx context.Context, pbc string, t domain.Artifact) ([]domain.Version, error) {
-	if _, err := s.registeredUnit(ctx, pbc); err != nil {
-		return nil, err
+func (s *Server) loadArtifactUnitView(ctx context.Context, pbc string) (store.Unit, *store.View, error) {
+	u, err := s.registeredUnit(ctx, pbc)
+	if err != nil {
+		return store.Unit{}, nil, err
 	}
 	facts, err := s.Log.Load(ctx, pbc)
 	if err != nil {
-		return nil, err
+		return store.Unit{}, nil, err
 	}
 	v, err := store.Project(pbc, facts)
 	if err != nil {
-		return nil, err
+		return store.Unit{}, nil, err
 	}
-	return v.Versions[t], nil
+	return u, v, nil
 }
 
 // artifactVersions 是版本列表：上传之后「点任意版本就能看到那一版」的读取口。
@@ -272,9 +274,21 @@ func (s *Server) artifactVersions(w http.ResponseWriter, r *http.Request, c reqC
 	if err := requireExplicitUnit(r); err != nil {
 		return err
 	}
-	vs, err := s.loadArtifactVersions(r.Context(), c.PBC, t)
+	u, view, err := s.loadArtifactUnitView(r.Context(), c.PBC)
 	if err != nil {
 		return err
+	}
+	vs := view.Versions[t]
+	var projName string
+	if t == domain.AD && u.Proj != "" {
+		if pv, perr := s.loadProjects(r.Context()); perr == nil && pv != nil {
+			for _, p := range pv.Projects {
+				if p.ID == u.Proj {
+					projName = p.Name
+					break
+				}
+			}
+		}
 	}
 	want := strings.TrimSpace(r.URL.Query().Get("v"))
 	out := make([]map[string]any, 0, len(vs))
@@ -282,9 +296,33 @@ func (s *Server) artifactVersions(w http.ResponseWriter, r *http.Request, c reqC
 		if want != "" && v.V != want {
 			continue
 		}
+		md := v.MD
+		if t == domain.AD && strings.TrimSpace(md) == "" && v.Structured != nil && !v.Structured.IsMacroSkeleton() {
+			av := view.ADAuthorizations()
+			auth := domain.ADAuthorizationFor(u.ID, v, vs, av.Grants, av.Revokes)
+			grantID := ""
+			if auth.Auth != nil {
+				grantID = auth.Auth.GrantID
+			}
+			md = domain.EffectiveADMarkdown(v, domain.ADMarkdownMeta{
+				ProjectID:   u.Proj,
+				ProjectName: projName,
+				UnitID:      u.ID,
+				UnitName:    u.Name,
+				Version:     v.V,
+				StageScope:  v.Structured.StageScope,
+				By:          v.By,
+				At:          v.At,
+				Confirmed:   v.Structured.Confirmed,
+				ConfirmedBy: v.Structured.ConfirmedBy,
+				ConfirmedAt: v.Structured.ConfirmedAt,
+				Authorized:  auth.Authorized,
+				GrantID:     grantID,
+			})
+		}
 		row := map[string]any{
 			"v": v.V, "at": v.At, "by": v.By, "source": v.Source, "st": v.St,
-			"note": v.Note, "df": v.DF, "words": len([]rune(v.MD)),
+			"note": v.Note, "df": v.DF, "words": len([]rune(md)),
 		}
 		if v.File != "" {
 			row["file"] = v.File
@@ -293,13 +331,13 @@ func (s *Server) artifactVersions(w http.ResponseWriter, r *http.Request, c reqC
 			row["external"] = v.External
 		}
 		if want != "" {
-			row["md"] = v.MD
+			row["md"] = md
 		}
 		out = append(out, row)
 	}
 	if want != "" && len(out) == 0 {
 		return fmt.Errorf("%w：%s 没有版本 %s", errNotFound, artifactAction(t), want)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"pbc": c.PBC, "artifact": t, "versions": out})
+	writeJSONGzip(w, r, http.StatusOK, map[string]any{"pbc": c.PBC, "artifact": t, "versions": out})
 	return nil
 }

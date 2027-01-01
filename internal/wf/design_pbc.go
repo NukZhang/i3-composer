@@ -451,9 +451,39 @@ func (a *Activities) writePBCDetailDraft(ctx context.Context, in DesignStageInpu
 	if err != nil {
 		return fmt.Errorf("写入 PBC 详细 AD 前读取单元 %s 账本失败：%w", unitID, err)
 	}
+	opID := strings.TrimSpace(in.RunID) + "/unit-ad-draft"
+	alreadyDrafted := store.HasOp(facts, opID)
 	uv, err := store.Project(unitID, facts)
 	if err != nil {
 		return fmt.Errorf("写入 PBC 详细 AD 前重放单元 %s 账本失败：%w", unitID, err)
+	}
+	unitName, projectName := uv.Name, ""
+	if shared := unitLog.Shared(); shared != nil {
+		if regFacts, _, rerr := shared.RegistryFacts(ctx, "units"); rerr == nil {
+			if unitsView, uerr := store.ProjectUnits(regFacts); uerr == nil {
+				for _, u := range unitsView.Units {
+					if u.ID == unitID {
+						if strings.TrimSpace(u.Name) != "" {
+							unitName = strings.TrimSpace(u.Name)
+						}
+						break
+					}
+				}
+			}
+		}
+		if projFacts, perr := shared.Load(ctx, "projects"); perr == nil {
+			if pv, pvErr := store.ProjectProjects(projFacts); pvErr == nil {
+				for _, p := range pv.Projects {
+					if p.ID == strings.TrimSpace(in.ProjectID) {
+						projectName = strings.TrimSpace(p.Name)
+						break
+					}
+				}
+			}
+		}
+	}
+	if strings.TrimSpace(unitName) == "" {
+		unitName = unitID
 	}
 	curV := domain.Latest(uv.Versions, domain.AD)
 	nv, err := domain.NextVersion(curV)
@@ -509,20 +539,37 @@ func (a *Activities) writePBCDetailDraft(ctx context.Context, in DesignStageInpu
 			noteParts = append(noteParts, "依据："+strings.Join(refs, " / "))
 		}
 	}
+	stamp := now()
+	actor := designAgentID(in.AgentID)
+	md := domain.RenderADMarkdown(clean, domain.ADMarkdownMeta{
+		ProjectID:   strings.TrimSpace(in.ProjectID),
+		ProjectName: projectName,
+		UnitID:      unitID,
+		UnitName:    unitName,
+		Version:     nv,
+		StageScope:  domain.ADStageScopePBCDetail,
+		RunID:       strings.TrimSpace(in.RunID),
+		By:          actor,
+		At:          stamp,
+	})
 	ver := domain.Version{
-		T: domain.AD, V: nv, At: now(), By: designAgentID(in.AgentID),
+		T: domain.AD, V: nv, At: stamp, By: actor,
 		Source: domain.SourceManual, DF: df, St: domain.StDraft,
 		Note:       strings.Join(noteParts, " · "),
+		MD:         md,
 		Structured: &clean,
 	}
-	if _, err := unitLog.AppendOp(ctx, unitID, strings.TrimSpace(in.RunID)+"/unit-ad-draft",
-		store.FactArtifactDrafted, designAgentID(in.AgentID), ver); err != nil {
+	if _, err := unitLog.AppendOp(ctx, unitID, opID,
+		store.FactArtifactDrafted, actor, ver); err != nil {
 		return fmt.Errorf("写入单元 %s PBC 详细 AD 草稿失败：%w", unitID, err)
 	}
 	if a.D.Pub != nil {
 		_ = a.D.Pub.Publish(ctx, "artifact.drafted", map[string]any{
 			"pbc": unitID, "artifact": string(domain.AD), "version": nv, "runId": in.RunID,
 		})
+	}
+	if !alreadyDrafted && a.D.SyncUnitRepoDoc != nil {
+		a.D.SyncUnitRepoDoc(unitID, actor, fmt.Sprintf("同步 PBC 详细 AD %s 文档与契约（%s）", nv, strings.TrimSpace(in.RunID)))
 	}
 	return nil
 }

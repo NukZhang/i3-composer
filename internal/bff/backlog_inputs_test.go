@@ -523,3 +523,77 @@ func TestBacklogPreflightReregisteredUnitUsesProvenScope(t *testing.T) {
 	backlogDraft(t, s.Log, "fee", domain.PRD, "1.0.2", "draft", "迁入后新建的文档")
 	backlogPreflight(t, h, path).check(t, "prd", "ready", "1.0.2", artifacts.DigestOf([]byte("迁入后新建的文档")))
 }
+
+func TestBacklogPreflightStructuredDetailedADReadyAndMacroSkeletonInvalid(t *testing.T) {
+	s, _, h, _ := prototypeReviewFixture(t)
+	backlogBRD(t, s.Log, "", "v0.1", "accepted", "# 项目需求\n")
+	for _, kind := range []domain.Artifact{domain.PRD, domain.AT, domain.Proto} {
+		backlogDraft(t, s.Log, "fee", kind, "1.0.1", "draft", "# "+string(kind)+"\n")
+	}
+
+	// 1) macro_skeleton 骨架版本（无 MD）必须被拦截为 invalid，提示先生成 PBC 详细 AD。
+	backlogFact(t, s.Log, "fee", store.FactArtifactDrafted, domain.Version{
+		T: domain.AD, V: "1.0.1", St: domain.StDraft, MD: "",
+		Structured: &domain.ADContract{
+			SchemaVersion: domain.ADContractSchemaVersion,
+			StageScope:    domain.ADStageScopeMacroSkeleton,
+			PBCs:          []domain.ADPBC{{ID: "PBC-001", Name: "计费域"}},
+		},
+	})
+	skel := backlogPreflight(t, h, backlogInputsPath)
+	if skel.Ready {
+		t.Fatalf("macro_skeleton 不应允许锁定 Backlog 输入：%+v", skel)
+	}
+	skel.check(t, "ad", "invalid", "1.0.1", "")
+	for _, row := range skel.Inputs {
+		if row.Kind == "ad" && !strings.Contains(row.Reason, "宏观战略骨架") {
+			t.Fatalf("macro_skeleton 拦截原因应提示先生成详细 AD，实得：%q", row.Reason)
+		}
+	}
+
+	// 2) 存量结构化 pbc_detail AD（MD 为空但 Structured 完整）：应通过 EffectiveADMarkdown 兜底解阻为 ready，并支持锁定与回读原文。
+	detail := &domain.ADContract{
+		SchemaVersion: domain.ADContractSchemaVersion,
+		StageScope:    domain.ADStageScopePBCDetail,
+		PBCs:          []domain.ADPBC{{ID: "PBC-001", Name: "计费域", Responsibility: "计费核算"}},
+		Tables: []domain.ADTable{{
+			ID: "TBL-001", PBCID: "PBC-001", Name: "fee_bill",
+			Columns: []domain.ADColumn{{Name: "id", Type: "BIGINT", PrimaryKey: true}},
+		}},
+		APIs: []domain.ADAPI{{
+			ID: "API-001", ProviderPBCID: "PBC-001", Direction: "north_south", Name: "创建账单", Method: "POST", Path: "/api/fee/bills",
+		}},
+	}
+	backlogFact(t, s.Log, "fee", store.FactArtifactDrafted, domain.Version{
+		T: domain.AD, V: "1.0.2", St: domain.StDraft, By: "x-architect", MD: "",
+		Structured: detail,
+	})
+	ready := backlogPreflight(t, h, backlogInputsPath)
+	if !ready.Ready || ready.Token == "" {
+		t.Fatalf("结构化详细 AD（即使存量 MD 为空）应解阻 Backlog 预检：%+v", ready)
+	}
+	var adRow struct{ Status, Version, Digest string }
+	for _, row := range ready.Inputs {
+		if row.Kind == "ad" {
+			adRow.Status, adRow.Version, adRow.Digest = row.Status, row.Version, row.Digest
+		}
+	}
+	if adRow.Status != "ready" || adRow.Version != "1.0.2" || !strings.HasPrefix(adRow.Digest, "sha256:") {
+		t.Fatalf("AD 输入应为 ready 且带确定性 digest：%+v", adRow)
+	}
+
+	// 3) 锁定快照并回读 AD 原文：返回有效渲染后的 Markdown 且包含表与接口。
+	backlogRequest(t, h, "POST", backlogInputsPath, RolePA, map[string]string{"token": ready.Token}, 201)
+	locked := backlogPreflight(t, h, backlogInputsPath)
+	if len(locked.Snapshots) != 1 || locked.Snapshots[0].Freshness != "current" {
+		t.Fatalf("锁定快照失败：%+v", locked.Snapshots)
+	}
+	adContentResp := backlogRequest(t, h, "GET", fmt.Sprintf("%s/%d/ad", backlogInputsPath, locked.Snapshots[0].Seq), RoleBA, nil, 200)
+	var got struct{ Text string }
+	if err := json.Unmarshal(adContentResp.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !domain.IsGeneratedADMarkdown(got.Text) || !strings.Contains(got.Text, "fee_bill") || !strings.Contains(got.Text, "/api/fee/bills") {
+		t.Fatalf("锁定快照回读 AD 应返回渲染后的完整 Markdown，实得：\n%s", got.Text)
+	}
+}

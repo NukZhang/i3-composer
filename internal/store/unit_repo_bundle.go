@@ -13,11 +13,12 @@ import (
 
 // UnitRepoBundleInput 是构建单个交付单元「工程文件 + 源码」完整仓库文件集的输入。
 type UnitRepoBundleInput struct {
-	ProjectName   string
-	Unit          Unit
-	BRD           *BRDView
-	View          *View
-	ReadPrototype func(meta PrototypeImport) ([]byte, error)
+	ProjectName    string
+	Unit           Unit
+	BRD            *BRDView
+	View           *View
+	ProjectMacroAD *ADDesignRunView
+	ReadPrototype  func(meta PrototypeImport) ([]byte, error)
 }
 
 // BuildUnitRepoFiles 将交付单元的工程文档（BRD/PRD/AD/AT/Backlog/原型）、工作项 Spec Kit
@@ -61,6 +62,21 @@ func BuildUnitRepoFiles(in UnitRepoBundleInput) map[string]string {
 		files["docs/brd.md"] = in.BRD.Text
 		docSummary = append(docSummary, fmt.Sprintf("- `docs/brd.md`（项目 BRD %s）", in.BRD.V))
 	}
+	if in.ProjectMacroAD != nil && in.ProjectMacroAD.Design != nil {
+		macroMeta := domain.ADMarkdownMeta{
+			ProjectID:   in.Unit.Proj,
+			ProjectName: in.ProjectName,
+			RunID:       in.ProjectMacroAD.Run.RunID,
+			Version:     in.ProjectMacroAD.Run.BRDVersion,
+			StageScope:  in.ProjectMacroAD.Run.Mode,
+			By:          in.ProjectMacroAD.Run.Model,
+			At:          in.ProjectMacroAD.FinishedAt,
+		}
+		if macroMD := domain.RenderProjectMacroADMarkdown(*in.ProjectMacroAD.Design, macroMeta); strings.TrimSpace(macroMD) != "" {
+			files["docs/project-ad.md"] = macroMD
+			docSummary = append(docSummary, fmt.Sprintf("- `docs/project-ad.md`（项目级宏观架构设计 %s）", nonEmptyOrDash(in.ProjectMacroAD.Run.RunID)))
+		}
+	}
 	if v != nil {
 		for _, spec := range []struct {
 			art  domain.Artifact
@@ -72,7 +88,48 @@ func BuildUnitRepoFiles(in UnitRepoBundleInput) map[string]string {
 			{domain.AT, "docs/at.md", "验收测试 AT"},
 			{domain.Backlog, "docs/backlog.md", "需求池 Backlog"},
 		} {
-			if ver, ok := latestArtifactVersion(v, spec.art); ok && strings.TrimSpace(ver.MD) != "" {
+			ver, ok := latestArtifactVersion(v, spec.art)
+			if !ok {
+				continue
+			}
+			if spec.art == domain.AD {
+				adMD := strings.TrimSpace(ver.MD)
+				if adMD == "" && ver.Structured != nil && !ver.Structured.IsMacroSkeleton() {
+					av := v.ADAuthorizations()
+					auth := domain.ADAuthorizationFor(in.Unit.ID, ver, v.Versions[domain.AD], av.Grants, av.Revokes)
+					grantID := ""
+					if auth.Auth != nil {
+						grantID = auth.Auth.GrantID
+					}
+					adMD = domain.RenderADMarkdown(*ver.Structured, domain.ADMarkdownMeta{
+						ProjectID:   in.Unit.Proj,
+						ProjectName: in.ProjectName,
+						UnitID:      in.Unit.ID,
+						UnitName:    in.Unit.Name,
+						Version:     ver.V,
+						StageScope:  ver.Structured.StageScope,
+						By:          ver.By,
+						At:          ver.At,
+						Confirmed:   ver.Structured.Confirmed,
+						ConfirmedBy: ver.Structured.ConfirmedBy,
+						ConfirmedAt: ver.Structured.ConfirmedAt,
+						Authorized:  auth.Authorized,
+						GrantID:     grantID,
+					})
+				} else if adMD != "" {
+					adMD = ver.MD
+				}
+				if strings.TrimSpace(adMD) != "" {
+					files[spec.file] = adMD
+					docSummary = append(docSummary, fmt.Sprintf("- `%s`（%s %s）", spec.file, spec.name, ver.V))
+				}
+				if ver.Structured != nil && !ver.Structured.IsMacroSkeleton() {
+					files["docs/ad-contract.json"] = domain.RenderADContract(*ver.Structured)
+					docSummary = append(docSummary, fmt.Sprintf("- `docs/ad-contract.json`（AD 结构化契约原件 %s）", ver.V))
+				}
+				continue
+			}
+			if strings.TrimSpace(ver.MD) != "" {
 				files[spec.file] = ver.MD
 				docSummary = append(docSummary, fmt.Sprintf("- `%s`（%s %s）", spec.file, spec.name, ver.V))
 			}
@@ -181,7 +238,7 @@ func buildUnitReadme(in UnitRepoBundleInput, codeVersion string, codeCount int, 
 		title = in.Unit.ID
 	}
 	fmt.Fprintf(&b, "# %s\n\n", title)
-	b.WriteString("本仓库由 **i3 Composer** 自动托管，按「一个交付单元一个仓库」统一沉淀工程文档、交互原型、Spec 过程审计与业务源码。\n\n")
+	b.WriteString("本仓库由 **Ginloop** 自动托管，按「一个交付单元一个仓库」统一沉淀工程文档、交互原型、Spec 过程审计与业务源码。\n\n")
 	b.WriteString("## 单元信息\n\n")
 	if strings.TrimSpace(in.ProjectName) != "" {
 		fmt.Fprintf(&b, "- **所属项目**：%s（`%s`）\n", in.ProjectName, in.Unit.Proj)

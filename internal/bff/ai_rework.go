@@ -1116,7 +1116,7 @@ func (s *Server) buildAIReworkCodingPromptWithOptions(ledger *itemStatusLedger, 
 	var adText string
 	if ledger != nil && ledger.view != nil {
 		if vs := ledger.view.Versions[domain.AD]; len(vs) > 0 {
-			adText = vs[len(vs)-1].MD
+			adText = domain.EffectiveADMarkdown(vs[len(vs)-1], domain.ADMarkdownMeta{UnitID: ledger.view.PBC, UnitName: ledger.view.Name})
 		}
 	}
 	stack := detectUnitStack(adText, baseFiles, itemExecutionPlan(ledger.view, it))
@@ -1471,7 +1471,7 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 		baseFiles := code.Files
 		execPlan := itemExecutionPlan(ledger.view, it)
 		ad, _ := domain.LatestVersion(ledger.view.Versions, domain.AD)
-		stack := detectUnitStack(ad.MD, baseFiles, execPlan)
+		stack := detectUnitStack(domain.EffectiveADMarkdown(ad, domain.ADMarkdownMeta{UnitID: unit.ID, UnitName: unit.Name}), baseFiles, execPlan)
 		var storyInput wf.GenerationInput
 		managedJava := false
 		if stack == unitStackJavaVue && it.Repair == nil {
