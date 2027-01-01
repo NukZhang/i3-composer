@@ -348,3 +348,62 @@ func TestFallbackNoticeStatesContractNotUsed(t *testing.T) {
 		t.Fatalf("回退说明要写清原因：%s", body)
 	}
 }
+
+// v2 契约以物理表（Tables）建模而未填旧版 Entities 时，生成的 DDD Go 代码必须能直接通过 vet / test / build，
+// 且根路径 `/` 提供可交互 HTML 预览页。
+func TestDDDGoFilesV2ContractWithoutLegacyEntitiesBuildsAndTests(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("没有 go")
+	}
+	v2 := &domain.ADContract{
+		SchemaVersion: 2,
+		Confirmed:     true,
+		ConfirmedBy:   "PA",
+		ConfirmedAt:   "01-01 07:31",
+		ExtractedFrom: "pbc-detail-run:adrun-test",
+		APIs: []domain.ADAPI{
+			{ID: "API-01", Method: "POST", Path: "/api/carbon-factors", Request: "factorCode, version", Response: "id"},
+			{ID: "API-02", Method: "GET", Path: "/api/carbon-factors/{factorCode}", Request: "factorCode", Response: "items"},
+		},
+		Events: []domain.ADEvent{
+			{ID: "EVT-01", Topic: "energy.carbon_factor.published", Direction: "pub", Payload: "factorCode, version"},
+		},
+		Tables: []domain.ADTable{
+			{ID: "TBL-01", Name: "carbon_factor", Columns: []domain.ADColumn{{Name: "id"}, {Name: "factor_code"}}},
+		},
+	}
+	files := DDDGoFiles(Spec{UnitID: "pbc-energy", UnitName: "能碳管理域", Title: "发布碳因子", At: "01-01 08:00", ADContract: v2})
+	if len(files) == 0 {
+		t.Fatal("v2 契约应生成 DDD 代码")
+	}
+	if !strings.Contains(files["domain/domain.go"], "type RecordStore interface") {
+		t.Fatalf("v2 无旧 Entities 时仍须声明 domain.RecordStore：%s", files["domain/domain.go"])
+	}
+	if rep := CheckContractCoverage(v2, files); len(rep.Gaps) != 0 || !rep.OK() {
+		t.Fatalf("v2 生成代码契约一致性应全绿：%+v", rep)
+	}
+	dir := t.TempDir()
+	for p, body := range files {
+		full := filepath.Join(dir, p)
+		os.MkdirAll(filepath.Dir(full), 0o755)
+		os.WriteFile(full, []byte(body), 0o644)
+	}
+	run := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(context.Background(), "go", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "GOWORK=off", "CGO_ENABLED=0")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run("vet", "./..."); err != nil {
+		t.Fatalf("vet: %v\n%s", err, out)
+	}
+	if out, err := run("test", "-v", "-count=1", "./..."); err != nil {
+		t.Fatalf("test: %v\n%s", err, out)
+	} else if !strings.Contains(out, "TestPreviewRootServesHTML") {
+		t.Fatalf("期望包含根路径预览页单测：\n%s", out)
+	}
+	if out, err := run("build", "-o", "app.bin", "./cmd/service"); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+}

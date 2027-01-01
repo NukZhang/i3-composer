@@ -1035,6 +1035,7 @@ func adTraceOtherMethodKey(routes map[string][]ADCodeLocation, key string) strin
 // 物料预览固定入口），契约里本来就不登记它们。要新增一条，必须它同样由平台固定提供。
 var adTraceRuntimeRoutes = map[string]bool{
 	"GET /healthz":       true,
+	"GET /{$}":           true,
 	"GET /api/v1/meta":   true,
 	"GET /favicon.ico":   true,
 	"GET /api/options":   true,
