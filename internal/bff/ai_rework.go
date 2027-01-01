@@ -53,7 +53,8 @@ const (
 完整文件内容
 ===END_FILE===
 严禁在定界符外写多余解释，严禁使用省略号（...）。
-3. 严禁修改 backend/pom.xml 引入离线仓库不存在的第三方依赖；容器离线 Maven 仓库 /app/toolchains/m2 已预热：spring-boot-starter-web、spring-boot-starter-jdbc、spring-boot-starter-validation、spring-boot-starter-actuator、h2、com.mysql:mysql-connector-j、org.postgresql:postgresql、org.xerial:sqlite-jdbc、org.springframework.boot:spring-boot-starter-data-redis、spring-boot-starter-test、junit-jupiter（默认无需改动 pom.xml，仅在确需使用上述已预热驱动时声明）。
+3. 基础离线仓库 /app/toolchains/m2 预热 mysql-connector-j、postgresql、sqlite-jdbc 和 spring-boot-starter-data-redis，预热不代表已审批。backend/pom.xml 和 frontend/package.json 只允许追加已审批且已同步的精确版本依赖，禁止更改父 POM、插件、脚本和已有依赖。严禁 CDN 和在线构建。
+按 docs/prototype/semantic-spec.json 逐页保留路由、列头、筛选字段与抽屉层级，使用 theme-tokens.css 双主题、FilterBar、useDrawerStack。G-05 监测指标使用 MetricValue，透传 dataComplete，断链显示「数据接入异常」，缺失显示「无数据」，禁止 ?? 0 或 || 0。
 4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；V5 沿用 MyBatis-Plus 与 XML，旧 JDBC 工程使用 NamedParameterJdbcTemplate + MapSqlParameterSource（查单值用 queryForObject(sql, params, Long.class/Integer.class)，查列表用 query(sql, params, rowMapper)，写库用 update(sql, params)，勿错用 JdbcTemplate.query 重载）与 TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。对于需要跨 MySQL / PostgreSQL / Redis / SQLite 零代码切换的业务状态，推荐通过 Dapr State Store HTTP API（${DAPR_HTTP_ENDPOINT:-http://127.0.0.1:3500}/v1.0/state/${DAPR_STATE_STORE:-statestore}，使用 Java 21 内置 java.net.http.HttpClient 或 Spring RestClient，无额外依赖）读写，并在未设置 DAPR_HTTP_PORT / DAPR_HTTP_ENDPOINT 的离线单测环境中保持 H2/本地回退。
 5. **跨版本数据保留红线（不可妥协）**：
    - 禁止生产/主配置（application.yml 及非测试源码）使用内存库（如 jdbc:h2:mem:、纯内存 slice/Map 存业务数据）或易失路径（${java.io.tmpdir}、/tmp、相对工作目录 ./data）；持久化路径与数据源统一读取 I3_SPEC_DATA_DIR / I3_DATA_DIR / DM_JDBC_URL / DAPR_HTTP_ENDPOINT；

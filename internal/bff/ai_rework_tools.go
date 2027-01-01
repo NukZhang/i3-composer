@@ -73,6 +73,7 @@ type reworkWorkspace struct {
 	workingFiles       map[string]string
 	touchedFiles       map[string]bool
 	protectedFiles     map[string]bool
+	allowed            domain.DepAllowed
 	currentStep        int
 	testRuns           int
 	lastTestPassed     bool
@@ -103,6 +104,9 @@ func reworkNewWorkspace(s *Server, pbc, itemID string, kind domain.UnitKind, sta
 }
 
 func (ws *reworkWorkspace) isProtected(cleanPath string) bool {
+	if ws.allowed != nil && depManifest(ws.stack, cleanPath) {
+		return false
+	}
 	return reworkProtectedFile(ws.stack, ws.protectedFiles, ws.baseFiles, cleanPath)
 }
 
@@ -465,7 +469,7 @@ func (ws *reworkWorkspace) toolEditFile(rawPath, oldString, newString string) (s
 
 	oldLines := reworkCountLines(content)
 	newLines := reworkCountLines(updated)
-	if e := reworkPut(ws.workingFiles, clean, updated); e != nil {
+	if e := reworkPutWithDeps(ws.stack, ws.allowed, ws.workingFiles, clean, updated); e != nil {
 		return "", e
 	}
 	ws.touchedFiles[clean] = true
@@ -510,7 +514,7 @@ func (ws *reworkWorkspace) toolWriteFile(rawPath, content string) (string, error
 		}
 	}
 
-	if e := reworkPut(ws.workingFiles, clean, content); e != nil {
+	if e := reworkPutWithDeps(ws.stack, ws.allowed, ws.workingFiles, clean, content); e != nil {
 		return "", e
 	}
 	ws.touchedFiles[clean] = true
@@ -623,8 +627,9 @@ func reworkToolSystemInstruction(stack string) string {
 	switch stack {
 	case unitStackJavaVue:
 		stackRules = `技术栈约束（Vue 3 + Java Spring Boot 3 / JDK 21）：
-- 严禁修改受保护文件：backend/pom.xml、frontend/index.html、SchemaMigrationRunner.java；
-- 离线 Maven 仓库 /app/toolchains/m2 仅预热常用依赖，不得引入新第三方库；
+- 严禁修改 frontend/index.html、SchemaMigrationRunner.java；
+- backend/pom.xml 和 frontend/package.json 仅追加已审批且已同步的精确版本，禁止改父 POM、插件或存量依赖；
+- 按 docs/prototype/semantic-spec.json 保留主题、路由、筛选、抽屉栈和指标，使用 theme-tokens.css、FilterBar、useDrawerStack 和 MetricValue，G-05 禁止 ?? 0 或 || 0 掩盖断链或缺失；
 - V5 工程沿用 MyBatis-Plus 与 XML，通过 SecurityContextHolder.current() 取得身份。PostgreSQL 16+ 的业务表首列 tenant_id，迁移仅追加 database/migrations/{common,postgresql}/，调用 validate_migrations 检查。禁止修改或删除 HUMAN-CUSTOM-START 到 HUMAN-CUSTOM-END 的任何字节。
 - 旧工程使用 jakarta.* 包，使用 NamedParameterJdbcTemplate + TransactionTemplate 操作真实数据库，业务异常统一抛出 ResponseStatusException；
 - 新增表 DDL 须兼容 H2 Oracle 模式与 DM8，单测覆盖查询、写入、持久化重查与异常路径。`
@@ -880,6 +885,7 @@ func (s *Server) reworkRunAgentRoundWithRuntime(
 		maxRounds = maxAutoReworkRounds
 	}
 	ws := reworkNewWorkspace(s, unit.ID, it.ID, domain.ParseKind(unit.Kind), stack, round, baseFiles, execPlan)
+	ws.allowed = s.depAllowed(ctx, stack)
 	ws.maxRounds = maxRounds
 	sysPrompt := appendWorkerPromptExtra(reworkToolSystemInstruction(stack), feRT.SystemPromptExtra)
 	userPrompt := s.reworkBuildToolUserPrompt(ledger, it, ws, userInstructions)

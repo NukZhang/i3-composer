@@ -417,6 +417,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/rejection", s.wrap(s.rejectBacklogGeneration))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/run-plan", s.wrap(s.previewBacklogRun))
 	s.registerBacklogRunRoutes(m)
+	for _, route := range []string{"GET /api/ops/deps/whitelist", "POST /api/ops/deps/whitelist", "POST /api/ops/deps/whitelist/{id}/approve", "POST /api/ops/deps/whitelist/{id}/revoke", "POST /api/ops/deps/whitelist/{id}/sync-cache"} {
+		m.HandleFunc(route, s.wrap(s.depWhitelist))
+	}
 	// 只读定位：工作项点「来源」回到生成时锁定版本的原文段落（#158）。
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-ref", s.wrap(s.backlogRef))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tests", s.wrap(s.backlogTests))

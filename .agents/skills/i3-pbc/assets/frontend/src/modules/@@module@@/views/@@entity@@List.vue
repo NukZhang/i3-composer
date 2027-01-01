@@ -1,6 +1,11 @@
 <script setup lang="ts">
-import { ref, nextTick } from 'vue'
+import MetricValue from '../../../shared/components/MetricValue.vue'
+import { metricUnits } from '../../../shared/metrics'
+import { metricData } from '../../../infrastructure/http/request'
+import { ref, nextTick, watch } from 'vue'
 import { use@@entity@@List } from '../composables/use@@entity@@List'
+import FilterBar from '../../../shared/components/FilterBar.vue'
+import { useDrawerStack } from '../../../shared/composables/useDrawerStack'
 import Grid from '../components/@@entity@@Table.vue'
 import * as api from '../api/@@module@@Api'
 import { fields } from '../types/@@module@@'
@@ -11,12 +16,14 @@ import type { Draft } from '../types/@@module@@'
 const {data,keyword,page,size,sort,desc,selected,loggedIn,writable,busy,message,
        search,order,move,run,load,clear} = use@@entity@@List()
 const username = ref(''), password = ref(''), dialog = ref<HTMLDialogElement>()
+const drawers = useDrawerStack(() => !busy.value)
+watch(drawers.stack, stack => { if (!stack.length) dialog.value?.close() })
 async function signIn() {
   await run(async () => { await api.login(username.value,password.value); await load() })
   password.value = ''
 }
 function open(id:string) {
-  run(async () => { selected.value = await api.detail(id); dialog.value?.showModal() })
+  run(async () => { selected.value = await api.detail(id); drawers.push('detail'); dialog.value?.showModal() })
 }
 @@write@@
 const creating = ref(false)
@@ -24,6 +31,7 @@ async function start() {
   message.value = ''
   creating.value = true
   await nextTick()
+  drawers.push('create')
   dialog.value?.showModal()
 }
 function save(draft:Draft) {
@@ -35,6 +43,7 @@ function save(draft:Draft) {
 }
 @@end@@
 function close() {
+  drawers.clear()
   selected.value = undefined
   message.value = ''
 @@write@@
@@ -66,10 +75,9 @@ function close() {
       </div>
       <article>
         <div class="tools">
-          <form @submit.prevent="search">
+          <FilterBar :busy="busy" @search="search" @reset="keyword = ''; search()">
             <input type="search" maxlength="100" placeholder="搜索关键字或所属范围" aria-label="关键词" v-model="keyword">
-            <button :disabled="busy">查询</button>
-          </form>
+          </FilterBar>
           <button :disabled="busy" @click="move(0)">刷新</button>
           <aside v-if="data && data.sum!==null">匹配记录 · @@summaryLabel@@合计 <b>{{ data.sum.toLocaleString() }}</b></aside>
         </div>
@@ -88,7 +96,7 @@ function close() {
 @@end@@
         <section v-if="selected">
           <h2>记录详情</h2>
-          <dl><div v-for="f in fields" :key="f.key"><dt>{{f.label}}</dt><dd>{{selected[f.key]}}</dd></div></dl>
+          <dl><div v-for="f in fields" :key="f.key"><dt>{{f.label}}</dt><dd><MetricValue v-if="Object.hasOwn(metricUnits, f.key)" v-bind="metricData(selected)" :value="selected[f.key] as number | null" :unit="metricUnits[f.key]" /><template v-else>{{selected[f.key]}}</template></dd></div></dl>
           <button @click="dialog?.close()">关闭</button>
         </section>
       </dialog>

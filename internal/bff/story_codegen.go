@@ -34,6 +34,7 @@ func (s *Server) GenerateStoryIncrementalCode(ctx context.Context, in pipeline.I
 	tokens := 0
 	defer func() { finish(err == nil, tokens) }()
 	ws := reworkNewWorkspace(s, in.Unit.ID, in.Story.ID, domain.KindPBC, unitStackJavaVue, 1, in.Story.BaseCode, nil)
+	ws.allowed = s.depAllowed(ctx, unitStackJavaVue)
 	if err = s.checkStoryWorktree(in.Unit.ID, in.Story.ID, ws.baseFiles); err != nil {
 		return out, err
 	}
@@ -42,7 +43,7 @@ func (s *Server) GenerateStoryIncrementalCode(ctx context.Context, in pipeline.I
 		if call.Name == "run_tests" {
 			files := maps.Clone(ws.workingFiles)
 			delete(files, codegen.V4Receipt)
-			result, e := pipeline.TestStoryWorkspace(ctx, repoDir, files)
+			result, e := pipeline.TestStoryWorkspace(ctx, repoDir, files, s.Log)
 			if e != nil {
 				return "", e
 			}
@@ -51,7 +52,7 @@ func (s *Server) GenerateStoryIncrementalCode(ctx context.Context, in pipeline.I
 		return ws.dispatchTool(ctx, call)
 	}
 	res, err := rt.Model.RunToolLoopDetailed(ctx, agentexec.ToolLoopConfig{
-		SystemPrompt: appendWorkerPromptExtra(`你是 x-dev。使用 MyBatis-Plus、XML、PostgreSQL 16+ 与 SecurityContextHolder.current()。业务表首列 tenant_id，禁止改动历史迁移、HUMAN-CUSTOM 块及锚点。只能用工具编辑文件。`+"\n只在当前 PBC 工具工作区按冻结 Story 增量开发，补齐模块、接口、迁移与真实 JUnit 验收测试，调用 validate_migrations 和 run_tests。最终只返回新增用例完全限定名，如 pbc.StationTest.acceptance。", rt.SystemPromptExtra),
+		SystemPrompt: appendWorkerPromptExtra(`你是 x-dev。使用 MyBatis-Plus、XML、PostgreSQL 16+ 与 SecurityContextHolder.current()。业务表首列 tenant_id，禁止改动历史迁移、HUMAN-CUSTOM 块及锚点。只能用工具编辑文件。构建清单仅追加已审批且已同步的精确版本依赖。按 semantic-spec.json 保留双主题、筛选和抽屉层级，监测值使用 MetricValue，遵循 G-05，断链和缺失禁止补零。`+"\n只在当前 PBC 工具工作区按冻结 Story 增量开发，补齐模块、接口、迁移与真实 JUnit 验收测试，调用 validate_migrations 和 run_tests。最终只返回新增用例完全限定名，如 pbc.StationTest.acceptance。", rt.SystemPromptExtra),
 		Input:        prompt, Model: rt.EffectiveModel, Tools: reworkToolDefs(), Handler: handler, MaxSteps: reworkSteps(), MaxTokens: reworkToolMaxTokens})
 	tokens = res.Tokens
 	if err != nil {

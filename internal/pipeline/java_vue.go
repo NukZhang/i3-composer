@@ -70,7 +70,7 @@ func isZipMagic(data []byte) bool {
 	return len(data) >= 4 && data[0] == 'P' && data[1] == 'K' && data[2] == 0x03 && data[3] == 0x04
 }
 
-func buildVueFrontend(ctx context.Context, rootDir string) (string, error) {
+func (p *Pipeline) buildVueFrontend(ctx context.Context, rootDir string) (string, error) {
 	frontDir := filepath.Join(rootDir, "frontend")
 	if _, err := os.Stat(filepath.Join(frontDir, "package.json")); err != nil {
 		return "", nil
@@ -85,7 +85,16 @@ func buildVueFrontend(ctx context.Context, rootDir string) (string, error) {
 	}
 	linkPath := filepath.Join(frontDir, "node_modules")
 	_ = os.Remove(linkPath)
-	if err := os.Symlink(filepath.Join(tcDir, "node_modules"), linkPath); err != nil {
+	tmp, err := os.MkdirTemp("", "vue-deps-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	packages, err := p.overlay(ctx, "npm", filepath.Join(frontDir, "package.json"), tmp)
+	if err != nil {
+		return "", err
+	}
+	if err := attachModules(ctx, filepath.Join(tcDir, "node_modules"), linkPath, tmp, packages); err != nil {
 		return "", fmt.Errorf("挂载 Vue 3 node_modules 失败：%w", err)
 	}
 	nodeBin, err := exec.LookPath("node")
@@ -94,7 +103,7 @@ func buildVueFrontend(ctx context.Context, rootDir string) (string, error) {
 	}
 	cmd := exec.CommandContext(ctx, nodeBin, viteBin, "build")
 	cmd.Dir = frontDir
-	cmd.Env = append(nodeEnv(), "HOME=/tmp")
+	cmd.Env = append(nodeEnv(), "HOME=/tmp", "npm_config_offline=true")
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -145,12 +154,27 @@ func javaDiagnostics(output string) string {
 	return logsafe.Text(output)
 }
 
-func runMaven(ctx context.Context, backendDir string, args ...string) (string, error) {
+func (p *Pipeline) runMaven(ctx context.Context, backendDir string, args ...string) (string, error) {
 	mvnBin, err := exec.LookPath("mvn")
 	if err != nil {
 		return "", fmt.Errorf("容器未安装 Maven：%w", err)
 	}
 	m2 := javaM2Dir()
+	tmp, err := os.MkdirTemp("", "m2-deps-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	paths, err := p.overlay(ctx, "maven", filepath.Join(backendDir, "pom.xml"), tmp)
+	if err != nil {
+		return "", err
+	}
+	if len(paths) > 0 {
+		if err := os.CopyFS(tmp, os.DirFS(m2)); err != nil {
+			return "", fmt.Errorf("合并 Maven 离线仓库失败：%w", err)
+		}
+		m2 = tmp
+	}
 	fullArgs := append([]string{"-o", "-B", "-Dmaven.repo.local=" + m2}, args...)
 	cmd := exec.CommandContext(ctx, mvnBin, fullArgs...)
 	cmd.Dir = backendDir
@@ -302,12 +326,12 @@ func (p *Pipeline) testJavaVue(ctx context.Context, files map[string]string) (wf
 	if err := builder.Materialize(dir, toFiles(files)); err != nil {
 		return wf.TestOut{}, err
 	}
-	if _, err := buildVueFrontend(ctx, dir); err != nil {
+	if _, err := p.buildVueFrontend(ctx, dir); err != nil {
 		return wf.TestOut{}, err
 	}
 
 	backendDir := filepath.Join(dir, "backend")
-	output, runErr := runMaven(ctx, backendDir, "test")
+	output, runErr := p.runMaven(ctx, backendDir, "test")
 	reportsDir := filepath.Join(backendDir, "target", "surefire-reports")
 	passed, failures, parseErr := readSurefireReports(reportsDir, len(expected) > 0)
 	combinedOut := trimTail(output, 8000)
@@ -363,7 +387,7 @@ func (p *Pipeline) buildJavaVue(ctx context.Context, pbc, commit string, files m
 	}
 
 	backendDir := filepath.Join(dir, "backend")
-	if distDir, err := buildVueFrontend(ctx, dir); err != nil {
+	if distDir, err := p.buildVueFrontend(ctx, dir); err != nil {
 		return wf.BuildOut{}, err
 	} else if distDir != "" {
 		staticDir := filepath.Join(backendDir, "src", "main", "resources", "static")
@@ -372,7 +396,7 @@ func (p *Pipeline) buildJavaVue(ctx context.Context, pbc, commit string, files m
 		}
 	}
 
-	output, err := runMaven(ctx, backendDir, "package", "-DskipTests")
+	output, err := p.runMaven(ctx, backendDir, "package", "-DskipTests")
 	if err != nil {
 		return wf.BuildOut{}, fmt.Errorf("mvn package 失败：%s", trimTail(output, 2000))
 	}

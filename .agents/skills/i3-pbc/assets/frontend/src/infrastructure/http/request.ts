@@ -12,3 +12,8 @@ export async function request(path: string, body?: unknown) {
   if (!res.ok) throw new HttpError(res.status)
   return res
 }
+
+// 仅监测数据要求完整性证明，普通 CRUD 响应保留原始字段。
+export function metricData(data: object) {
+  return { dataComplete: 'dataComplete' in data && data.dataComplete === true }
+}

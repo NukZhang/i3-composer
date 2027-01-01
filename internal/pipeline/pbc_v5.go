@@ -17,6 +17,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/builder"
 	"github.com/zhangkun/i3-composer/internal/codegen"
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/store"
 	"github.com/zhangkun/i3-composer/internal/wf"
 	"go.yaml.in/yaml/v3"
 )
@@ -333,9 +334,9 @@ func (p *Pipeline) generateStoryIncrement(ctx context.Context, in wf.GenerationI
 }
 
 // 工具自验和合入复验在临时子目录运行，构建产物不写回交付树。
-func TestStoryWorkspace(ctx context.Context, root string, files map[string]string) (wf.TestOut, error) {
+func TestStoryWorkspace(ctx context.Context, root string, files map[string]string, log *store.Store) (wf.TestOut, error) {
 	if err := CheckStoryMigrations(ctx, files); err != nil {
 		return wf.TestOut{}, err
 	}
-	return (&Pipeline{Work: root}).testJavaVue(ctx, files)
+	return (&Pipeline{Work: root, Log: log}).testJavaVue(ctx, files)
 }

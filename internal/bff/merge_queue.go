@@ -191,6 +191,7 @@ type MergeEnqueueRequest struct {
 
 // MergeQueueDeps 聚合 Merge Queue 的全部可替换依赖，便于生产接线与确定性单测。
 type MergeQueueDeps struct {
+	DependencyLog    *store.Store
 	Worktree         storyWorktreeOps
 	SCM              storySCMClient
 	ResolveRepo      func(ctx context.Context, unitID string) (unitGitTarget, bool, error)
@@ -992,7 +993,7 @@ func (q *StoryMergeQueue) processStoryLocked(ctx context.Context, unitID, storyI
 				if e != nil {
 					return fail(e)
 				}
-				if _, e = pipeline.TestStoryWorkspace(ctx, "", files); e != nil {
+				if _, e = pipeline.TestStoryWorkspace(ctx, "", files, q.deps.DependencyLog); e != nil {
 					return fail(fmt.Errorf("迁移合入复验失败：%w", e))
 				}
 				commit, e := q.deps.Worktree.CommitStoryWorktree(ctx, target.RepoConfig, worktreePath, "同步 Flyway 版本与生成回执")

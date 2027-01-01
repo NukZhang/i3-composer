@@ -329,6 +329,15 @@ func BuildPBCProtoSummaryFromHTML(fileName string, raw []byte, maxRunes int) str
 	if len(buttons) > 0 {
 		fmt.Fprintf(&b, "- 主要操作按钮：%s\n", strings.Join(buttons, "、"))
 	}
+	semantic := ParsePrototypeSemantic(fileName, raw)
+	fmt.Fprintf(&b, "- 主题令牌：浅色 %d、深色 %d，页面数：%d，零 CDN：%t\n", len(semantic.Themes.Light), len(semantic.Themes.Dark), len(semantic.Pages), semantic.ZeroCDNPassed)
+	for _, page := range semantic.Pages {
+		var keys []string
+		for _, m := range page.MetricFields {
+			keys = append(keys, m.Key)
+		}
+		fmt.Fprintf(&b, "- %s %s 抽屉栈：%d，G-05 监测指标：%s\n", page.PageID, page.Route, page.DrawerDepth, strings.Join(keys, "、"))
+	}
 	res := strings.TrimSpace(b.String())
 	if utf8.RuneCountInString(res) > maxRunes {
 		res = string([]rune(res)[:maxRunes]) + "…"

@@ -40,6 +40,11 @@ const FactItemNumberReserved = "item.number.reserved"
 
 // 事实类型。只增不改，命名用「点分名词」。
 const (
+	FactDepWhitelistProposed = "ops.dep_whitelist.proposed"
+	FactDepWhitelistApproved = "ops.dep_whitelist.approved"
+	FactDepWhitelistRevoked  = "ops.dep_whitelist.revoked"
+	FactDepCacheSynced       = "ops.dep_whitelist.cache_synced"
+
 	FactEnvMiddlewareSaved   = "env.middleware.saved"
 	FactEnvMiddlewareRemoved = "env.middleware.removed"
 

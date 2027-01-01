@@ -1,0 +1,22 @@
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #f3f6f9;
+  --surface: white;
+  --foreground: #182f40;
+  --accent-primary: #00765d;
+  --line: #dce4eb;
+  --muted: #526579;
+  --hover: #f6fbfa;
+  --error: #a23215;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #0d1117;
+  --surface: #18232f;
+  --foreground: #edf4fa;
+  --accent-primary: #26ae98;
+  --line: #44576a;
+  --muted: #b3c4d3;
+  --hover: #22394a;
+  --error: #ffad94;
+}

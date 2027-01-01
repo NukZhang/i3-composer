@@ -132,6 +132,7 @@ func (s *Server) ensureStoryDAG() (*storyDAGScheduler, *StoryMergeQueue) {
 	}
 	if s.mergeQueue == nil {
 		s.mergeQueue = NewStoryMergeQueue(MergeQueueDeps{
+			DependencyLog:    s.Log,
 			Worktree:         gitwt.NewManager(defaultGitWTBaseDir()),
 			SCM:              defaultStorySCMClient{},
 			ResolveRepo:      s.resolveUnitGitTarget,

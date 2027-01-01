@@ -76,6 +76,7 @@ func reworkProtectedFilesForStack(stack string) map[string]bool {
 	switch stack {
 	case unitStackJavaVue:
 		protected["backend/pom.xml"] = true
+		protected["frontend/package.json"] = true
 		protected["frontend/index.html"] = true
 		protected[javaSchemaMigrationRunnerPath] = true
 	case unitStackTypeScript:
@@ -87,8 +88,26 @@ func reworkProtectedFilesForStack(stack string) map[string]bool {
 	return protected
 }
 
+func depManifest(stack, p string) bool {
+	return stack == unitStackJavaVue && (p == "backend/pom.xml" || p == "frontend/package.json")
+}
+
+// 清单在当前副本上只允许追加，校验后仍走统一写入口，保留人工块、大小与迁移保护。
+func reworkPutWithDeps(stack string, allow domain.DepAllowed, files map[string]string, p, next string) error {
+	if depManifest(stack, p) {
+		validate := domain.ValidatePackageJSONWhitelistDiff
+		if p == "backend/pom.xml" {
+			validate = domain.ValidatePomWhitelistDiff
+		}
+		if err := validate(files[p], next, allow); err != nil {
+			return err
+		}
+	}
+	return reworkPut(files, p, next)
+}
+
 func reworkProtectedFile(stack string, protected map[string]bool, base map[string]string, path string) bool {
-	if path == migrationLock {
+	if path == migrationLock || depManifest(stack, path) {
 		return true
 	}
 	if _, exists := base[path]; !exists {
@@ -331,8 +350,12 @@ func reworkParseDualPatches(raw string) (reworkPatchSet, error) {
 //   - 全文件覆写复用受保护文件校验及大文件防缩水护栏；
 //   - 仅支持在多版本迁移执行器上追加 V00N__*.sql，历史脚本和执行器保留；
 //   - 任意校验失败时返回错误，调用方保持原工作副本不受污染。
-func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]string, patchSet reworkPatchSet) (candidate map[string]string, applied []string, err error) {
+func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]string, patchSet reworkPatchSet, policy ...domain.DepAllowed) (candidate map[string]string, applied []string, err error) {
 	protected := reworkProtectedFilesForStack(stack)
+	var allow domain.DepAllowed
+	if len(policy) > 0 {
+		allow = policy[0]
+	}
 
 	candidate = make(map[string]string, len(workingFiles)+len(patchSet.Files))
 	maps.Copy(candidate, workingFiles)
@@ -340,7 +363,7 @@ func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]str
 
 	// 1) 首选应用 ===PATCH: path=== 局部替换块。
 	for _, p := range slices.Sorted(maps.Keys(patchSet.Patches)) {
-		if reworkProtectedFile(stack, protected, baseFiles, p) {
+		if reworkProtectedFile(stack, protected, baseFiles, p) && !(allow != nil && depManifest(stack, p)) {
 			continue
 		}
 		if javaLegacyMigrationBlocks(stack, baseFiles, p) {
@@ -375,7 +398,7 @@ func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]str
 			}
 			cur = strings.Replace(cur, search, replace, 1)
 		}
-		if e := reworkPut(candidate, p, cur); e != nil {
+		if e := reworkPutWithDeps(stack, allow, candidate, p, cur); e != nil {
 			return nil, nil, e
 		}
 		appliedSet[p] = true
@@ -384,7 +407,7 @@ func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]str
 	// 2) 兼容应用 ===FILE: path=== 全文件（施加受保护文件校验与大文件防缩水护栏）。
 	for _, p := range sortedPatchPaths(patchSet.Files) {
 		content := patchSet.Files[p]
-		if reworkProtectedFile(stack, protected, baseFiles, p) {
+		if reworkProtectedFile(stack, protected, baseFiles, p) && !(allow != nil && depManifest(stack, p)) {
 			continue
 		}
 		if javaLegacyMigrationBlocks(stack, baseFiles, p) {
@@ -400,7 +423,7 @@ func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]str
 				return nil, nil, guardErr
 			}
 		}
-		if e := reworkPut(candidate, p, content); e != nil {
+		if e := reworkPutWithDeps(stack, allow, candidate, p, content); e != nil {
 			return nil, nil, e
 		}
 		appliedSet[p] = true
@@ -562,7 +585,7 @@ func (s *Server) reworkRunFallbackPatchLoopWithRuntime(
 			continue
 		}
 
-		candidate, _, err := reworkApplyPatchBlocks(stack, baseFiles, lastBestFiles, patchSet)
+		candidate, _, err := reworkApplyPatchBlocks(stack, baseFiles, lastBestFiles, patchSet, s.depAllowed(ctx, stack))
 		if err != nil {
 			res.LastTestErr = fmt.Sprintf("应用代码补丁被拦截（已保持上一次最佳代码副本未受污染）：%v", err)
 			continue
