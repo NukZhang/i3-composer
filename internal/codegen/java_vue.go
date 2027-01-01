@@ -2246,6 +2246,7 @@ if (el) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" href="data:," />
   <title>%s · Vue 3 + Java Spring Boot 3</title>
 </head>
 <body>

@@ -228,3 +228,34 @@ func TestCodegenGateKeepsWarnItemsUnblocked(t *testing.T) {
 		t.Fatalf("应给出 DEPENDENCY_REGISTRY_UNKNOWN：%+v", issues)
 	}
 }
+
+func TestContractRefCloneDeepCopiesAllFields(t *testing.T) {
+	var nilRef *ContractRef
+	if nilRef.Clone() != nil {
+		t.Fatal("nil ContractRef.Clone() 应返回 nil")
+	}
+	orig := &ContractRef{
+		T:       AD,
+		V:       "1.0.4",
+		Unit:    "pbc-demo",
+		By:      "PA",
+		At:      "01-01 07:31",
+		GrantID: "ADG-pbc-demo-2",
+		Digest:  "sha256:ff551398",
+		Scope:   []string{"api", "event"},
+		Legacy:  true,
+	}
+	cp := orig.Clone()
+	if cp == orig {
+		t.Fatal("Clone 应返回新指针")
+	}
+	if cp.T != orig.T || cp.V != orig.V || cp.Unit != orig.Unit || cp.By != orig.By || cp.At != orig.At ||
+		cp.GrantID != orig.GrantID || cp.Digest != orig.Digest || cp.Legacy != orig.Legacy ||
+		len(cp.Scope) != 2 || cp.Scope[0] != "api" || cp.Scope[1] != "event" {
+		t.Fatalf("Clone 字段不一致：got=%+v want=%+v", cp, orig)
+	}
+	cp.Scope[0] = "mutated"
+	if orig.Scope[0] != "api" {
+		t.Fatalf("修改克隆 Scope 不应影响原对象：%v", orig.Scope)
+	}
+}

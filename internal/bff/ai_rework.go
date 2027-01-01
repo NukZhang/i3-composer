@@ -1671,16 +1671,24 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 			return
 		}
 		latestFn := func(t domain.Artifact) string { return domain.Latest(ledger.view.Versions, t) }
+		// 继承前版代码草稿的契约追溯引用（含 AD 版本、授权 GrantID 与摘要等元信息），
+		// 避免基于已授权 ADContract 生成的代码经自动整改后误标为「契约未使用」；
+		// 前版已存在但本身未绑定契约（code.Contract == nil）时保持 nil，不伪造契约引用。
+		inheritedContract := code.Contract.Clone()
+		if inheritedContract == nil && managedJava && len(baseFiles) == 0 {
+			inheritedContract = domain.ContractRefWithAuthorization(storyInput.Unit.ID, storyInput.ADContract, storyInput.ADVersion, storyInput.ADAuthorization)
+		}
 		codeVer := domain.Version{
-			T:      domain.Code,
-			V:      nextV,
-			At:     time.Now().Format("01-02 15:04"),
-			By:     "x-fe",
-			Source: domain.SourceAIRework,
-			DF:     domain.DeriveRefs(domain.Code, latestFn),
-			St:     domain.StDraft,
-			Note:   fmt.Sprintf("AI 研发第 %d 轮按 %s 评审意见自动整改（%d 个文件）", round, itemID, len(changedPaths)),
-			Files:  acceptedFiles,
+			T:        domain.Code,
+			V:        nextV,
+			At:       time.Now().Format("01-02 15:04"),
+			By:       "x-fe",
+			Source:   domain.SourceAIRework,
+			DF:       domain.DeriveRefs(domain.Code, latestFn),
+			St:       domain.StDraft,
+			Note:     fmt.Sprintf("AI 研发第 %d 轮按 %s 评审意见自动整改（%d 个文件）", round, itemID, len(changedPaths)),
+			Files:    acceptedFiles,
+			Contract: inheritedContract,
 		}
 		draftActor := "ai:" + patchModel
 		if managedJava {

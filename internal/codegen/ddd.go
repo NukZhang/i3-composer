@@ -624,6 +624,7 @@ func dddPreviewHTML(shape DDDShape) string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
 <title>` + stdhtml.EscapeString(title) + ` · 业务预览</title>
 <style>
 body{margin:0;padding:24px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0f172a;color:#e2e8f0}
@@ -784,6 +785,9 @@ func TestPreviewRootServesHTML(t *testing.T) {
 	}
 	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
 		t.Fatalf("预览首页应返回 text/html，实际 %q", ct)
+	}
+	if !strings.Contains(rec.Body.String(), ` + "`<link rel=\"icon\" href=\"data:,\">`" + `) {
+		t.Fatalf("预览首页应内联空 data favicon 避免浏览器请求 /favicon.ico 404")
 	}
 }
 `)
