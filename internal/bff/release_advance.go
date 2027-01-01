@@ -43,12 +43,18 @@ func (s *Server) advance(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if in.From == "" {
 		return fmt.Errorf("%w：缺少来源批次 from", errBadRequest)
 	}
-	if !validReleaseEnv(in.To) {
-		return fmt.Errorf("%w：目标环境只能是 %s", errBadRequest, strings.Join(ReleaseEnvs, " / "))
+	targets, err := s.resolveProjectReleaseEnvs(r.Context(), proj)
+	if err != nil {
+		return err
+	}
+	cfg, enabled := targets.lookup(in.To)
+	r = withReleaseTarget(r, cfg)
+	if !enabled {
+		return fmt.Errorf("%w：目标环境只能是 %s", errBadRequest, strings.Join(targets.names, " / "))
 	}
 	// 高风险动作单独授权门禁（Gitee #IL2RJ6）：晋级到生产同样需要生产发布单独授权，
 	// 未授权时 403 且不落任何账本事实，防止通过晋级绕过生产授权。
-	if in.To == "生产" {
+	if cfg.Production() {
 		if err := s.requireProdRelease(r.Context(), c, proj); err != nil {
 			return err
 		}
@@ -75,8 +81,8 @@ func (s *Server) advance(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if src.Status != "active" {
 		return fmt.Errorf("%w：批次 %s 当前状态是 %s，只有 active 的批次能晋级", errBadRequest, src.ID, releaseStatusText(src.Status))
 	}
-	if rank, ok := releaseEnvRank(in.To); ok {
-		if srcRank, sok := releaseEnvRank(src.Env); sok && rank <= srcRank {
+	if rank, ok := targets.rank(in.To); ok {
+		if srcRank, sok := targets.rank(src.Env); sok && rank <= srcRank {
 			// 晋级只能往上报：往低环境搬属于「回退」，那件事该用发布或回滚，账本上才好区分。
 			return fmt.Errorf("%w：只能晋级到更高级的环境（%s 在 %s 之前）", errBadRequest, in.To, src.Env)
 		}
@@ -113,7 +119,7 @@ func (s *Server) advance(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 
 	// 闸门与 release 同一判据：晋级到预发/生产要过 Git 评审；评审证据缺了就不发。
-	requireGitReview := in.To == "生产" || in.To == "预发" || s.strictTestReleases
+	requireGitReview := cfg.Production() || cfg.Tier == "staging" || in.To == "预发" || s.strictTestReleases
 	if requireGitReview {
 		uv, err := s.loadUnits(r.Context())
 		if err != nil {
@@ -164,20 +170,34 @@ func (s *Server) advance(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 
 	mode := jointMode(in.To, in.DeployMode)
-	if mode == "" && src.Remote.Joint() {
+	if cfg.ID != "" {
+		mode = cfg.DeployMode
+	} else if mode == "" && src.Remote.Joint() {
 		mode = src.Remote.DeployMode
 	}
 	if mode == "helm" || mode == "compose" {
 		if !src.Remote.Joint() || len(locked) != len(src.Units) {
 			return fmt.Errorf("%w：联合晋级需要完整锁定镜像批次", errBadRequest)
 		}
+		// 保留本轮重验的目标环境 Git 证据，不能被来源批次的旧评审覆盖。
+		reviewed := map[string]*store.ReleaseGitReview{}
+		for _, u := range locked {
+			reviewed[u.ID] = u.GitReview
+		}
 		locked, _ = lockFromBatch(*src, nil)
+		for i := range locked {
+			locked[i].GitReview = reviewed[locked[i].ID]
+		}
 		return s.executeJoint(w, r, store.ReleaseBatch{Proj: proj, Env: in.To, Mode: "full", By: string(c.Role), Units: locked, SourceBatch: src.ID}, mode, byID)
 	}
-	if mode != "" {
+	if mode != "" && !(cfg.ID != "" && (mode == "local" || mode == "ssh")) {
 		return fmt.Errorf("%w：未知晋级部署模式", errBadRequest)
 	}
-	if t := s.sshTarget(in.To); t != nil && t.includes(in.To, locked) {
+	t, err := s.projectSSH(r.Context(), in.To, false)
+	if err != nil {
+		return err
+	}
+	if t != nil && t.includes(in.To, locked) {
 		view, err := s.executeSSHSITRelease(r, c, proj, in.To, "full", locked, builtBy, byID, src.ID)
 		if err != nil {
 			return err
@@ -185,7 +205,10 @@ func (s *Server) advance(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		writeJSON(w, http.StatusCreated, view)
 		return nil
 	}
-	if s.gitLabSIT.includes(in.To, locked) {
+	if cfg.DeployMode == "ssh" {
+		return errBadRequest
+	}
+	if cfg.ID == "" && s.gitLabSIT.includes(in.To, locked) {
 		// GitLab 链路只做 SIT（它本来就是 GitLab 的 SIT 流水线）。这里要说清是「这条链路不支持」，
 		// 而不是让人以为是自己把 UAT 配错了。
 		return fmt.Errorf("%w：环境 %s 没有可用的远端目标——GitLab 发布链路只支持 SIT；要用本机进程部署，请在环境变量里配好 I3_SSH_%s_*", errBadRequest, in.To, envVarSegment(in.To))

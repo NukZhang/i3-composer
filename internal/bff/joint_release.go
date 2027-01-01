@@ -17,6 +17,7 @@ import (
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/deployer"
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -28,21 +29,50 @@ func jointSetting(env, key, fallback string) string {
 }
 func jointMode(env, requested string) string { return jointSetting(env, "MODE", requested) }
 
-func (s *Server) jointTools(b store.ReleaseBatch) (deployer.JointDeployer, deployer.MigrationPreflightRunner) {
+func (s *Server) jointTools(ctx context.Context, b store.ReleaseBatch, dir string) (deployer.JointDeployer, deployer.MigrationPreflightRunner, error) {
 	runner := s.jointRunner
 	if runner == nil {
 		runner = deployer.CLI{}
+		if cfg := releaseTarget(ctx); cfg.ID != "" {
+			x, err := s.targetCredentials(ctx, cfg)
+			if err != nil {
+				return nil, deployer.MigrationPreflightRunner{}, err
+			}
+			runner, err = targetCLI(cfg, x, dir)
+			if err != nil {
+				return nil, deployer.MigrationPreflightRunner{}, err
+			}
+		}
 	}
 	m := deployer.MigrationPreflightRunner{Runner: runner, Volume: jointSetting(b.Env, "SNAPSHOTS", "")}
 	if b.Remote.DeployMode == "helm" {
-		return deployer.HelmJointDeployer{Runner: runner}, m
+		return deployer.HelmJointDeployer{Runner: runner}, m, nil
 	}
-	return deployer.ComposeJointDeployer{Runner: runner}, m
+	return deployer.ComposeJointDeployer{Runner: runner}, m, nil
 }
 
-func jointSpec(b store.ReleaseBatch, dir string) (deployer.JointDeploySpec, error) {
+func jointSpec(cfg store.ReleaseEnvConfig, b store.ReleaseBatch, dir string) (deployer.JointDeploySpec, error) {
 	get := func(k, v string) string { return jointSetting(b.Env, k, v) }
 	env := strings.ToLower(envVarSegment(b.Env))
+	if cfg.ID != "" {
+		if cfg.DeployMode != b.Remote.DeployMode || cfg.ID != b.Remote.EnvID {
+			return deployer.JointDeploySpec{}, errBadRequest
+		}
+		env = cfg.ID
+		bindings := map[string]string{"NAMESPACE": cfg.Namespace}
+		for k, key := range map[string]string{"POSTGRES_HOST": "postgresHost", "MYSQL_HOST": "mysqlHost", "REDIS_ADDR": "redisAddr", "NETWORK": "network", "PUBSUB": "daprPubSubName", "EMQX": "emqxBroker", "TIMESCALE": "timescaleHost", "MINIO": "minioEndpoint"} {
+			bindings[k] = cfg.MiddlewareBindings[key]
+		}
+		get = func(k, v string) string {
+			if x := bindings[k]; x != "" {
+				return x
+			}
+			if k == "ROOT" || k == "COMPONENTS" {
+				return jointSetting(b.Env, k, v)
+			}
+			return v
+		}
+	}
 	name := "ginloop-" + b.Proj + "-" + env
 	root := get("ROOT", ".")
 	components, e := filepath.Abs(get("COMPONENTS", filepath.Join(root, "deploy/compose-joint/components")))
@@ -72,8 +102,11 @@ func jointSpec(b store.ReleaseBatch, dir string) (deployer.JointDeploySpec, erro
 }
 
 // 目标只记摘要，环境或数据库绑定变化后禁止向另一套库恢复快照。
-func jointBinding(spec deployer.JointDeploySpec) string {
+func jointBinding(cfg store.ReleaseEnvConfig, spec deployer.JointDeploySpec) string {
 	values := []string{spec.Namespace}
+	if cfg.ID != "" {
+		values = append(values, cfg.ID, cfg.Endpoint)
+	}
 	for _, u := range spec.Units {
 		values = append(values, u.ID, u.Env["PBC_JDBC_URL"])
 	}
@@ -118,19 +151,19 @@ func jointFiles(files map[string]string, payload []byte) (map[string]string, err
 	return merged, nil
 }
 
-func jointTarget(view *store.ReleasesView, b store.ReleaseBatch, dir, status string) (*deployer.JointRollbackSpec, error) {
+func jointTarget(cfg store.ReleaseEnvConfig, view *store.ReleasesView, b store.ReleaseBatch, dir, status string) (*deployer.JointRollbackSpec, error) {
 	for _, prev := range view.Batches {
 		if prev.Proj != b.Proj || prev.Env != b.Env || prev.ID != b.Remote.PreviousBatch || prev.Status != status || !prev.Remote.Joint() || prev.Remote.DeployMode != b.Remote.DeployMode {
 			continue
 		}
-		target, e := jointSpec(prev, filepath.Join(dir, "prior"))
+		target, e := jointSpec(cfg, prev, filepath.Join(dir, "prior"))
 		if e != nil {
 			return nil, e
 		}
 		if prev.Remote.DeployMode == "helm" && (prev.Remote.HelmRelease != target.Name || prev.Remote.HelmRevision <= 0) || prev.Remote.DeployMode == "compose" && prev.Remote.ComposeProject != target.Name {
 			return nil, errors.New("回滚目标身份不匹配")
 		}
-		if prev.Remote.MigrationReceipt == nil || prev.Remote.MigrationReceipt.BindingDigest != jointBinding(target) {
+		if prev.Remote.MigrationReceipt == nil || prev.Remote.MigrationReceipt.BindingDigest != jointBinding(cfg, target) {
 			return nil, errors.New("目标环境绑定已变化")
 		}
 		if prev.Remote.DeployMode == "compose" {
@@ -157,7 +190,12 @@ func (s *Server) executeJoint(w http.ResponseWriter, r *http.Request, b store.Re
 	b.At = stampNow()
 	b.Status = "pending"
 	b.Remote = imageRemote(b.Env, mode, b.Units)
-	spec, e := jointSpec(b, dir)
+	cfg := releaseTarget(ctx)
+	if cfg.ID != "" {
+		b.Remote.EnvID = cfg.ID
+	}
+	manifests := map[string]domain.CapabilityManifest{}
+	spec, e := jointSpec(releaseTarget(ctx), b, dir)
 	if e != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, e)
 	}
@@ -174,8 +212,9 @@ func (s *Server) executeJoint(w http.ResponseWriter, r *http.Request, b store.Re
 		if !ok || commit.Digest != u.Digest {
 			return fmt.Errorf("%w：无法核对锁定提交", errBadRequest)
 		}
+		var payload []byte
 		if s.Pipe != nil && s.Pipe.Store != nil {
-			payload, e := s.Pipe.Store.Get(u.Digest)
+			payload, e = s.Pipe.Store.Get(u.Digest)
 			if e != nil {
 				return fmt.Errorf("%w：无法读取锁定制品", errBadRequest)
 			}
@@ -184,13 +223,23 @@ func (s *Server) executeJoint(w http.ResponseWriter, r *http.Request, b store.Re
 				return e
 			}
 		}
+		if cfg.Gateway.Provider != "" {
+			if m, _ := releaseManifest(v, u, payload); m != nil {
+				manifests[u.ID] = *m
+			} else if u.ManifestDigest != "" {
+				return errBadRequest
+			}
+		}
 		spec.Units[i].Files = files
+	}
+	d, m, e := s.jointTools(ctx, b, dir)
+	if e != nil {
+		return e
 	}
 	if e = s.recordReleaseBatch(ctx, &b); e != nil {
 		return e
 	}
 	spec.Batch = b.ID
-	d, m := s.jointTools(b)
 	update := store.RemoteReleaseUpdate{ID: b.ID, Proj: b.Proj}
 	appendFact := func(kind string) error {
 		c, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
@@ -225,7 +274,7 @@ func (s *Server) executeJoint(w http.ResponseWriter, r *http.Request, b store.Re
 		if e != nil {
 			return fail(e)
 		}
-		spec.Previous, e = jointTarget(view, b, dir, "active")
+		spec.Previous, e = jointTarget(releaseTarget(ctx), view, b, dir, "active")
 		if e != nil {
 			return fail(e)
 		}
@@ -237,7 +286,7 @@ func (s *Server) executeJoint(w http.ResponseWriter, r *http.Request, b store.Re
 	if e != nil {
 		return fail(e)
 	}
-	update.MigrationReceipt = &store.ReleaseMigrationReceipt{BindingDigest: jointBinding(spec), Checked: ev.Checked, RequiresSnapshotRestore: len(ev.Destructive) > 0, DestructiveUnits: ev.Destructive}
+	update.MigrationReceipt = &store.ReleaseMigrationReceipt{BindingDigest: jointBinding(cfg, spec), Checked: ev.Checked, RequiresSnapshotRestore: len(ev.Destructive) > 0, DestructiveUnits: ev.Destructive}
 	if e = appendFact(store.FactReleaseMigrationChecked); e != nil {
 		return fail(e)
 	}
@@ -262,12 +311,31 @@ func (s *Server) executeJoint(w http.ResponseWriter, r *http.Request, b store.Re
 			}
 		}
 	}
+
 	view, e := s.loadReleases(context.WithoutCancel(ctx))
 	if e != nil {
 		return e
 	}
 	for _, current := range view.Batches {
 		if current.Proj == b.Proj && current.ID == b.ID {
+			if cfg.Gateway.Provider != "" {
+				if current.Status != "active" {
+					return errGatewaySync
+				}
+				if e = s.syncGateway(ctx, cfg, current, manifests); e != nil {
+					return e
+				}
+				synced, err := s.loadReleases(context.WithoutCancel(ctx))
+				if err != nil {
+					return err
+				}
+				for _, item := range synced.Batches {
+					if item.Proj == b.Proj && item.ID == b.ID {
+						current = item
+						break
+					}
+				}
+			}
 			writeJSON(w, http.StatusCreated, s.releaseBatchView(r, current, byID))
 			return nil
 		}
@@ -297,11 +365,14 @@ func (s *Server) rollbackJoint(w http.ResponseWriter, r *http.Request, actor str
 		return e
 	}
 	defer os.RemoveAll(dir)
-	target, e := jointTarget(view, b, dir, "superseded")
+	target, e := jointTarget(releaseTarget(ctx), view, b, dir, "superseded")
 	if e != nil {
 		return e
 	}
-	d, m := s.jointTools(b)
+	d, m, e := s.jointTools(ctx, b, dir)
+	if e != nil {
+		return e
+	}
 	receipt := b.Remote.MigrationReceipt
 	if restore && receipt == nil {
 		return fmt.Errorf("%w：缺少迁移证据", errBadRequest)
@@ -326,11 +397,11 @@ func (s *Server) rollbackJoint(w http.ResponseWriter, r *http.Request, actor str
 			writeJSON(w, http.StatusConflict, map[string]any{"restoreRequired": true, "snapshotRefs": required, "snapshotRef": ref})
 			return nil
 		}
-		current, e := jointSpec(b, dir)
+		current, e := jointSpec(releaseTarget(ctx), b, dir)
 		if e != nil {
 			return e
 		}
-		if receipt.BindingDigest != jointBinding(current) {
+		if receipt.BindingDigest != jointBinding(releaseTarget(ctx), current) {
 			return errors.New("数据库绑定已变化，禁止恢复")
 		}
 		if e = m.Restore(ctx, current, refs); e != nil {

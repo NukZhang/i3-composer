@@ -27,11 +27,20 @@ func (s *Server) releasePreflight(w http.ResponseWriter, r *http.Request, c reqC
 		Env   string
 		Units []struct{ UnitID, Tag string }
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&in) != nil || !validReleaseEnv(in.Env) || len(in.Units) == 0 {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&in) != nil || len(in.Units) == 0 {
 		return fmt.Errorf("%w：请提供目标环境与候选 tag", errBadRequest)
 	}
 	proj := r.PathValue("id")
-	if in.Env == "生产" {
+	targets, err := s.resolveProjectReleaseEnvs(r.Context(), proj)
+	if err != nil {
+		return err
+	}
+	cfg, ok := targets.lookup(in.Env)
+	if !ok {
+		return errBadRequest
+	}
+	r = withReleaseTarget(r, cfg)
+	if cfg.Production() {
 		if err := s.requireProdRelease(r.Context(), c, proj); err != nil {
 			return err
 		}
@@ -218,6 +227,17 @@ func (s *Server) evaluateRelease(r *http.Request, proj, env string, units []stor
 func (s *Server) registryBuilder(ctx context.Context) (pipeline.OCIBuilder, error) {
 	if s.ociBuilder != nil {
 		return s.ociBuilder, nil
+	}
+	if e := releaseTarget(ctx); e.ID != "" {
+		x, err := s.targetCredentials(ctx, e)
+		if err != nil {
+			return nil, err
+		}
+		repo := strings.TrimSuffix(strings.TrimPrefix(e.Registry.URL, "https://"), "/")
+		if e.Registry.Namespace != "" {
+			repo += "/" + e.Registry.Namespace
+		}
+		return pipeline.NewOCIBuilder(repo, x.RegistryAuth.Username, x.RegistryAuth.Token)
 	}
 	repo := os.Getenv("I3_OCI_REPOSITORY")
 	id := os.Getenv("I3_OCI_CREDENTIAL_ID")

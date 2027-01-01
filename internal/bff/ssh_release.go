@@ -454,7 +454,14 @@ func (t *sshSITTarget) matchesURL(batch store.ReleaseBatch, id string) bool {
 }
 
 func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode string, locked []store.ReleaseUnit, builtBy map[string]string, byID map[string]store.Unit, sourceBatch string) (releaseBatchView, error) {
-	t := s.sshTarget(env)
+	if releaseTarget(r.Context()).ID != "" {
+		s.dynamicSSHMu.Lock()
+		defer s.dynamicSSHMu.Unlock()
+	}
+	t, configErr := s.projectSSH(r.Context(), env, true)
+	if configErr != nil {
+		return releaseBatchView{}, configErr
+	}
 	if t == nil {
 		// 调用方已经按「有没有这个环境的远端目标」选过通道；走到这里是装配错了，
 		// 不能悄悄退回本机进程——那会让「发到远端」变成「发到本机」。
@@ -674,7 +681,14 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 }
 
 func (s *Server) executeSSHSITRollback(r *http.Request, c reqCtx, proj string, target store.ReleaseBatch, note string, byID map[string]store.Unit) (any, error) {
-	t := s.sshTarget(target.Env)
+	if releaseTarget(r.Context()).ID != "" {
+		s.dynamicSSHMu.Lock()
+		defer s.dynamicSSHMu.Unlock()
+	}
+	t, configErr := s.projectSSH(r.Context(), target.Env, true)
+	if configErr != nil {
+		return nil, configErr
+	}
 	if len(target.Units) > 1 {
 		return nil, fmt.Errorf("%w：尚未接入多单元整批回滚", errBadRequest)
 	}
@@ -865,4 +879,51 @@ func sshSITHealthy(ctx context.Context, origin, unit, commit string) bool {
 	return resp.StatusCode == http.StatusOK &&
 		json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&health) == nil &&
 		health.OK && health.Unit == unit && (health.Commit == "" || health.Commit == commit)
+}
+
+// 动态目标按本次项目快照构造，私钥和主机公钥只在初始化客户端期间落临时文件。
+func (s *Server) projectSSH(ctx context.Context, env string, connect bool) (*sshSITTarget, error) {
+	e := releaseTarget(ctx)
+	if e.ID == "" {
+		return s.sshTarget(env), nil
+	}
+	if e.DeployMode != "ssh" {
+		return nil, nil
+	}
+	origin := e.PublicDomain
+	if origin == "" {
+		origin = e.InternalBaseURL
+	}
+	if origin == "" || e.Endpoint == "" {
+		return nil, errBadRequest
+	}
+	t := &sshSITTarget{env: env, allUnits: true, pathRouting: true, publicURL: strings.TrimRight(origin, "/"), probeURL: strings.TrimRight(e.InternalBaseURL, "/"), DaprEnabled: true}
+	if t.probeURL == "" {
+		t.probeURL = t.publicURL
+	}
+	if !connect {
+		return t, nil
+	}
+	x, err := s.targetCredentials(ctx, e)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "release-ssh-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	key, hosts, err := sshFiles(dir, x)
+	if err != nil {
+		return nil, err
+	}
+	u, err := url.Parse(sshURI(e))
+	if err != nil {
+		return nil, errBadRequest
+	}
+	t.client, err = deployer.NewSSHSITClient(deployer.SSHSITConfig{Host: u.Host, User: u.User.Username(), KeyFile: key, KnownHostsFile: hosts, PublicURL: t.publicURL})
+	if err != nil {
+		return nil, errTargetSecret
+	}
+	return t, nil
 }

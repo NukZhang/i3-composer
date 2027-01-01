@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -43,6 +45,9 @@ const ProviderConnector = "connector"
 
 // ProviderMiddleware 仅用于环境连接，不参与 Git 提供方解析。
 const ProviderMiddleware = "middleware"
+
+// 发布凭据仅供目标适配器读取，不能作为 Git Provider 使用。
+const ProviderReleaseTarget = "release-target"
 
 // 监控凭据同样不参与 Git 提供方校验。
 const ProviderObservability = "observability"
@@ -124,6 +129,18 @@ func (s *Store) Save(ctx context.Context, id, provider, baseURL, token string) e
 	}
 	_, err = s.Client.SetState(ctx, s.StateStore, key, rec, etag)
 	return err
+}
+
+// SaveReleaseTarget 将多字段凭据整体加密。专用入口只允许 release-target，
+// 不扩大 Git 仓库或 Webhook 的提供方白名单。带密钥的短指纹不暴露原文首尾。
+func (s *Store) SaveReleaseTarget(ctx context.Context, id string, data []byte) (string, error) {
+	if err := s.Save(ctx, id, ProviderReleaseTarget, "", string(data)); err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, s.Key)
+	mac.Write([]byte(ProviderReleaseTarget + "\x00"))
+	mac.Write(data)
+	return "****" + hex.EncodeToString(mac.Sum(nil)[:6]), nil
 }
 
 // StageGitee 只写新修订的密文。账本 CAS 成功后，读者才会选择该修订。

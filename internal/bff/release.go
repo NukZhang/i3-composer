@@ -316,7 +316,11 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		return err
 	}
 	// 空项目也返回数组，调用方可以直接遍历编排集合。
-	out := orchView{Proj: proj, Units: []orchUnit{}, Batches: []releaseBatchView{}, Envs: ReleaseEnvs}
+	targets, err := s.resolveProjectReleaseEnvs(r.Context(), proj)
+	if err != nil {
+		return err
+	}
+	out := orchView{Proj: proj, Units: []orchUnit{}, Batches: []releaseBatchView{}, Envs: targets.names}
 	byID := map[string]store.Unit{}
 	for _, u := range uv.Units {
 		if u.Proj != proj {
@@ -328,7 +332,11 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			return err
 		}
 		ou := orchUnit{Unit: u}
-		if s.gitLabSIT != nil && s.gitLabSIT.unit == u.ID {
+		if len(targets.Envs) > 0 {
+			if cfg, ok := targets.lookup("SIT"); ok {
+				ou.SITBackend = cfg.DeployMode
+			}
+		} else if s.gitLabSIT != nil && s.gitLabSIT.unit == u.ID {
 			ou.SITBackend = "gitlab"
 		} else if t := s.sshTarget("SIT"); t != nil && u.Kind == "pbc" && t.matchesUnit(u.ID) {
 			// SITBackend 只描述「SIT 这一档走哪个远端」，页面据此提示。别的环境的远端目标
@@ -472,18 +480,18 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
-	envOK := false
-	for _, e := range ReleaseEnvs {
-		if e == in.Env {
-			envOK = true
-		}
+	targets, err := s.resolveProjectReleaseEnvs(r.Context(), proj)
+	if err != nil {
+		return err
 	}
+	cfg, envOK := targets.lookup(in.Env)
 	if !envOK {
-		return fmt.Errorf("%w：环境只能是 SIT / UAT / 预发 / 生产", errBadRequest)
+		return fmt.Errorf("%w：环境只能是 %s", errBadRequest, strings.Join(targets.names, " / "))
 	}
+	r = withReleaseTarget(r, cfg)
 	// 高风险动作单独授权门禁（Gitee #IL2RJ6）：生产发布必须在一切读/写与部署副作用前校验，
 	// 未授权直接返回 403 且严禁产生任何账本事实。
-	if in.Env == "生产" {
+	if cfg.Production() {
 		if err := s.requireProdRelease(r.Context(), c, proj); err != nil {
 			return err
 		}
@@ -565,7 +573,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	// 先把整批锁定清单算出来：任何一个没就绪就整批不发，不落地半批。
 	var locked []store.ReleaseUnit
 	reviewSnapshots := make(map[string]releaseReviewSnapshot)
-	requireGitReview := in.Env == "生产" || in.Env == "预发" || s.strictTestReleases
+	requireGitReview := cfg.Production() || cfg.Tier == "staging" || in.Env == "预发" || s.strictTestReleases
 	builtBy := map[string]string{}
 	for _, id := range in.Units {
 		u, ok := byID[id]
@@ -649,9 +657,19 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	// 远端目标（GitLab SIT / SSH）一次换整份，没有按比例切流量的能力，
 	// 明确拒绝并说明原因——不允许静默降级成全量（#23 的教训）。
 	gitLabTarget := s.gitLabSIT.includes(in.Env, locked)
-	sshTarget := s.sshTarget(in.Env)
+	sshTarget, err := s.projectSSH(r.Context(), in.Env, false)
+	if err != nil {
+		return err
+	}
 	sshMatched := sshTarget != nil && sshTarget.includes(in.Env, locked)
 	in.DeployMode = jointMode(in.Env, in.DeployMode)
+	if cfg.ID != "" {
+		gitLabTarget = false
+		in.DeployMode = cfg.DeployMode
+		if in.DeployMode == "local" {
+			in.DeployMode = ""
+		}
+	}
 	switch in.DeployMode {
 	case "compose", "helm":
 		if canaryPlan != nil {
@@ -974,12 +992,21 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	if b == nil {
 		return fmt.Errorf("%w：批次 %s 不存在", errNotFound, in.ID)
 	}
-	if b.Remote.Joint() {
-		if b.Env == "生产" {
-			if err := s.requireProdRelease(r.Context(), c, proj); err != nil {
-				return err
-			}
+	targets, err := s.resolveProjectReleaseEnvs(r.Context(), proj)
+	if err != nil {
+		return err
+	}
+	cfg, enabled := targets.lookup(b.Env)
+	if !enabled && len(targets.Envs) > 0 {
+		return errBadRequest
+	}
+	r = withReleaseTarget(r, cfg)
+	if cfg.Production() || b.Env == "生产" {
+		if err := s.requireProdRelease(r.Context(), c, proj); err != nil {
+			return err
 		}
+	}
+	if b.Remote.Joint() {
 		return s.rollbackJoint(w, r, string(c.Role), *b, in.RestoreSnapshot, in.SnapshotRefs, in.SnapshotRef)
 	}
 	if b.Remote != nil {

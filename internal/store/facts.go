@@ -223,6 +223,9 @@ const (
 	// 批次是发布的单位：一个批次锁多个 tag 与 digest，只能整批回滚。
 	FactReleaseMigrationChecked = "release.batch.migration_checked"
 	FactReleaseSnapshotCreated  = "release.batch.snapshot_created"
+	FactReleaseEnvSaved         = "project.release_env.saved"
+	FactReleaseEnvDisabled      = "project.release_env.disabled"
+	FactReleaseGatewaySynced    = "release.batch.gateway_synced"
 	FactReleaseBatch            = "release.batch.created"
 	FactReleaseRollback         = "release.batch.rolledback"
 	// v3.3：批次的中间态与失败态（#41）。账本只追加：部署成功的事实已经落下之后

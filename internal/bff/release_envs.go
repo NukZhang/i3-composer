@@ -18,16 +18,18 @@ import (
 
 // releaseEnvUnitView 是一个环境里正在跑（或最近一批要跑）的单元。
 type releaseEnvUnitView struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Tag           string `json:"tag"`
-	Digest        string `json:"digest"`
-	Commit        string `json:"commit"`
-	URL           string `json:"url,omitempty"`
-	Binary        bool   `json:"binary"`
-	LedgerStatus  string `json:"ledgerStatus,omitempty"`
-	RuntimeStatus string `json:"runtimeStatus,omitempty"`
-	Reason        string `json:"reason,omitempty"`
+	PublicPreviewURL   string `json:"publicPreviewUrl,omitempty"`
+	InternalPreviewURL string `json:"internalPreviewUrl,omitempty"`
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Tag                string `json:"tag"`
+	Digest             string `json:"digest"`
+	Commit             string `json:"commit"`
+	URL                string `json:"url,omitempty"`
+	Binary             bool   `json:"binary"`
+	LedgerStatus       string `json:"ledgerStatus,omitempty"`
+	RuntimeStatus      string `json:"runtimeStatus,omitempty"`
+	Reason             string `json:"reason,omitempty"`
 }
 
 // releaseEnvRow 是一个环境一行。
@@ -105,19 +107,31 @@ func (s *Server) releaseEnvs(w http.ResponseWriter, r *http.Request, c reqCtx) e
 		}
 	}
 
-	out := releaseEnvsView{Proj: proj, Envs: make([]releaseEnvRow, 0, len(ReleaseEnvs)), Diff: []domain.ReleaseEnvDiff{}}
-	tags := make([]domain.ReleaseEnvTag, 0, len(ReleaseEnvs))
+	targets, err := s.resolveProjectReleaseEnvs(r.Context(), proj)
+	if err != nil {
+		return err
+	}
+	out := releaseEnvsView{Proj: proj, Envs: make([]releaseEnvRow, 0, len(targets.names)), Diff: []domain.ReleaseEnvDiff{}}
+	tags := make([]domain.ReleaseEnvTag, 0, len(targets.names))
 	history := map[string][]string{}
-	for _, env := range ReleaseEnvs {
+	for _, env := range targets.names {
 		b := latest[env]
 		row := releaseEnvRow{Env: env, Units: []releaseEnvUnitView{}, Health: "unknown"}
+		cfg, _ := targets.lookup(env)
+		row.Target = cfg.DeployMode
+		if cfg.ID == "" {
+			var locked []store.ReleaseUnit
+			if b != nil {
+				locked = b.Units
+			}
+			row.Target = s.releaseTarget(env, locked)
+		}
 		if b == nil {
-			row.Target = s.releaseTarget(env, nil)
 			row.Reason = "账本里这个环境没有发布批次"
 			out.Envs = append(out.Envs, row)
 			continue
 		}
-		row.Target = s.releaseTarget(env, b.Units)
+
 		row.BatchID, row.At, row.Status, row.SourceBatch = b.ID, b.At, b.Status, b.SourceBatch
 		if b.Mode == "gray" && b.Canary != nil {
 			st := b.CanaryStatus()
@@ -158,7 +172,7 @@ func (s *Server) releaseEnvs(w http.ResponseWriter, r *http.Request, c reqCtx) e
 		}
 		history[u.ID] = list
 	}
-	out.Diff = domain.DiffReleaseEnvs(tags, history, ReleaseEnvs)
+	out.Diff = domain.DiffReleaseEnvs(tags, history, targets.names)
 	writeJSON(w, http.StatusOK, out)
 	return nil
 }
@@ -192,6 +206,9 @@ func releaseEnvHealthFromView(batch store.ReleaseBatch, view releaseBatchView, h
 	alive, dead, unknown, defined := 0, 0, 0, 0
 	for _, u := range view.Units {
 		switch {
+		case batch.Remote != nil && u.RuntimeStatus == "unknown":
+			unknown++
+			reason = u.RuntimeReason
 		case u.BrowserReason != "" && batch.Remote != nil:
 			dead++
 			if reason == "" {

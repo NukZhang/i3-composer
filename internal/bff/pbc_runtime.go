@@ -71,6 +71,9 @@ func pbcEnvDataBoundary(env string) *pbcDataBoundary {
 }
 
 type pbcAppView struct {
+	PublicPreviewURL   string `json:"publicPreviewUrl,omitempty"`
+	InternalPreviewURL string `json:"internalPreviewUrl,omitempty"`
+
 	URL          string           `json:"url,omitempty"`
 	StartURL     string           `json:"startUrl,omitempty"`
 	Reason       string           `json:"reason,omitempty"`
@@ -100,8 +103,36 @@ func isGenericPBC(unit store.Unit) bool {
 	return unit.Kind == domain.KindPBC.String() && unit.Profile != domain.ProfileMaterialInbound
 }
 
+func gatewayPreview(b store.ReleaseBatch, id string) (string, string, string) {
+	if b.Status != "active" || b.Remote == nil || b.Remote.GatewaySyncedAt == "" {
+		return "", "", ""
+	}
+	pub, internal := b.Remote.UnitPublicURLs[id], b.Remote.UnitInternalURLs[id]
+	link := pub
+	if link == "" {
+		link = internal
+	}
+	return pub, internal, link
+}
 func (s *Server) pbcTestView(r *http.Request, unit store.Unit, view *store.View) pbcAppView {
 	boundary := pbcEnvDataBoundary("test")
+	// 只展示与当前提交和制品完全相同的已发布入口，绝不通过本机代理转发远端请求。
+	if len(view.Commits) > 0 && s.Log != nil {
+		head := view.Commits[0]
+		if releases, err := s.loadReleases(r.Context()); err == nil {
+			for _, b := range releases.Batches {
+				if b.Proj != unit.Proj {
+					continue
+				}
+				pub, internal, link := gatewayPreview(b, unit.ID)
+				if link != "" && slices.ContainsFunc(b.Units, func(u store.ReleaseUnit) bool {
+					return u.ID == unit.ID && u.Commit == head.No && u.Digest == head.Digest
+				}) {
+					return pbcAppView{URL: link, PublicPreviewURL: pub, InternalPreviewURL: internal, DataScope: b.Env, Commit: head.No, Digest: head.Digest}
+				}
+			}
+		}
+	}
 	head, reason := pbcTestBuild(view)
 	if reason != "" {
 		return pbcAppView{

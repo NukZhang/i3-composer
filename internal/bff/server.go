@@ -88,6 +88,8 @@ type Server struct {
 	testRuntimeMu         sync.Mutex
 	prototypeSnapshotMu   sync.Mutex
 	releaseMu             sync.Mutex
+	GatewaySync           GatewaySyncPort
+	dynamicSSHMu          sync.Mutex
 	jointMu               sync.Mutex
 	jointRunner           deployer.CommandRunner
 	sshSITMu              sync.Mutex
@@ -444,6 +446,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/orch/release", s.wrap(s.release))
 	m.HandleFunc("POST /api/projects/{id}/orch/rollback", s.wrap(s.rollback))
 	// 跨环境汇总与晋级（#IL2RJ0）：发布是「构建」链路的最后一环，入口仍在编排页。
+	m.HandleFunc("GET /api/projects/{id}/environments", s.wrap(s.releaseEnvAdmin))
+	m.HandleFunc("POST /api/projects/{id}/environments", s.wrap(s.releaseEnvAdmin))
+	m.HandleFunc("PUT /api/projects/{id}/environments/{envID}", s.wrap(s.releaseEnvAdmin))
+	m.HandleFunc("DELETE /api/projects/{id}/environments/{envID}", s.wrap(s.releaseEnvAdmin))
+	m.HandleFunc("POST /api/projects/{id}/environments/{envID}/credentials", s.wrap(s.releaseEnvAdmin))
+	m.HandleFunc("POST /api/projects/{id}/environments/{envID}/test", s.wrap(s.releaseEnvAdmin))
 	m.HandleFunc("GET /api/projects/{id}/release-envs", s.wrap(s.releaseEnvs))
 	m.HandleFunc("POST /api/projects/{id}/orch/advance", s.wrap(s.advance))
 	// 运营入口（Gitee #IL2RJ6）：发布概况、PPC 单元视图、成员与角色、权限矩阵、高风险生产发布单独授权与配置变更审计。

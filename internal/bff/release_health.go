@@ -15,6 +15,9 @@ import (
 )
 
 type releaseUnitView struct {
+	PublicPreviewURL   string `json:"publicPreviewUrl,omitempty"`
+	InternalPreviewURL string `json:"internalPreviewUrl,omitempty"`
+
 	store.ReleaseUnit
 	HealthURL     string `json:"healthUrl,omitempty"`
 	BrowserURL    string `json:"browserUrl,omitempty"`
@@ -129,10 +132,22 @@ func (s *Server) releaseBatchView(r *http.Request, batch store.ReleaseBatch, uni
 			if batch.Status == "pending" {
 				entry.RuntimeStatus = "pending"
 			}
+			if pub, internal, link := gatewayPreview(batch, unit.ID); link != "" {
+				entry.PublicPreviewURL, entry.InternalPreviewURL, entry.BrowserURL = pub, internal, link
+				entry.RuntimeStatus = "unknown"
+				entry.RuntimeReason = "网关路由已同步，尚未实时探测业务进程"
+				view.Units = append(view.Units, entry)
+				continue
+			}
 			publicURL := remoteUnitURL(batch, unit.ID)
 			if batch.Remote.Provider == "ssh" {
 				// 远端目标按批次所属环境取：同一个单元的 SIT 与 UAT 是两台服务器（#IL2RJ0）。
-				t := s.sshTarget(batch.Env)
+				var t *sshSITTarget
+				if targets, err := s.resolveProjectReleaseEnvs(r.Context(), batch.Proj); err == nil {
+					if cfg, ok := targets.lookup(batch.Env); ok {
+						t, _ = s.projectSSH(withReleaseTarget(r, cfg).Context(), batch.Env, false)
+					}
+				}
 				if t != nil && t.matchesURL(batch, unit.ID) && batch.Status == "active" && sshSITHealthy(r.Context(), t.probeURLForBatch(batch, unit.ID), unit.ID, unit.Commit) {
 					entry.BrowserURL = publicURL
 					entry.RuntimeStatus = "running"

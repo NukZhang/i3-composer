@@ -62,6 +62,12 @@ type ReleaseMigrationReceipt struct {
 
 // RemoteRelease 保存可恢复的远端 SIT 发布证据（支持 GitLab CI 与直连 SSH 两种通道）。
 type RemoteRelease struct {
+	PublicPreviewURL       string                   `json:"publicPreviewUrl,omitempty"`
+	InternalPreviewURL     string                   `json:"internalPreviewUrl,omitempty"`
+	UnitPublicURLs         map[string]string        `json:"unitPublicUrls,omitempty"`
+	UnitInternalURLs       map[string]string        `json:"unitInternalUrls,omitempty"`
+	GatewayRouteIDs        []string                 `json:"gatewayRouteIds,omitempty"`
+	GatewaySyncedAt        string                   `json:"gatewaySyncedAt,omitempty"`
 	HelmRelease            string                   `json:"helmRelease,omitempty"`
 	HelmRevision           int                      `json:"helmRevision,omitempty"`
 	ComposeProject         string                   `json:"composeProject,omitempty"`
@@ -331,6 +337,21 @@ func applyReleasesFact(v *ReleasesView, f Fact) error {
 					u.BatchIndex = &idx
 				}
 				u.Status = "deployed"
+				break
+			}
+		}
+	case FactReleaseGatewaySynced:
+		var x ReleaseGatewaySynced
+		if err := json.Unmarshal(f.Payload, &x); err != nil {
+			return err
+		}
+		for i := range v.Batches {
+			b := &v.Batches[i]
+			if b.ID == x.ID && b.Proj == x.Proj && b.Remote != nil && len(x.RouteIDs) > 0 {
+				r := b.Remote
+				r.PublicPreviewURL, r.InternalPreviewURL = x.PublicPreviewURL, x.InternalPreviewURL
+				r.UnitPublicURLs, r.UnitInternalURLs = x.UnitPublicURLs, x.UnitInternalURLs
+				r.GatewayRouteIDs, r.GatewaySyncedAt = x.RouteIDs, f.At
 				break
 			}
 		}
