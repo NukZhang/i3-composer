@@ -400,11 +400,11 @@ func (t *sshSITTarget) unitProbeURL(unitID string) string {
 	return base
 }
 
-func (t *sshSITTarget) probeURLForBatch(batch store.ReleaseBatch) string {
+func (t *sshSITTarget) probeURLForBatch(batch store.ReleaseBatch, id string) string {
 	if batch.Remote == nil {
 		return ""
 	}
-	u := batch.Remote.PublicURL
+	u := remoteUnitURL(batch, id)
 	if t != nil && t.probeURL != "" && t.publicURL != "" && strings.HasPrefix(u, t.publicURL) {
 		return t.probeURL + strings.TrimPrefix(u, t.publicURL)
 	}
@@ -430,17 +430,27 @@ func (t *sshSITTarget) includes(env string, units []store.ReleaseUnit) bool {
 	return false
 }
 
+func remoteUnitURL(batch store.ReleaseBatch, id string) string {
+	if u := batch.Remote.UnitURLs[id]; u != "" || len(batch.Units) > 1 {
+		return u
+	}
+	return batch.Remote.PublicURL
+}
 func (t *sshSITTarget) matches(batch store.ReleaseBatch) bool {
-	if t == nil || batch.Remote == nil || batch.Remote.Provider != "ssh" || len(batch.Units) != 1 {
+	if t == nil || batch.Remote == nil || batch.Remote.Provider != "ssh" || len(batch.Units) == 0 {
 		return false
 	}
-	unitID := batch.Units[0].ID
-	if !t.matchesUnit(unitID) {
-		return false
+	for _, unit := range batch.Units {
+		if !t.matchesURL(batch, unit.ID) {
+			return false
+		}
 	}
-	got := strings.TrimRight(batch.Remote.PublicURL, "/")
-	want := strings.TrimRight(t.unitPublicURL(unitID), "/")
-	return got == want || got == t.publicURL
+	return true
+}
+
+func (t *sshSITTarget) matchesURL(batch store.ReleaseBatch, id string) bool {
+	got := strings.TrimRight(remoteUnitURL(batch, id), "/")
+	return t.matchesUnit(id) && got != "" && (got == strings.TrimRight(t.unitPublicURL(id), "/") || len(batch.Units) == 1 && got == t.publicURL)
 }
 
 func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode string, locked []store.ReleaseUnit, builtBy map[string]string, byID map[string]store.Unit, sourceBatch string) (releaseBatchView, error) {
@@ -450,8 +460,18 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 		// 不能悄悄退回本机进程——那会让「发到远端」变成「发到本机」。
 		return releaseBatchView{}, fmt.Errorf("%w：环境 %s 没有配置远端 SSH 目标", errBadRequest, env)
 	}
-	if len(locked) != 1 || !sshSITSupportsUnit(locked[0]) {
-		return releaseBatchView{}, fmt.Errorf("%w：远端 %s 当前每批仅支持一个可执行 PBC（Go 二进制、Java JAR 或 TypeScript/Node）", errBadRequest, env)
+	if len(locked) == 0 || len(locked) > 1 && !t.pathRouting {
+		return releaseBatchView{}, fmt.Errorf("%w：多单元 SSH 需要独立路径路由", errBadRequest)
+	}
+	for _, u := range locked {
+		if !sshSITSupportsUnit(u) || !t.matchesUnit(u.ID) {
+			return releaseBatchView{}, fmt.Errorf("%w：远端 %s 不支持单元 %s", errBadRequest, env, u.ID)
+		}
+	}
+	if len(locked) > 1 {
+		if err := s.lockReleaseImages(r, proj, env, locked); err != nil {
+			return releaseBatchView{}, err
+		}
 	}
 	unit := locked[0]
 	_, finishOps, err := s.prepareWorkerRun(r.Context(), "x-ops", unit.ID, "", env+" 发布",
@@ -465,62 +485,70 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 	if s.Pipe == nil || s.Pipe.Store == nil {
 		return releaseBatchView{}, fmt.Errorf("执行侧产物仓库未接入，无法发布到远端 %s", env)
 	}
-	payload, err := s.Pipe.Store.Get(unit.Digest)
-	if err != nil {
-		where := fmt.Sprintf("仓库根 %s", s.Pipe.Root())
-		if src := builtBy[unit.ID]; src != "" {
-			where += " · digest 出自 " + src
-		}
-		return releaseBatchView{}, fmt.Errorf("%w：读取锁定构建产物失败（%v；%s）", errBadRequest, err, where)
-	}
-	kind := classifySSHSITArtifactKind(unit, payload)
-
 	// 只锁「这台目标的这一路部署」：不同环境是两台服务器，并发发不该互相排队。
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	ctx := r.Context()
-	if err := s.Log.Ensure(ctx, unit.ID); err != nil {
-		return releaseBatchView{}, err
-	}
 	dataStore := t.dataStore()
 	if err := deployer.ValidateSSHDataStore(dataStore); err != nil {
 		return releaseBatchView{}, fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 
-	// 默认直接传输产物仓库中锁定的原生产物；若为 Go 二进制且其 ELF 架构与远端不一致
-	// （例如本地在 arm64 容器或 macOS 上构建，而远端为 linux/amd64），则按该 tag 锁定的提交源码
-	// 交叉编译一次目标架构静态二进制发往远端。账本批次仍锁定原 tag 的 unit.Digest，保留血缘不变；
-	// 远端 receive-app.sh 用本次传输的 deployDigest 校验字节完整性并生成目标架构镜像（回滚直接复用镜像摘要）。
-	deployPayload := payload
-	deployDigest := unit.Digest
-	if kind == "go" {
-		targetArch := t.targetGoArch()
-		localArch, archErr := elfGoArchBytes(payload)
-		if archErr != nil || localArch != targetArch {
-			files, err := s.lockedGoSource(ctx, unit)
-			if err != nil {
-				return releaseBatchView{}, fmt.Errorf("%w：跨架构发布 Go 产物（目标 linux/%s）读取锁定提交源码失败：%v", errBadRequest, targetArch, err)
-			}
-			crossBin, crossDigest, err := s.Pipe.BuildGoForTarget(ctx, unit.ID, unit.Commit, files, "linux", targetArch)
-			if err != nil {
-				return releaseBatchView{}, fmt.Errorf("%w：跨架构编译目标 linux/%s Go 二进制失败：%v", errBadRequest, targetArch, err)
-			}
-			gotArch, err := elfGoArchBytes(crossBin)
-			if err != nil || gotArch != targetArch {
-				return releaseBatchView{}, fmt.Errorf("%w：跨架构编译产物 ELF 架构校验失败（期望 %s，实际 %q：%v）", errBadRequest, targetArch, gotArch, err)
-			}
-			if artifacts.DigestOf(crossBin) != crossDigest {
-				return releaseBatchView{}, fmt.Errorf("%w：跨架构编译产物摘要校验不一致", errBadRequest)
-			}
-			slog.Info("远端 SSH 触发 Go 跨架构交叉编译",
-				"env", env, "unit", unit.ID, "commit", unit.Commit, "localArch", localArch,
-				"targetArch", targetArch, "localDigest", unit.Digest, "deployDigest", crossDigest)
-			deployPayload = crossBin
-			deployDigest = crossDigest
-		}
+	type delivery struct {
+		kind, digest string
+		payload      []byte
 	}
+	deliveries := make([]delivery, len(locked))
+	for i, unit := range locked {
+		if err := s.Log.Ensure(ctx, unit.ID); err != nil {
+			return releaseBatchView{}, err
+		}
+		payload, err := s.Pipe.Store.Get(unit.Digest)
+		if err != nil {
+			where := fmt.Sprintf("仓库根 %s", s.Pipe.Root())
+			if src := builtBy[unit.ID]; src != "" {
+				where += " · digest 出自 " + src
+			}
+			return releaseBatchView{}, fmt.Errorf("%w：读取锁定构建产物失败（%v；%s）", errBadRequest, err, where)
+		}
+		kind := classifySSHSITArtifactKind(unit, payload)
 
+		// 默认直接传输产物仓库中锁定的原生产物；若为 Go 二进制且其 ELF 架构与远端不一致
+		// （例如本地在 arm64 容器或 macOS 上构建，而远端为 linux/amd64），则按该 tag 锁定的提交源码
+		// 交叉编译一次目标架构静态二进制发往远端。账本批次仍锁定原 tag 的 unit.Digest，保留血缘不变；
+		// 远端 receive-app.sh 用本次传输的 deployDigest 校验字节完整性并生成目标架构镜像（回滚直接复用镜像摘要）。
+		deployPayload := payload
+		deployDigest := unit.Digest
+		if kind == "go" {
+			targetArch := t.targetGoArch()
+			localArch, archErr := elfGoArchBytes(payload)
+			if archErr != nil || localArch != targetArch {
+				files, err := s.lockedGoSource(ctx, unit)
+				if err != nil {
+					return releaseBatchView{}, fmt.Errorf("%w：跨架构发布 Go 产物（目标 linux/%s）读取锁定提交源码失败：%v", errBadRequest, targetArch, err)
+				}
+				crossBin, crossDigest, err := s.Pipe.BuildGoForTarget(ctx, unit.ID, unit.Commit, files, "linux", targetArch)
+				if err != nil {
+					return releaseBatchView{}, fmt.Errorf("%w：跨架构编译目标 linux/%s Go 二进制失败：%v", errBadRequest, targetArch, err)
+				}
+				gotArch, err := elfGoArchBytes(crossBin)
+				if err != nil || gotArch != targetArch {
+					return releaseBatchView{}, fmt.Errorf("%w：跨架构编译产物 ELF 架构校验失败（期望 %s，实际 %q：%v）", errBadRequest, targetArch, gotArch, err)
+				}
+				if artifacts.DigestOf(crossBin) != crossDigest {
+					return releaseBatchView{}, fmt.Errorf("%w：跨架构编译产物摘要校验不一致", errBadRequest)
+				}
+				slog.Info("远端 SSH 触发 Go 跨架构交叉编译",
+					"env", env, "unit", unit.ID, "commit", unit.Commit, "localArch", localArch,
+					"targetArch", targetArch, "localDigest", unit.Digest, "deployDigest", crossDigest)
+				deployPayload = crossBin
+				deployDigest = crossDigest
+			}
+		}
+
+		deliveries[i] = delivery{kind, deployDigest, deployPayload}
+	}
 	// 先落 pending 批次，保证远端部署任何一步失败都有可追溯记录。
 	batch := store.ReleaseBatch{
 		Proj:        proj,
@@ -546,11 +574,20 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 	batch.ID = s.nextBatchID(ctx, proj)
 	identity := sha256.Sum256([]byte(s.Log.Prefix() + "/ssh/" + env + "/" + proj + "/" + batch.ID + "/" + unit.ID))
 	expectedURL := t.unitPublicURL(unit.ID)
-	probeURL := t.unitProbeURL(unit.ID)
+
 	batch.Remote = &store.RemoteRelease{
 		Provider:  "ssh",
 		Ref:       fmt.Sprintf("i3-ssh-%x", identity[:12]),
 		PublicURL: expectedURL,
+	}
+	if len(locked) > 1 {
+		ref := batch.Remote.Ref
+		batch.Remote = imageRemote(env, "ssh", locked)
+		batch.Remote.Ref = ref
+		batch.Remote.UnitURLs = map[string]string{}
+		for _, u := range locked {
+			batch.Remote.UnitURLs[u.ID] = t.unitPublicURL(u.ID)
+		}
 	}
 	_, err = rel.Append(ctx, releasesLog, store.FactReleaseBatch, batch.By, batch, store.AppendCondition{AfterSeq: view.Seq})
 	s.releaseMu.Unlock()
@@ -561,8 +598,15 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 		return releaseBatchView{}, err
 	}
 
+	var statuses map[string]string
+	if len(locked) > 1 {
+		statuses = map[string]string{}
+		for _, u := range locked {
+			statuses[u.ID] = "pending"
+		}
+	}
 	fail := func(reason string) (releaseBatchView, error) {
-		update := store.RemoteReleaseUpdate{ID: batch.ID, Proj: proj, Phase: "failed", Reason: reason}
+		update := store.RemoteReleaseUpdate{ID: batch.ID, Proj: proj, Phase: "failed", Reason: reason, UnitStatuses: statuses}
 		if _, werr := rel.AppendOp(ctx, releasesLog, "ssh/"+batch.Remote.Ref+"/failed", store.FactReleaseRemote, "i3-ssh-sit", update); werr != nil {
 			slog.Warn("远端 SSH 失败事实未落账", "batch", batch.ID, "err", werr)
 		}
@@ -570,53 +614,70 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 		return releaseBatchView{}, fmt.Errorf("%w：批次 %s 未上线：%s", errBadRequest, batch.ID, reason)
 	}
 
-	daprEnabled := t.DaprEnabled
-	res, err := t.client.Deploy(ctx, deployer.SSHDeployRequest{
-		Unit:      unit.ID,
-		Name:      unit.Name,
-		Commit:    unit.Commit,
-		Digest:    deployDigest,
-		Kind:      kind,
-		Env:       env,
-		DataStore: dataStore,
-		Dapr:      &daprEnabled,
-	}, deployPayload)
-	if err != nil {
-		return fail("部署 " + unit.Name + "（" + unit.Commit + "）到远端 " + env + " 失败：" + err.Error())
-	}
-	if !remoteImageID.MatchString(res.ImageDigest) {
-		return fail(fmt.Sprintf("远端 %s 返回的镜像摘要不合法：%q", env, res.ImageDigest))
-	}
-	if strings.TrimRight(res.URL, "/") != strings.TrimRight(expectedURL, "/") {
-		return fail(fmt.Sprintf("远端 %s 返回地址 %q 与预期 %q 不一致", env, res.URL, expectedURL))
-	}
-	if !waitSSHSITHealthy(ctx, probeURL, unit.ID, unit.Commit, 8*time.Second) {
-		return fail("远端 " + env + " 容器已切换，但从工作台探测 " + probeURL + "healthz 未通过本批版本核对")
-	}
+	update := store.RemoteReleaseUpdate{ID: batch.ID, Proj: proj, Phase: "deployed", UnitStatuses: statuses, UnitURLs: batch.Remote.UnitURLs, UnitImages: batch.Remote.UnitImages, UnitDigests: batch.Remote.UnitDigests}
+	for i, unit := range locked {
+		expectedURL, probeURL := t.unitPublicURL(unit.ID), t.unitProbeURL(unit.ID)
+		kind, deployDigest, deployPayload := deliveries[i].kind, deliveries[i].digest, deliveries[i].payload
+		if statuses != nil {
+			statuses[unit.ID] = "failed"
+		}
+		daprEnabled := t.DaprEnabled
+		res, err := t.client.Deploy(ctx, deployer.SSHDeployRequest{
+			Unit:      unit.ID,
+			Name:      unit.Name,
+			Commit:    unit.Commit,
+			Digest:    deployDigest,
+			Kind:      kind,
+			Env:       env,
+			DataStore: dataStore,
+			Dapr:      &daprEnabled,
+		}, deployPayload)
+		if err != nil {
+			return fail("部署 " + unit.Name + "（" + unit.Commit + "）到远端 " + env + " 失败：" + err.Error())
+		}
+		if !remoteImageID.MatchString(res.ImageDigest) {
+			return fail(fmt.Sprintf("远端 %s 返回的镜像摘要不合法：%q", env, res.ImageDigest))
+		}
+		if strings.TrimRight(res.URL, "/") != strings.TrimRight(expectedURL, "/") {
+			return fail(fmt.Sprintf("远端 %s 返回地址 %q 与预期 %q 不一致", env, res.URL, expectedURL))
+		}
+		if !waitSSHSITHealthy(ctx, probeURL, unit.ID, unit.Commit, 8*time.Second) {
+			return fail("远端 " + env + " 容器已切换，但从工作台探测 " + probeURL + "healthz 未通过本批版本核对")
+		}
 
-	d := store.Deploy{
-		ID: "release", Tag: unit.Tag, Commit: unit.Commit, URL: expectedURL,
-		Env: env, At: stampNow(), By: string(c.Role), Status: "success", Batch: batch.ID,
+		d := store.Deploy{
+			ID: "release", Tag: unit.Tag, Commit: unit.Commit, URL: expectedURL,
+			Env: env, At: stampNow(), By: string(c.Role), Status: "success", Batch: batch.ID,
+		}
+		if _, err := s.Log.AppendOp(ctx, unit.ID, "ssh/"+batch.Remote.Ref+"/deployed", store.FactDeploySucceeded, "i3-ssh-sit", d); err != nil {
+			return fail("远端 " + env + " 已上线，但单元部署事实未落账：" + err.Error())
+		}
+		if len(locked) == 1 {
+			update.ImageDigest = res.ImageDigest
+		}
+		if statuses != nil {
+			statuses[unit.ID] = "deployed"
+		}
+		batch.Units[i].Status = "deployed"
+		batch.Units[i].URL = expectedURL
 	}
-	if _, err := s.Log.AppendOp(ctx, unit.ID, "ssh/"+batch.Remote.Ref+"/deployed", store.FactDeploySucceeded, "i3-ssh-sit", d); err != nil {
-		return fail("远端 " + env + " 已上线，但单元部署事实未落账：" + err.Error())
-	}
-	update := store.RemoteReleaseUpdate{ID: batch.ID, Proj: proj, Phase: "deployed", ImageDigest: res.ImageDigest}
 	if _, err := rel.AppendOp(ctx, releasesLog, "ssh/"+batch.Remote.Ref+"/deployed", store.FactReleaseRemote, "i3-ssh-sit", update); err != nil {
 		return fail("远端 " + env + " 已上线，但批次完成事实未落账：" + err.Error())
 	}
 	s.publish("releases", "release.batch.created", map[string]any{"id": batch.ID, "proj": proj})
 
 	batch.Status = "active"
-	batch.Remote.ImageDigest = res.ImageDigest
-	batch.Units[0].Status = "deployed"
-	batch.Units[0].URL = expectedURL
+	batch.Remote.ImageDigest = update.ImageDigest
+	batch.Remote.UnitStatuses = statuses
 	opsOK = true
 	return s.releaseBatchView(r, batch, byID), nil
 }
 
 func (s *Server) executeSSHSITRollback(r *http.Request, c reqCtx, proj string, target store.ReleaseBatch, note string, byID map[string]store.Unit) (any, error) {
 	t := s.sshTarget(target.Env)
+	if len(target.Units) > 1 {
+		return nil, fmt.Errorf("%w：尚未接入多单元整批回滚", errBadRequest)
+	}
 	if t == nil || !t.matches(target) || target.Status != "active" {
 		return nil, fmt.Errorf("%w：此远端 %s 批次当前无法回滚", errBadRequest, target.Env)
 	}

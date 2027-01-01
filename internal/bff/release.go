@@ -400,8 +400,8 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		}
 		lives[i] = make([]bool, len(b.Units))
 		if b.Remote != nil {
-			if len(b.Units) == 1 && b.Status == "active" {
-				lives[i][0] = b.Units[0].BrowserURL != ""
+			for j, u := range b.Units {
+				lives[i][j] = b.Status == "active" && u.BrowserURL != ""
 			}
 			continue
 		}
@@ -460,10 +460,11 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 	proj := r.PathValue("id")
 	var in struct {
-		Env   string   `json:"env"`
-		Mode  string   `json:"mode"`
-		Units []string `json:"units"`
-		Note  string   `json:"note"`
+		Env        string   `json:"env"`
+		Mode       string   `json:"mode"`
+		Units      []string `json:"units"`
+		DeployMode string   `json:"deployMode"`
+		Note       string   `json:"note"`
 		// Canary 是分批放量参数（mode=gray 时必填）：每批放哪些单元或累计占比、
 		// 批间间隔、失败策略。mode=full 时忽略——全量的行为与以前一字不差。
 		Canary canaryInput `json:"canary"`
@@ -645,11 +646,36 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 
 	// 分批只在本机进程部署上成立：那里 (单元, 环境) 本来就是隔离的，一批一批起是安全的。
-	// 远端目标（GitLab SIT / SSH）每批只支持一个可执行 PBC、一次换整份，没有按比例切流量的能力，
+	// 远端目标（GitLab SIT / SSH）一次换整份，没有按比例切流量的能力，
 	// 明确拒绝并说明原因——不允许静默降级成全量（#23 的教训）。
 	gitLabTarget := s.gitLabSIT.includes(in.Env, locked)
 	sshTarget := s.sshTarget(in.Env)
 	sshMatched := sshTarget != nil && sshTarget.includes(in.Env, locked)
+	switch in.DeployMode {
+	case "compose", "helm":
+		if canaryPlan != nil {
+			return canaryRejectReason(in.Env, in.DeployMode)
+		}
+		if err := s.lockReleaseImages(r, proj, in.Env, locked); err != nil {
+			return err
+		}
+		// 本阶段只交付锁定清单。没有执行器完成事实，不能把镜像推送当作上线。
+		batch := store.ReleaseBatch{Proj: proj, Env: in.Env, Mode: in.Mode, By: string(c.Role), At: stampNow(), Status: "pending", Units: locked, Remote: imageRemote(in.Env, in.DeployMode, locked)}
+		if err := s.recordReleaseBatch(r.Context(), &batch); err != nil {
+			return err
+		}
+		s.publish("releases", "release.batch.created", map[string]any{"id": batch.ID, "proj": proj})
+		writeJSON(w, http.StatusAccepted, s.releaseBatchView(r, batch, byID))
+		return nil
+	case "ssh":
+		if !sshMatched {
+			return fmt.Errorf("%w：未匹配 SSH 目标", errBadRequest)
+		}
+		gitLabTarget = false
+	case "":
+	default:
+		return fmt.Errorf("%w：未知远端部署模式", errBadRequest)
+	}
 	if canaryPlan != nil {
 		switch {
 		case gitLabTarget:

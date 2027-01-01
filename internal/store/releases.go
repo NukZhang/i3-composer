@@ -17,20 +17,24 @@ import (
 
 // ReleaseUnit 是批次里锁定的一个交付物。
 type ReleaseUnit struct {
-	Execution  *domain.ExecutionPlan `json:"execution,omitempty"`
-	ID         string                `json:"id"`
-	Name       string                `json:"name"`
-	Kind       string                `json:"kind"`
-	AgentID    string                `json:"agentId,omitempty"`
-	Tag        string                `json:"tag"`
-	Commit     string                `json:"commit"`
-	Digest     string                `json:"digest"`
-	GitReview  *ReleaseGitReview     `json:"gitReview,omitempty"`
-	Binary     bool                  `json:"binary"`
-	URL        string                `json:"url,omitempty"` // Agent 产物没有进程，就是空
-	BrowserURL string                `json:"browserUrl,omitempty"`
-	RuntimeID  string                `json:"runtimeId,omitempty"`
-	Status     string                `json:"status"` // deployed | activated | rolledback
+	DeployOrder    int                   `json:"deployOrder,omitempty"`
+	ImageRef       string                `json:"imageRef,omitempty"`
+	ImageDigest    string                `json:"imageDigest,omitempty"`
+	ManifestDigest string                `json:"manifestDigest,omitempty"`
+	Execution      *domain.ExecutionPlan `json:"execution,omitempty"`
+	ID             string                `json:"id"`
+	Name           string                `json:"name"`
+	Kind           string                `json:"kind"`
+	AgentID        string                `json:"agentId,omitempty"`
+	Tag            string                `json:"tag"`
+	Commit         string                `json:"commit"`
+	Digest         string                `json:"digest"`
+	GitReview      *ReleaseGitReview     `json:"gitReview,omitempty"`
+	Binary         bool                  `json:"binary"`
+	URL            string                `json:"url,omitempty"` // Agent 产物没有进程，就是空
+	BrowserURL     string                `json:"browserUrl,omitempty"`
+	RuntimeID      string                `json:"runtimeId,omitempty"`
+	Status         string                `json:"status"` // deployed | activated | rolledback
 	// BatchIndex 是这条单元属于分批放量的第几批（从 0 起）。它不写在批次事实里，
 	// 而是重放 progress 事实时填上：只有已发生的进度能回答「这一批上到第几批了」。
 	// 老批次（包括早年那种「灰度但没真分批」的）没有它，保持 nil，页面据此照实说。
@@ -51,29 +55,41 @@ type ReleaseGitReview struct {
 
 // RemoteRelease 保存可恢复的远端 SIT 发布证据（支持 GitLab CI 与直连 SSH 两种通道）。
 type RemoteRelease struct {
-	Provider            string `json:"provider,omitempty"` // "" / "gitlab" = GitLab SIT；"ssh" = 直连 SSH Docker SIT
-	ProjectID           int64  `json:"projectId,omitempty"`
-	Ref                 string `json:"ref"`
-	PublicURL           string `json:"publicUrl"`
-	CommitSHA           string `json:"commitSha,omitempty"`
-	PipelineID          int64  `json:"pipelineId,omitempty"`
-	PipelineURL         string `json:"pipelineUrl,omitempty"`
-	ImageDigest         string `json:"imageDigest,omitempty"`
-	RollbackOf          string `json:"rollbackOf,omitempty"`
-	RollbackImage       string `json:"rollbackImage,omitempty"`
-	RollbackSource      string `json:"rollbackSource,omitempty"`
-	VerificationPending bool   `json:"verificationPending,omitempty"`
+	EnvID               string            `json:"envId,omitempty"`
+	DeployMode          string            `json:"deployMode,omitempty"`
+	UnitImages          map[string]string `json:"unitImages,omitempty"`
+	UnitURLs            map[string]string `json:"unitUrls,omitempty"`
+	UnitDigests         map[string]string `json:"unitDigests,omitempty"`
+	UnitStatuses        map[string]string `json:"unitStatuses,omitempty"`
+	Provider            string            `json:"provider,omitempty"` // "" / "gitlab" = GitLab SIT；"ssh" = 直连 SSH Docker SIT
+	ProjectID           int64             `json:"projectId,omitempty"`
+	Ref                 string            `json:"ref"`
+	PublicURL           string            `json:"publicUrl"`
+	CommitSHA           string            `json:"commitSha,omitempty"`
+	PipelineID          int64             `json:"pipelineId,omitempty"`
+	PipelineURL         string            `json:"pipelineUrl,omitempty"`
+	ImageDigest         string            `json:"imageDigest,omitempty"`
+	RollbackOf          string            `json:"rollbackOf,omitempty"`
+	RollbackImage       string            `json:"rollbackImage,omitempty"`
+	RollbackSource      string            `json:"rollbackSource,omitempty"`
+	VerificationPending bool              `json:"verificationPending,omitempty"`
 }
 
 type RemoteReleaseUpdate struct {
-	ID          string `json:"id"`
-	Proj        string `json:"proj"`
-	Phase       string `json:"phase"`
-	CommitSHA   string `json:"commitSha,omitempty"`
-	PipelineID  int64  `json:"pipelineId,omitempty"`
-	PipelineURL string `json:"pipelineUrl,omitempty"`
-	ImageDigest string `json:"imageDigest,omitempty"`
-	Reason      string `json:"reason,omitempty"`
+	EnvID        string            `json:"envId,omitempty"`
+	DeployMode   string            `json:"deployMode,omitempty"`
+	UnitImages   map[string]string `json:"unitImages,omitempty"`
+	UnitURLs     map[string]string `json:"unitUrls,omitempty"`
+	UnitDigests  map[string]string `json:"unitDigests,omitempty"`
+	UnitStatuses map[string]string `json:"unitStatuses,omitempty"`
+	ID           string            `json:"id"`
+	Proj         string            `json:"proj"`
+	Phase        string            `json:"phase"`
+	CommitSHA    string            `json:"commitSha,omitempty"`
+	PipelineID   int64             `json:"pipelineId,omitempty"`
+	PipelineURL  string            `json:"pipelineUrl,omitempty"`
+	ImageDigest  string            `json:"imageDigest,omitempty"`
+	Reason       string            `json:"reason,omitempty"`
 }
 
 // CanaryBatch 是分批放量里的一批：放哪些单元。
@@ -356,19 +372,58 @@ func (v *ReleasesView) applyRemoteRelease(update RemoteReleaseUpdate) {
 	for i := range v.Batches {
 		batch := &v.Batches[i]
 		remote := batch.Remote
-		if batch.Proj != update.Proj || batch.ID != update.ID || remote == nil || len(batch.Units) != 1 {
+		if batch.Proj != update.Proj || batch.ID != update.ID || remote == nil || len(batch.Units) == 0 {
 			continue
 		}
 		// 首发直连 SSH SIT 批次没有上一可恢复镜像时，允许由 active 直接显式回滚并停止远端容器。
 		if update.Phase == "rolledback" {
 			if batch.Status == "active" && remote.Provider == "ssh" {
 				batch.Status = "rolledback"
-				batch.Units[0].Status = "rolledback"
+				for j := range batch.Units {
+					batch.Units[j].Status = "rolledback"
+				}
 			}
 			return
 		}
 		if batch.Status != "pending" {
 			continue
+		}
+		if update.EnvID != "" {
+			remote.EnvID = update.EnvID
+		}
+		if update.DeployMode != "" {
+			remote.DeployMode = update.DeployMode
+		}
+		merge := func(dst *map[string]string, src map[string]string) {
+			if len(src) == 0 {
+				return
+			}
+			if *dst == nil {
+				*dst = map[string]string{}
+			}
+			for id, v := range src {
+				(*dst)[id] = v
+			}
+		}
+		merge(&remote.UnitURLs, update.UnitURLs)
+		merge(&remote.UnitImages, update.UnitImages)
+		merge(&remote.UnitDigests, update.UnitDigests)
+		merge(&remote.UnitStatuses, update.UnitStatuses)
+		for j := range batch.Units {
+			u := &batch.Units[j]
+			if status := remote.UnitStatuses[u.ID]; status != "" {
+				u.Status = status
+			}
+			if url := remote.UnitURLs[u.ID]; url != "" {
+				u.URL = url
+			}
+			// 创建时已有锁定的 OCI 清单摘要，不能被 SSH 返回的本机镜像 ID 覆盖。
+			if u.ImageDigest == "" {
+				u.ImageDigest = remote.UnitDigests[u.ID]
+			}
+			if u.ImageRef == "" {
+				u.ImageRef = remote.UnitImages[u.ID]
+			}
 		}
 		switch update.Phase {
 		case "exported":
@@ -384,16 +439,37 @@ func (v *ReleasesView) applyRemoteRelease(update RemoteReleaseUpdate) {
 			remote.VerificationPending = false
 			remote.ImageDigest = update.ImageDigest
 			batch.Status = "active"
-			batch.Units[0].Status, batch.Units[0].URL = "deployed", remote.PublicURL
+			ids := map[string]bool{}
+			for j := range batch.Units {
+				u := &batch.Units[j]
+				ids[u.ID] = true
+				if remote.UnitStatuses[u.ID] == "" {
+					u.Status = "deployed"
+				}
+				if len(batch.Units) == 1 && u.URL == "" {
+					u.URL = remote.PublicURL
+				}
+			}
 			for j := range v.Batches {
 				prior := &v.Batches[j]
-				if j == i || prior.Proj != batch.Proj || prior.Env != batch.Env || prior.Status != "active" ||
-					prior.Remote == nil || len(prior.Units) != 1 || prior.Units[0].ID != batch.Units[0].ID {
+				if i == j || prior.Proj != batch.Proj || prior.Env != batch.Env || prior.Status != "active" {
 					continue
 				}
-				prior.Status, prior.Units[0].Status = "superseded", "superseded"
-				if remote.RollbackOf == prior.ID {
-					prior.Status, prior.Units[0].Status = "rolledback", "rolledback"
+				if prior.Remote != nil && remote.EnvID != "" && prior.Remote.EnvID != "" && remote.EnvID != prior.Remote.EnvID {
+					continue
+				}
+				for _, u := range prior.Units {
+					if !ids[u.ID] {
+						continue
+					}
+					prior.Status = "superseded"
+					if remote.RollbackOf == prior.ID {
+						prior.Status = "rolledback"
+					}
+					for k := range prior.Units {
+						prior.Units[k].Status = prior.Status
+					}
+					break
 				}
 			}
 		}

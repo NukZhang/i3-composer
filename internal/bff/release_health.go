@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/zhangkun/i3-composer/internal/deployer"
@@ -124,11 +125,16 @@ func (s *Server) releaseBatchView(r *http.Request, batch store.ReleaseBatch, uni
 	for _, unit := range batch.Units {
 		entry := releaseUnitView{ReleaseUnit: unit}
 		if batch.Remote != nil {
+			entry.BrowserURL = ""
+			if batch.Status == "pending" {
+				entry.RuntimeStatus = "pending"
+			}
+			publicURL := remoteUnitURL(batch, unit.ID)
 			if batch.Remote.Provider == "ssh" {
 				// 远端目标按批次所属环境取：同一个单元的 SIT 与 UAT 是两台服务器（#IL2RJ0）。
 				t := s.sshTarget(batch.Env)
-				if t != nil && t.matches(batch) && batch.Status == "active" && sshSITHealthy(r.Context(), t.probeURLForBatch(batch), unit.ID, unit.Commit) {
-					entry.BrowserURL = batch.Remote.PublicURL
+				if t != nil && t.matchesURL(batch, unit.ID) && batch.Status == "active" && sshSITHealthy(r.Context(), t.probeURLForBatch(batch, unit.ID), unit.ID, unit.Commit) {
+					entry.BrowserURL = publicURL
 					entry.RuntimeStatus = "running"
 				} else if batch.Status == "active" {
 					entry.BrowserReason = "远端 " + batch.Env + " 地址未通过本批提交的健康检查"
@@ -137,8 +143,8 @@ func (s *Server) releaseBatchView(r *http.Request, batch store.ReleaseBatch, uni
 				} else if batch.Status == "rolledback" {
 					entry.RuntimeStatus = "rolledback"
 				}
-			} else if s.gitLabSIT.matches(batch) && batch.Status == "active" && remoteSITHealthy(r.Context(), batch.Remote.PublicURL, unit.ID, unit.Commit) {
-				entry.BrowserURL = batch.Remote.PublicURL
+			} else if (batch.Remote.DeployMode == "compose" || batch.Remote.DeployMode == "helm" || s.gitLabSIT.matches(batch)) && batch.Status == "active" && publicURL != "" && remoteSITHealthy(r.Context(), strings.TrimRight(publicURL, "/"), unit.ID, unit.Commit) {
+				entry.BrowserURL = publicURL
 				entry.RuntimeStatus = "running"
 			} else if batch.Status == "active" {
 				entry.BrowserReason = "远端地址未通过本批提交的健康检查"

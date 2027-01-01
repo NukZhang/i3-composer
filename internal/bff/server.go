@@ -65,6 +65,7 @@ type Server struct {
 	// Pipe 是执行侧：发布批次时用它真部署、回滚时用它收进程。
 	// 为 nil 时发布编排会明确报错，而不是假装发成功。
 	Pipe       *pipeline.Pipeline
+	ociBuilder pipeline.OCIBuilder
 	SpecCoding bool
 	// 本地 Unix socket 只接收原件字节，渲染器与工作台不共享网络、会话或制品目录。
 	PrototypeRenderSocket string
@@ -426,6 +427,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/test/start", s.wrap(s.startPBCTest))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/test/open", s.wrap(s.openPBCTest))
 	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/open", s.wrap(s.openPBCRelease))
+	m.HandleFunc("POST /api/projects/{id}/orch/preflight", s.wrap(s.releasePreflight))
 	m.HandleFunc("POST /api/projects/{id}/orch/release", s.wrap(s.release))
 	m.HandleFunc("POST /api/projects/{id}/orch/rollback", s.wrap(s.rollback))
 	// 跨环境汇总与晋级（#IL2RJ0）：发布是「构建」链路的最后一环，入口仍在编排页。
