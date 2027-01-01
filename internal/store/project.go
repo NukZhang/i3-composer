@@ -11,6 +11,8 @@ import (
 // View 是投影：把事实日志折叠成一个可渲染的状态。
 // 任何时候都可以从日志重放得到同一个 View —— 这是「投影可重建」的含义。
 type View struct {
+	CapabilityManifest *domain.CapabilityManifestRecord `json:"capabilityManifest,omitempty"`
+
 	PBC          string `json:"pbc"`
 	Name         string `json:"name"`
 	Kind         string `json:"kind"`              // pbc | agent | hybrid
@@ -1656,6 +1658,14 @@ func apply(v *View, f Fact) error {
 			}
 			v.TestsByItem[tr.ItemID] = tr
 		}
+
+	case FactCapabilityManifestSaved:
+		// 保存时已经校验并补齐默认值，重放不依赖当前版本的校验策略。
+		var record domain.CapabilityManifestRecord
+		if err := dec(&record); err != nil {
+			return err
+		}
+		v.CapabilityManifest = &record
 
 	case FactBRDSaved:
 		// BRD 是项目级制品，不进 PBC 的版本树；这里只保留「最近一次保存」的指针，

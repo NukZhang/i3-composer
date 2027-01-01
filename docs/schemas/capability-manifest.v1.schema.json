@@ -1,0 +1,648 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/CapabilityManifest",
+  "$defs": {
+    "CapabilityManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "type": "string",
+          "pattern": "\\S",
+          "const": "ginloop.io/v1alpha1"
+        },
+        "kind": {
+          "type": "string",
+          "pattern": "\\S",
+          "const": "CapabilityManifest"
+        },
+        "metadata": {
+          "$ref": "#/$defs/Metadata"
+        },
+        "runtime": {
+          "$ref": "#/$defs/Runtime"
+        },
+        "agentSlot": {
+          "$ref": "#/$defs/AgentSlot"
+        },
+        "northSouth": {
+          "$ref": "#/$defs/NorthSouth"
+        },
+        "eastWest": {
+          "$ref": "#/$defs/EastWest"
+        },
+        "middlewares": {
+          "$ref": "#/$defs/Middlewares"
+        },
+        "portal": {
+          "$ref": "#/$defs/Portal"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "northSouth"
+      ],
+      "if": {
+        "properties": {
+          "metadata": {
+            "properties": {
+              "assetKind": {
+                "const": "agent"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "agentSlot"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "agentSlot"
+          ]
+        }
+      }
+    },
+    "Metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,31}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\\+[0-9a-zA-Z-]+(\\.[0-9a-zA-Z-]+)*)?$"
+        },
+        "assetKind": {
+          "type": "string",
+          "pattern": "\\S",
+          "enum": [
+            "pbc",
+            "agent"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "slug",
+        "name",
+        "version",
+        "assetKind"
+      ]
+    },
+    "Runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 8080
+        },
+        "healthPath": {
+          "type": "string",
+          "pattern": "^/",
+          "default": "/healthz"
+        },
+        "daprAppId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "protocol": {
+          "type": "string",
+          "pattern": "\\S",
+          "enum": [
+            "http",
+            "sse"
+          ],
+          "default": "http"
+        }
+      }
+    },
+    "AgentSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ssePath": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "a2aCapabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "allowedPbcTools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "highRiskPolicy": {
+          "type": "string",
+          "pattern": "\\S",
+          "enum": [
+            "l2_approval",
+            "allowlist"
+          ]
+        },
+        "maxStepsPerTurn": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "modelTierRef": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{0,15}(-[a-z0-9]{1,16}){0,3}$",
+          "not": {
+            "pattern": "^sk-"
+          }
+        }
+      },
+      "required": [
+        "ssePath",
+        "a2aCapabilities",
+        "allowedPbcTools",
+        "highRiskPolicy",
+        "maxStepsPerTurn",
+        "modelTierRef"
+      ]
+    },
+    "NorthSouth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "prefix": {
+          "type": "string",
+          "pattern": "^/api/v1/[a-z][a-z0-9-]{1,31}$"
+        },
+        "authProfile": {
+          "enum": [
+            "ginloop-auth-profile",
+            ""
+          ],
+          "default": "ginloop-auth-profile"
+        },
+        "rewrite": {
+          "$ref": "#/$defs/Rewrite"
+        },
+        "rateLimit": {
+          "$ref": "#/$defs/RateLimit"
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Route"
+          }
+        }
+      },
+      "required": [
+        "prefix",
+        "routes"
+      ],
+      "if": {
+        "required": [
+          "authProfile"
+        ],
+        "properties": {
+          "authProfile": {
+            "const": ""
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "routes": {
+            "minItems": 1,
+            "items": {
+              "required": [
+                "public"
+              ],
+              "properties": {
+                "public": {
+                  "const": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Rewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stripPrefix": {
+          "type": "boolean",
+          "const": true
+        },
+        "upstreamPrefix": {
+          "type": "string",
+          "pattern": "^/"
+        }
+      },
+      "required": [
+        "stripPrefix",
+        "upstreamPrefix"
+      ]
+    },
+    "RateLimit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "timeWindowSec": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "burst": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "count",
+        "timeWindowSec"
+      ]
+    },
+    "Route": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "method": {
+          "type": "string",
+          "pattern": "\\S",
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+            "OPTIONS",
+            "HEAD",
+            "ALL"
+          ]
+        },
+        "externalPath": {
+          "type": "string",
+          "pattern": "^/api/v1/[a-z][a-z0-9-]{1,31}/"
+        },
+        "internalPath": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "sse": {
+          "type": "boolean"
+        },
+        "public": {
+          "type": "boolean"
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "externalPath",
+        "internalPath"
+      ]
+    },
+    "EastWest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "serviceInvocation": {
+          "$ref": "#/$defs/Invocation"
+        },
+        "pubsub": {
+          "$ref": "#/$defs/PubSub"
+        }
+      }
+    },
+    "Invocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exportedMethods": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Dependency"
+          }
+        }
+      }
+    },
+    "Dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "targetAppId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "method": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxRetries": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "targetAppId",
+        "method"
+      ]
+    },
+    "PubSub": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "component": {
+          "type": "string",
+          "pattern": "\\S",
+          "default": "ginloop-pubsub"
+        },
+        "publishes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Publish"
+          }
+        },
+        "subscribes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Subscribe"
+          }
+        }
+      }
+    },
+    "Publish": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "topic": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "schemaRef": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "topic",
+        "idempotencyKey"
+      ]
+    },
+    "Subscribe": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "topic": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "route": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "consumerGroup": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "deadLetterTopic": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "maxRetries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "idempotencyRequired": {
+          "type": "boolean"
+        },
+        "externalProducer": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "topic",
+        "route",
+        "consumerGroup"
+      ]
+    },
+    "Middlewares": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "postgres": {
+          "$ref": "#/$defs/Postgres"
+        },
+        "timeseries": {
+          "type": "string",
+          "pattern": "\\S",
+          "enum": [
+            "timescaledb",
+            "tdengine"
+          ]
+        },
+        "mqtt": {
+          "$ref": "#/$defs/MQTT"
+        },
+        "objectStorage": {
+          "$ref": "#/$defs/ObjectStorage"
+        },
+        "redis": {
+          "$ref": "#/$defs/Redis"
+        }
+      }
+    },
+    "Postgres": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dialect": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "extensions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "rlsReady": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dialect"
+      ]
+    },
+    "MQTT": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "broker": {
+          "type": "string",
+          "pattern": "\\S",
+          "const": "emqx"
+        },
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        }
+      },
+      "required": [
+        "broker",
+        "topics"
+      ]
+    },
+    "ObjectStorage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "pattern": "\\S",
+          "const": "minio"
+        },
+        "buckets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        }
+      },
+      "required": [
+        "provider",
+        "buckets"
+      ]
+    },
+    "Redis": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "required"
+      ]
+    },
+    "Portal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entry": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "menus": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Menu"
+          }
+        },
+        "legacyRedirects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Redirect"
+          }
+        }
+      }
+    },
+    "Menu": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "title": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "permission": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "page",
+        "title"
+      ]
+    },
+    "Redirect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "to": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ]
+    }
+  }
+}

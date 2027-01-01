@@ -392,6 +392,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/orch", s.wrap(s.orch))
 	// 蓝图（#IL2RJ5）：单元清单 + 接口/事件元数据 + 单元之间的依赖边。
 	// 依赖边是项目级的整张图，登记一次写一份全量快照；接口/事件挂在单元上。
+	m.HandleFunc("GET /api/units/{id}/manifest", s.wrap(s.getCapabilityManifest))
+	m.HandleFunc("PUT /api/units/{id}/manifest", s.wrap(s.putCapabilityManifest))
+	m.HandleFunc("POST /api/projects/{id}/manifests/validate", s.wrap(s.validateCapabilityManifests))
 	m.HandleFunc("GET /api/projects/{id}/blueprint", s.wrap(s.blueprint))
 	m.HandleFunc("GET /api/projects/{id}/blueprint/release", s.wrap(s.blueprintRelease))
 	m.HandleFunc("PUT /api/projects/{id}/blueprint/edges", s.wrap(s.saveBlueprintEdges))
