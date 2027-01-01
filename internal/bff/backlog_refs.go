@@ -263,17 +263,20 @@ func (s *Server) backlogChecksWithManualReasons(r *http.Request, job store.Backl
 func projectBacklogView(sources []domain.BacklogSource, draft *domain.BacklogDraft, answers map[string]domain.BacklogAnswer) (*backlogViewDraft, error) {
 	view := backlogViewDraft{BacklogDraft: *draft, StaleStories: []string{}, StaleTasks: []string{}, Confirmable: true,
 		StoryIssues: map[string]*backlogStoryIssue{}}
+	view.Stories = slices.Clone(draft.Stories)
 	view.BacklogChecks = view.BacklogChecks.RecoverBacklogManualReasons(sources)
 	current := map[string]map[string]bool{}
-	if plan, err := domain.GenerateBacklogPlan(sources); err == nil {
-		// 测试步骤来自 AT，缺 AT 时只核对 Story 与 Task。
-		checks, _ := domain.GenerateBacklogChecks(sources, plan)
-		for _, story := range domain.AssembleBacklogDraft(plan, checks).Stories {
-			marks := map[string]bool{}
-			for _, ref := range story.Sources {
-				marks[refKey(ref)] = true
+	if draft.GenerationMode != domain.BacklogGenModeLLM {
+		if plan, err := domain.GenerateBacklogPlan(sources); err == nil {
+			// 测试步骤来自 AT，缺 AT 时只核对 Story 与 Task。
+			checks, _ := domain.GenerateBacklogChecks(sources, plan)
+			for _, story := range domain.AssembleBacklogDraft(plan, checks).Stories {
+				marks := map[string]bool{}
+				for _, ref := range story.Sources {
+					marks[refKey(ref)] = true
+				}
+				current[story.ID] = marks
 			}
-			current[story.ID] = marks
 		}
 	}
 	validStories := map[string]bool{}
@@ -287,6 +290,9 @@ func projectBacklogView(sources []domain.BacklogSource, draft *domain.BacklogDra
 		}
 		// 按编号重算出的引用只是「编号撞上了」，内容与片段也要逐条对上，
 		// 否则旧版 Agent 的过期引用会被当成有效依据。
+		if story.GenerationMode == domain.BacklogGenModeLLM || draft.GenerationMode == domain.BacklogGenModeLLM {
+			stale = domain.ValidateBacklogStoryEvidence(sources, story) != nil
+		}
 		if stale || !sourceRefsMatch(sources, story.Sources) {
 			view.StaleStories = append(view.StaleStories, story.ID)
 			view.Confirmable = false

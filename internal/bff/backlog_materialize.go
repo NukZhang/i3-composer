@@ -205,6 +205,9 @@ func (s *Server) materializeBacklogDraft(ctx context.Context, scope backlogScope
 		retry := false
 		for _, i := range pending {
 			story := draft.Stories[i]
+			if !domain.ValidBacklogDataScope(sources, story.DataScope) {
+				story.DataScope = nil
+			}
 			item, outcome, ok := s.buildBacklogItem(view, scope.unit.ID, job, story, acceptBy, complyBy, defaultData, adText, actor)
 			if !ok {
 				outcomes[i], decided[i] = outcome, true
@@ -418,14 +421,14 @@ func backlogAcceptLines(draft domain.BacklogDraft, story domain.BacklogStory) []
 	return cleanInputs(lines)
 }
 
-// backlogStoryData 推一条 Story 的数据范围：用例自带的「数据」字段优先，
+// backlogStoryData 推一条 Story 的数据范围：合并已核对的表清单与用例自带的「数据」字段，
 // 其次是锁定 AD 正文里真实出现的库表标识，最后才用调用方给的默认范围。
 func backlogStoryData(draft domain.BacklogDraft, story domain.BacklogStory, adText string, defaultData []string) []string {
 	linked := map[string]bool{}
 	for _, id := range story.AcceptanceIDs {
 		linked[id] = true
 	}
-	var own []string
+	own := append([]string(nil), story.DataScope...)
 	for _, test := range draft.Tests {
 		if !linked[test.ID] {
 			continue

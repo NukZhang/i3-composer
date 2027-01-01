@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/dapr/durabletask-go/workflow"
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -93,49 +94,108 @@ func (a *Activities) backlogSources(ctx context.Context, in BacklogGenerationInp
 }
 
 func (a *Activities) planBacklog(ctx context.Context, in BacklogGenerationInput) (domain.BacklogPlan, error) {
-	finishStage, stageErr := a.beginWorkerStage(ctx, "x-ba", in.Request.UnitID, in.Request.ID, "Backlog 需求生成", "生成 Story 与 Task 拆分")
-	if stageErr != nil {
-		return domain.BacklogPlan{}, stageErr
-	}
-	ok := false
-	defer func() { finishStage(ok, 0) }()
-
 	sources, err := a.backlogSources(ctx, in)
 	if err != nil {
 		return domain.BacklogPlan{}, err
 	}
-	out, err := domain.GenerateBacklogPlan(sources)
-	if err != nil {
-		return domain.BacklogPlan{}, err
-	}
-	if err := checkBacklogStageSize(out); err != nil {
-		return domain.BacklogPlan{}, err
-	}
-	ok = true
-	return out, nil
+	return a.generatePlan(ctx, in, sources)
 }
 
 func (a *Activities) checkBacklog(ctx context.Context, in backlogChecksInput) (domain.BacklogChecks, error) {
-	finishStage, stageErr := a.beginWorkerStage(ctx, "x-qa", in.Request.UnitID, in.Request.ID, "Backlog 验收生成", "生成 Test List")
-	if stageErr != nil {
-		return domain.BacklogChecks{}, stageErr
-	}
-	ok := false
-	defer func() { finishStage(ok, 0) }()
-
 	sources, err := a.backlogSources(ctx, in.BacklogGenerationInput)
 	if err != nil {
 		return domain.BacklogChecks{}, err
 	}
-	out, err := domain.GenerateBacklogChecks(sources, in.Plan)
+	return a.generateChecks(ctx, in, sources)
+}
+
+// 生产适配器自己解析员工配置并占槽；其他端口与确定性阶段沿用 Activity 钩子。
+func (a *Activities) backlogWorker(ctx context.Context, in BacklogGenerationInput, worker, stage string, ai bool) (func(bool, int), error) {
+	if m, ok := a.D.BacklogModel.(interface{ ManagesWorkerStage() bool }); ai && ok && m.ManagesWorkerStage() {
+		return func(bool, int) {}, nil
+	}
+	return a.beginWorkerStage(ctx, worker, in.Request.UnitID, in.Request.ID, stage, "Backlog 生成")
+}
+
+var (
+	errBacklogModelCall     = errors.New("Backlog 模型调用失败或输出未通过校验")
+	errBacklogModelEvidence = errors.New("Backlog 模型输出未通过锁定来源与结构校验")
+)
+
+func (a *Activities) generatePlan(ctx context.Context, in BacklogGenerationInput, sources []domain.BacklogSource) (out domain.BacklogPlan, err error) {
+	legacy, legacyErr := domain.GenerateBacklogPlan(sources)
+	template := legacyErr == nil && len(legacy.Stories) > 0
+	for _, story := range legacy.Stories {
+		if strings.HasPrefix(story.ID, domain.BacklogInferredIDPrefix) {
+			template = false
+		}
+	}
+	ai := a.D.BacklogModel != nil && in.Request.Mode != domain.BacklogGenModeDeterministic && (domain.BacklogAD(sources) != nil || !template)
+	finish, err := a.backlogWorker(ctx, in, "x-ba", "Backlog 需求生成", ai)
 	if err != nil {
-		return domain.BacklogChecks{}, err
+		return out, err
 	}
-	if err := checkBacklogStageSize(out); err != nil {
-		return domain.BacklogChecks{}, err
+	tokens := 0
+	defer func() { finish(err == nil, tokens) }()
+	if !ai {
+		return legacy, legacyErr
 	}
-	ok = true
-	return out, nil
+	result, err := a.D.BacklogModel.GeneratePlan(ctx, in.Request.UnitID, in.Request.ID, sources)
+	tokens = result.Tokens
+	if err == nil {
+		if domain.ValidateLLMBacklogPlan(sources, result.Output) != nil {
+			err = errBacklogModelEvidence
+		}
+	} else {
+		err = errBacklogModelCall
+	}
+	if err != nil {
+		if !template || ctx.Err() != nil {
+			return out, err
+		}
+		legacy.GenerationMode = domain.BacklogGenModeDeterministic
+		legacy.FallbackReason = err.Error() + "，已按锁定 PRD 模板生成"
+		legacy.Tokens = tokens
+		return legacy, nil
+	}
+	out = result.Output
+	out.GenerationMode, out.Model, out.Tokens, out.FallbackReason = domain.BacklogGenModeLLM, result.Model, tokens, ""
+	for i := range out.Stories {
+		s := &out.Stories[i]
+		s.GenerationMode, s.Model, s.Status = out.GenerationMode, out.Model, "draft"
+	}
+	return out, checkBacklogStageSize(out)
+}
+
+func (a *Activities) generateChecks(ctx context.Context, in backlogChecksInput, sources []domain.BacklogSource) (out domain.BacklogChecks, err error) {
+	ai := in.Plan.GenerationMode == domain.BacklogGenModeLLM && in.Request.Mode != domain.BacklogGenModeDeterministic
+	finish, err := a.backlogWorker(ctx, in.BacklogGenerationInput, "x-qa", "Backlog 验收生成", ai)
+	if err != nil {
+		return out, err
+	}
+	tokens := 0
+	defer func() { finish(err == nil, tokens) }()
+	if !ai {
+		return domain.GenerateBacklogChecks(sources, in.Plan)
+	}
+	if a.D.BacklogModel == nil {
+		return out, errors.New("验收阶段缺少模型")
+	}
+	result, err := a.D.BacklogModel.GenerateChecks(ctx, in.Request.UnitID, in.Request.ID, sources, in.Plan)
+	tokens = result.Tokens
+	if err == nil {
+		if domain.ValidateLLMBacklogChecks(sources, in.Plan, result.Output) != nil {
+			err = errBacklogModelEvidence
+		}
+	} else {
+		err = errBacklogModelCall
+	}
+	if err != nil {
+		return out, err
+	}
+	out = result.Output
+	out.CheckTokens = tokens
+	return out, checkBacklogStageSize(out)
 }
 
 func (a *Activities) detectBacklogConflicts(ctx context.Context, in backlogConflictsInput) ([]domain.BacklogConflict, error) {

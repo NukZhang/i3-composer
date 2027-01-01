@@ -72,7 +72,9 @@ func trackedBacklogGeneration(ctx *workflow.WorkflowContext) (any, error) {
 }
 
 func (a *Activities) trackedBacklogPlan(ctx context.Context, in BacklogGenerationInput) (backlogStageResult[domain.BacklogPlan], error) {
-	return runBacklogStage(ctx, a, in, store.BacklogStagePlan, backlogPlanFailure, domain.GenerateBacklogPlan,
+	return runBacklogStage(ctx, a, in, store.BacklogStagePlan, backlogPlanFailure, func(sources []domain.BacklogSource) (domain.BacklogPlan, error) {
+		return a.generatePlan(ctx, in, sources)
+	},
 		func(plan domain.BacklogPlan) []store.BacklogGenerationArtifact {
 			return []store.BacklogGenerationArtifact{{Kind: "stories", Count: len(plan.Stories)}, {Kind: "tasks", Count: len(plan.Tasks)}}
 		})
@@ -81,7 +83,7 @@ func (a *Activities) trackedBacklogPlan(ctx context.Context, in BacklogGeneratio
 func (a *Activities) trackedBacklogChecks(ctx context.Context, in backlogChecksInput) (backlogStageResult[domain.BacklogChecks], error) {
 	return runBacklogStage(ctx, a, in.BacklogGenerationInput, store.BacklogStageChecks, backlogChecksFailure,
 		func(sources []domain.BacklogSource) (domain.BacklogChecks, error) {
-			return domain.GenerateBacklogChecks(sources, in.Plan)
+			return a.generateChecks(ctx, in, sources)
 		},
 		func(checks domain.BacklogChecks) []store.BacklogGenerationArtifact {
 			return []store.BacklogGenerationArtifact{{Kind: "tests", Count: len(checks.Tests)}}
@@ -133,6 +135,11 @@ func backlogActivityFailureReason(err error, fallback string) string {
 }
 
 func backlogFailureReason(err error, fallback string) string {
+	for _, safe := range []error{errBacklogModelCall, errBacklogModelEvidence} {
+		if errors.Is(err, safe) {
+			return safe.Error()
+		}
+	}
 	var duplicate *domain.BacklogDuplicateIDError
 	if errors.As(err, &duplicate) {
 		switch duplicate.Kind {

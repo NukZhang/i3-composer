@@ -175,11 +175,18 @@ func (s *Server) startBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 		return err
 	}
 	var in struct {
+		Mode         string `json:"mode,omitempty"`
 		SnapshotSeq  int    `json:"snapshotSeq"`
 		SnapshotHash string `json:"snapshotHash"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
+	}
+	if in.Mode == "auto" {
+		in.Mode = ""
+	}
+	if in.Mode != "" && in.Mode != domain.BacklogGenModeDeterministic {
+		return fmt.Errorf("%w：不支持的生成模式", errBadRequest)
 	}
 	if in.SnapshotSeq < 1 || !backlogDigestPattern.MatchString(in.SnapshotHash) {
 		return fmt.Errorf("%w：需要锁定快照的序号和哈希", errBadRequest)
@@ -198,6 +205,10 @@ func (s *Server) startBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 			return job.RetryOf == "" && job.SnapshotSeq == in.SnapshotSeq && job.SnapshotHash == in.SnapshotHash
 		})
 		if i >= 0 {
+			if jobs[i].Mode != in.Mode {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "该快照已按其他模式预约生成"})
+				return nil
+			}
 			// 恢复已写入的预约沿用旧快照，新版本只影响下一次创建。
 			return s.dispatchBacklogGeneration(w, r, scope, s.reconcileBacklogGeneration(r.Context(), r.Context(), jobs[i]))
 		}
@@ -218,7 +229,7 @@ func (s *Server) startBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 		key := artifacts.DigestOf([]byte(s.Log.Prefix() + "\x00" + snapshot.Hash))
 		id := "backlog_" + strings.ReplaceAll(scope.unit.ID, "-", "_") + "_" + strconv.Itoa(snapshot.Seq) + "_" + key[7:31]
 		request := store.BacklogGenerationRequest{
-			ID: id, ProjectID: snapshot.ProjectID, UnitID: snapshot.UnitID, RegistrySeq: snapshot.RegistrySeq,
+			Mode: in.Mode, ID: id, ProjectID: snapshot.ProjectID, UnitID: snapshot.UnitID, RegistrySeq: snapshot.RegistrySeq,
 			SnapshotSeq: snapshot.Seq, SnapshotHash: snapshot.Hash,
 			WorkflowVersion: store.BacklogGenerationTrackedWorkflow,
 		}
@@ -462,13 +473,11 @@ func (s *Server) BacklogGenerationSources(ctx context.Context, log *store.Store,
 			return nil, fmt.Errorf("%w：锁定快照缺少 %s", errNotFound, kind)
 		}
 		pin := pins[i]
-		text, err := s.backlogPinnedSource(scope, pin)
+		source, err := s.backlogGenerationSource(scope, pin)
 		if err != nil {
 			return nil, err
 		}
-		sources = append(sources, domain.BacklogSource{
-			Kind: pin.Kind, Version: pin.Version, Format: pin.Format, Digest: pin.Digest, SourceSeq: pin.SourceSeq, Text: text,
-		})
+		sources = append(sources, source)
 	}
 	return sources, nil
 }

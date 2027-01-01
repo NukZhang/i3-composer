@@ -319,6 +319,17 @@ func (s *Server) readBacklogSnapshotInput(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) backlogPinnedSource(scope backlogScope, pin store.BacklogInputPin) (string, error) {
+	return s.readBacklogPin(scope, pin, nil)
+}
+
+func (s *Server) backlogGenerationSource(scope backlogScope, pin store.BacklogInputPin) (domain.BacklogSource, error) {
+	src := domain.BacklogSource{Kind: pin.Kind, Version: pin.Version, Format: pin.Format, Digest: pin.Digest, SourceSeq: pin.SourceSeq}
+	text, err := s.readBacklogPin(scope, pin, &src)
+	src.Text = text
+	return src, err
+}
+
+func (s *Server) readBacklogPin(scope backlogScope, pin store.BacklogInputPin, src *domain.BacklogSource) (string, error) {
 	var version *store.BRDVersion
 	var pbc *store.View
 	var err error
@@ -346,6 +357,23 @@ func (s *Server) backlogPinnedSource(scope backlogScope, pin store.BacklogInputP
 			reason = "原件与锁定的来源或哈希不一致"
 		}
 		return "", fmt.Errorf("%w：无法核实快照原件：%s", store.ErrSnapshotChanged, reason)
+	}
+	// 仅在原件校验完成后附加内存上下文，不参与快照摘要。
+	if src != nil {
+		if pin.Kind == string(domain.AD) {
+			if v, ok := domain.LatestVersion(pbc.Versions, domain.AD); ok && v.Structured != nil && !v.Structured.IsMacroSkeleton() {
+				src.StructuredAD = v.Structured
+			}
+		}
+		if pin.Kind == string(domain.Proto) && pin.Format == "html" {
+			v, _ := domain.LatestVersion(pbc.Versions, domain.Proto)
+			for _, meta := range pbc.ProtoImports {
+				if meta.Seq == v.PrototypeImportSeq {
+					src.ProtoSummary = domain.BuildPBCProtoSummaryFromHTML(meta.FileName, []byte(content), 4500)
+					break
+				}
+			}
+		}
 	}
 	return content, nil
 }

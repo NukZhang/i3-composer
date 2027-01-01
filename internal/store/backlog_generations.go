@@ -32,6 +32,7 @@ const (
 )
 
 type BacklogGenerationRequest struct {
+	Mode                string               `json:"mode,omitempty"`
 	ID                  string               `json:"id"`
 	ProjectID           string               `json:"projectId"`
 	UnitID              string               `json:"unitId"`

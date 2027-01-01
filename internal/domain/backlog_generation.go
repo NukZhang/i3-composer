@@ -18,12 +18,14 @@ import (
 )
 
 type BacklogSource struct {
-	Kind      string `json:"kind"`
-	Version   string `json:"version"`
-	Format    string `json:"format"`
-	Text      string `json:"text"`
-	Digest    string `json:"digest"`
-	SourceSeq int    `json:"sourceSeq"`
+	StructuredAD *ADContract `json:"-"`
+	ProtoSummary string      `json:"-"`
+	Kind         string      `json:"kind"`
+	Version      string      `json:"version"`
+	Format       string      `json:"format"`
+	Text         string      `json:"text"`
+	Digest       string      `json:"digest"`
+	SourceSeq    int         `json:"sourceSeq"`
 }
 
 type BacklogSourceRef struct {
@@ -45,16 +47,20 @@ const BacklogInferredIDPrefix = "US-AUTO-"
 const StaleBacklogStory = "stale"
 
 type BacklogStory struct {
-	ID            string             `json:"id"`
-	Title         string             `json:"title"`
-	Role          string             `json:"role"`
-	Capability    string             `json:"capability"`
-	Value         string             `json:"value"`
-	Priority      string             `json:"priority"`
-	Status        string             `json:"status"`
-	Sources       []BacklogSourceRef `json:"sources"`
-	AcceptanceIDs []string           `json:"acceptanceIds"`
-	DependsOn     []string           `json:"dependsOn"`
+	GenerationMode string             `json:"generationMode,omitempty"`
+	Model          string             `json:"model,omitempty"`
+	ADRefs         []string           `json:"adRefs,omitempty"`
+	DataScope      []string           `json:"dataScope,omitempty"`
+	ID             string             `json:"id"`
+	Title          string             `json:"title"`
+	Role           string             `json:"role"`
+	Capability     string             `json:"capability"`
+	Value          string             `json:"value"`
+	Priority       string             `json:"priority"`
+	Status         string             `json:"status"`
+	Sources        []BacklogSourceRef `json:"sources"`
+	AcceptanceIDs  []string           `json:"acceptanceIds"`
+	DependsOn      []string           `json:"dependsOn"`
 	// StaleReason 只在页面投影里出现：这条在锁定输入上算不出来时说明为什么。
 	// 生成结果本身不写这个字段（omitempty）。
 	StaleReason string `json:"staleReason,omitempty"`
@@ -95,14 +101,19 @@ type BacklogGap struct {
 }
 
 type BacklogPlan struct {
-	Stories     []BacklogStory `json:"stories"`
-	Tasks       []BacklogTask  `json:"tasks"`
-	EmptyReason string         `json:"emptyReason"`
+	GenerationMode string         `json:"generationMode,omitempty"`
+	Model          string         `json:"model,omitempty"`
+	Tokens         int            `json:"tokens,omitempty"`
+	FallbackReason string         `json:"fallbackReason,omitempty"`
+	Stories        []BacklogStory `json:"stories"`
+	Tasks          []BacklogTask  `json:"tasks"`
+	EmptyReason    string         `json:"emptyReason"`
 }
 
 type BacklogChecks struct {
-	Tests []BacklogTest `json:"tests"`
-	Gaps  []BacklogGap  `json:"gaps"`
+	CheckTokens int           `json:"checkTokens,omitempty"`
+	Tests       []BacklogTest `json:"tests"`
+	Gaps        []BacklogGap  `json:"gaps"`
 }
 
 // unmappedStoryReason 是「这条 Story 没有任何完整且已关联的验收用例」缺口的固定原因。
@@ -202,7 +213,7 @@ type BacklogDraft struct {
 const (
 	backlogSourceLimit = 2 << 20
 	backlogHTMLLimit   = 20 << 20
-	backlogOutputLimit = 256 << 10
+	backlogOutputLimit = 512 << 10
 	backlogBlockLimit  = 256
 	backlogRowLimit    = 1024
 )
@@ -380,6 +391,8 @@ func GenerateBacklogChecks(sources []BacklogSource, plan BacklogPlan) (BacklogCh
 }
 
 func AssembleBacklogDraft(plan BacklogPlan, checks BacklogChecks) BacklogDraft {
+	plan.Tokens += checks.CheckTokens
+	checks.CheckTokens = 0
 	byStory := map[string][]string{}
 	for _, test := range checks.Tests {
 		for _, id := range test.StoryIDs {
