@@ -1839,3 +1839,416 @@ func TestBuildAIReworkCodingPromptInjectsPersistenceRisks(t *testing.T) {
 		}
 	}
 }
+
+// TestAutonomousAIReworkInheritsContractRefAcrossRounds 验证连续多轮 AI 自动整改落新代码草稿时，
+// 完整继承前版的 ContractRef（含 AD 版本、确认人、授权 GrantID、Digest、Scope），
+// 避免基于已授权 ADContract 生成的代码在整改后被前端误标为「契约未使用」。
+func TestAutonomousAIReworkInheritsContractRefAcrossRounds(t *testing.T) {
+	prevPoll := aiReworkPollInterval
+	prevHook := onAIReworkDone
+	aiReworkPollInterval = 10 * time.Millisecond
+	t.Cleanup(func() {
+		aiReworkPollInterval = prevPoll
+		onAIReworkDone = prevHook
+	})
+
+	var (
+		mu          sync.Mutex
+		codingRound int
+		reviewRound int
+	)
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		sys := ""
+		for _, m := range req.Messages {
+			if m.Role == "system" {
+				sys = m.Content
+			}
+		}
+		var reply string
+		mu.Lock()
+		if strings.Contains(sys, "自动代码评审专家") {
+			reviewRound++
+			if reviewRound == 1 {
+				reply = "## 1. 评审结论\n结论：需修改。仍缺碳因子版本校验。\n<!-- i3-review-json {\"verdict\":\"changes_requested\",\"summary\":\"仍缺碳因子版本校验\"} -->"
+			} else {
+				reply = "## 1. 评审结论\n结论：通过（可进入 AT 验收打 tag）。\n<!-- i3-review-json {\"verdict\":\"pass\",\"summary\":\"第2轮整改通过\"} -->"
+			}
+		} else {
+			codingRound++
+			reply = fmt.Sprintf("===FILE: main.go===\npackage main\nfunc round() int { return %d }\nfunc main() {}\n===END_FILE===", codingRound)
+		}
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":    "chatcmpl-contract-inherit",
+			"model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": reply},
+			}},
+			"usage": map[string]any{"total_tokens": 120},
+		})
+	}))
+	defer mockLLM.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+
+	const pbc, itemID = "pbc-contract-inherit", "US-77"
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-contract", "name": "契约继承验证项目",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: pbc, Name: "能碳管理域", Kind: "pbc", Proj: "p-contract",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	adMD := "# 能碳管理域 · AD\n\n## 接口\n\n| 方法 | 路径 | 说明 | 入参 | 出参 |\n|---|---|---|---|---|\n| GET | `/api/factors` | 查询碳因子 | code | items |\n"
+	c, _ := domain.ExtractADStructure(adMD, "1.0.4")
+	c.Confirmed, c.ConfirmedBy, c.ConfirmedAt = true, "PA", "01-01 07:31"
+	if _, err := h.st.Append(t.Context(), pbc, store.FactArtifactDrafted, "PA", domain.Version{
+		T: domain.AD, V: "1.0.4", At: "01-01 07:31", By: "PA", Source: domain.SourceManual,
+		St: domain.StAccepted, MD: adMD, Structured: &c,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), pbc, store.FactItemCreated, "BA", store.Item{
+		ID: itemID, Kind: "Story", Title: "发布碳因子版本", PBC: pbc,
+		Accept: []string{"支持碳因子发布与查询"}, AcceptBy: "BA", ComplyBy: "SA",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantContract := &domain.ContractRef{
+		T:       domain.AD,
+		V:       "1.0.4",
+		Unit:    pbc,
+		By:      "PA",
+		At:      "01-01 07:31",
+		GrantID: "ADG-" + pbc + "-2",
+		Digest:  "sha256:ff551398147f316f6f069ae04a63e7ff6fa1cf9877012033c5e72506ce69b4ad",
+		Scope:   []string{"api", "event"},
+		Legacy:  false,
+	}
+	if _, err := h.st.Append(t.Context(), pbc, store.FactArtifactDrafted, "x-fe", domain.Version{
+		T: domain.Code, V: "1.0.7", At: "01-01 08:00", By: "x-fe", Source: "生成", St: domain.StAccepted,
+		Files:    map[string]string{"main.go": "package main\nfunc round() int { return 0 }\nfunc main() {}\n"},
+		Contract: wantContract.Clone(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), pbc, store.FactItemBlocked, "ai-reviewer", map[string]any{
+		"id": itemID, "reason": "需补充碳因子版本校验", "by": "ai-reviewer",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	stopSim := make(chan struct{})
+	go func() {
+		lastSeq := 0
+		for {
+			select {
+			case <-stopSim:
+				return
+			case <-time.After(15 * time.Millisecond):
+				facts, err := h.st.Load(context.Background(), pbc)
+				if err != nil {
+					continue
+				}
+				v, err := store.Project(pbc, facts)
+				if err != nil || v.Seq == lastSeq {
+					continue
+				}
+				lastSeq = v.Seq
+				if it := v.Items[itemID]; it != nil && it.Run == "running" {
+					for step := 0; step < 5; step++ {
+						_, _ = h.st.Append(context.Background(), pbc, store.FactItemStepDone, "i3-pipeline", map[string]any{
+							"id": itemID, "step": step, "at": "01-01 08:10",
+						})
+					}
+					_, _ = h.st.Append(context.Background(), pbc, store.FactItemWaiting, "i3-pipeline", map[string]any{
+						"id": itemID,
+					})
+				}
+			}
+		}
+	}()
+	defer close(stopSim)
+
+	doneCh := make(chan struct {
+		verdict string
+		rounds  int
+		err     error
+	}, 1)
+	onAIReworkDone = func(_, _, finalVerdict string, rounds int, err error) {
+		doneCh <- struct {
+			verdict string
+			rounds  int
+			err     error
+		}{finalVerdict, rounds, err}
+	}
+
+	resp, _ := h.do(t, http.MethodPost, "/api/items/"+itemID+"/assist?pbc="+pbc, map[string]any{
+		"action": "ai_rework",
+	}, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ai_rework start failed: %d", resp.StatusCode)
+	}
+	select {
+	case res := <-doneCh:
+		if res.err != nil || res.verdict != "pass" || res.rounds != 2 {
+			t.Fatalf("期望 2 轮连续整改通过，实际 verdict=%q rounds=%d err=%v", res.verdict, res.rounds, res.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("等待连续整改超时")
+	}
+
+	facts, err := h.st.Load(t.Context(), pbc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := store.Project(pbc, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := v.Versions[domain.Code]
+	if len(codes) != 3 {
+		t.Fatalf("期望产出 1.0.7 -> 1.0.8 -> 1.0.9 共 3 个代码版本，实际 %d", len(codes))
+	}
+	for _, idx := range []int{1, 2} {
+		got := codes[idx]
+		if got.Source != domain.SourceAIRework {
+			t.Fatalf("CODE %s 来源应为 %q，实际 %q", got.V, domain.SourceAIRework, got.Source)
+		}
+		if got.Contract == nil {
+			t.Fatalf("CODE %s 丢失了前版 ContractRef", got.V)
+		}
+		if got.Contract.T != wantContract.T ||
+			got.Contract.V != wantContract.V ||
+			got.Contract.Unit != wantContract.Unit ||
+			got.Contract.By != wantContract.By ||
+			got.Contract.At != wantContract.At ||
+			got.Contract.GrantID != wantContract.GrantID ||
+			got.Contract.Digest != wantContract.Digest ||
+			got.Contract.Legacy != wantContract.Legacy ||
+			!slices.Equal(got.Contract.Scope, wantContract.Scope) {
+			t.Fatalf("CODE %s 继承的 ContractRef 不一致：got=%+v want=%+v", got.V, got.Contract, wantContract)
+		}
+	}
+	// 验证 /api/state 与 /api/artifacts/ad-structure 读链路均正确带出继承后的契约引用。
+	stateResp, stateOut := h.do(t, http.MethodGet, "/api/state?pbc="+pbc, nil, RolePA)
+	if stateResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/state failed: %d", stateResp.StatusCode)
+	}
+	versMap, _ := stateOut["versions"].(map[string]any)
+	codeList, _ := versMap["code"].([]any)
+	latestCode, _ := codeList[len(codeList)-1].(map[string]any)
+	latestContract, ok := latestCode["contract"].(map[string]any)
+	if !ok || latestContract["v"] != "1.0.4" || latestContract["grantId"] != wantContract.GrantID || latestContract["digest"] != wantContract.Digest {
+		t.Fatalf("/api/state 最新代码版本应带完整契约引用：%v", latestCode)
+	}
+	adResp, adOut := h.do(t, http.MethodGet, "/api/artifacts/ad-structure?pbc="+pbc, nil, RolePA)
+	if adResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/artifacts/ad-structure failed: %d", adResp.StatusCode)
+	}
+	codeTrace, ok := adOut["codeContract"].(map[string]any)
+	if !ok || codeTrace["v"] != "1.0.4" || codeTrace["code"] != "1.0.9" || codeTrace["by"] != "PA" {
+		t.Fatalf("/api/artifacts/ad-structure 应返回最新整改版本的契约追溯：%v", adOut["codeContract"])
+	}
+}
+
+// TestAutonomousAIReworkDoesNotFabricateContractWhenBaseHasNone 反向验证：
+// 当基础代码草稿本身未绑定已确认契约（Contract == nil，即 contractUsed=false）时，
+// 即使单元账本已有已确认 AD，AI 自动整改落新草稿后也必须保持 Contract == nil，不误标为已使用契约。
+func TestAutonomousAIReworkDoesNotFabricateContractWhenBaseHasNone(t *testing.T) {
+	prevPoll := aiReworkPollInterval
+	prevHook := onAIReworkDone
+	aiReworkPollInterval = 10 * time.Millisecond
+	t.Cleanup(func() {
+		aiReworkPollInterval = prevPoll
+		onAIReworkDone = prevHook
+	})
+
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		sys := ""
+		for _, m := range req.Messages {
+			if m.Role == "system" {
+				sys = m.Content
+			}
+		}
+		reply := "===FILE: main.go===\npackage main\nfunc round() int { return 1 }\nfunc main() {}\n===END_FILE==="
+		if strings.Contains(sys, "自动代码评审专家") {
+			reply = "## 1. 评审结论\n结论：通过。\n<!-- i3-review-json {\"verdict\":\"pass\",\"summary\":\"整改通过\"} -->"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":    "chatcmpl-no-contract",
+			"model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": reply},
+			}},
+			"usage": map[string]any{"total_tokens": 90},
+		})
+	}))
+	defer mockLLM.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+
+	const pbc, itemID = "pbc-no-contract", "US-78"
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-nocontract", "name": "无契约反向验证项目",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: pbc, Name: "无契约单元", Kind: "pbc", Proj: "p-nocontract",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	adMD := "# 无契约单元 · AD\n\n## 接口\n\n| 方法 | 路径 | 说明 | 入参 | 出参 |\n|---|---|---|---|---|\n| GET | `/api/items` | 列表 | q | items |\n"
+	c, _ := domain.ExtractADStructure(adMD, "1.0.2")
+	c.Confirmed, c.ConfirmedBy, c.ConfirmedAt = true, "PA", "01-01 07:31"
+	if _, err := h.st.Append(t.Context(), pbc, store.FactArtifactDrafted, "PA", domain.Version{
+		T: domain.AD, V: "1.0.2", At: "01-01 07:31", By: "PA", Source: domain.SourceManual,
+		St: domain.StAccepted, MD: adMD, Structured: &c,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), pbc, store.FactItemCreated, "BA", store.Item{
+		ID: itemID, Kind: "Story", Title: "无契约基础代码整改", PBC: pbc,
+		Accept: []string{"修复基础逻辑"}, AcceptBy: "BA", ComplyBy: "SA",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 基础代码版本明确 Contract == nil（未基于已确认契约生成）。
+	if _, err := h.st.Append(t.Context(), pbc, store.FactArtifactDrafted, "x-fe", domain.Version{
+		T: domain.Code, V: "1.0.1", At: "01-01 08:00", By: "x-fe", Source: "生成", St: domain.StAccepted,
+		Files: map[string]string{"main.go": "package main\nfunc round() int { return 0 }\nfunc main() {}\n"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), pbc, store.FactItemBlocked, "ai-reviewer", map[string]any{
+		"id": itemID, "reason": "需要修复逻辑", "by": "ai-reviewer",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	stopSim := make(chan struct{})
+	go func() {
+		lastSeq := 0
+		for {
+			select {
+			case <-stopSim:
+				return
+			case <-time.After(15 * time.Millisecond):
+				facts, err := h.st.Load(context.Background(), pbc)
+				if err != nil {
+					continue
+				}
+				v, err := store.Project(pbc, facts)
+				if err != nil || v.Seq == lastSeq {
+					continue
+				}
+				lastSeq = v.Seq
+				if it := v.Items[itemID]; it != nil && it.Run == "running" {
+					for step := 0; step < 5; step++ {
+						_, _ = h.st.Append(context.Background(), pbc, store.FactItemStepDone, "i3-pipeline", map[string]any{
+							"id": itemID, "step": step, "at": "01-01 08:10",
+						})
+					}
+					_, _ = h.st.Append(context.Background(), pbc, store.FactItemWaiting, "i3-pipeline", map[string]any{
+						"id": itemID,
+					})
+				}
+			}
+		}
+	}()
+	defer close(stopSim)
+
+	doneCh := make(chan struct {
+		verdict string
+		rounds  int
+		err     error
+	}, 1)
+	onAIReworkDone = func(_, _, finalVerdict string, rounds int, err error) {
+		doneCh <- struct {
+			verdict string
+			rounds  int
+			err     error
+		}{finalVerdict, rounds, err}
+	}
+
+	resp, _ := h.do(t, http.MethodPost, "/api/items/"+itemID+"/assist?pbc="+pbc, map[string]any{
+		"action": "ai_rework",
+	}, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ai_rework start failed: %d", resp.StatusCode)
+	}
+	select {
+	case res := <-doneCh:
+		if res.err != nil || res.verdict != "pass" || res.rounds != 1 {
+			t.Fatalf("期望 1 轮整改通过，实际 verdict=%q rounds=%d err=%v", res.verdict, res.rounds, res.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("等待整改超时")
+	}
+
+	facts, err := h.st.Load(t.Context(), pbc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := store.Project(pbc, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, ok := domain.LatestVersion(v.Versions, domain.Code)
+	if !ok || latest.V != "1.0.2" || latest.Source != domain.SourceAIRework {
+		t.Fatalf("期望最新代码为 1.0.2 SourceAIRework，实际 %+v", latest)
+	}
+	if latest.Contract != nil {
+		t.Fatalf("前版 Contract 为 nil 时不应伪造契约引用：%+v", latest.Contract)
+	}
+	stateResp, stateOut := h.do(t, http.MethodGet, "/api/state?pbc="+pbc, nil, RolePA)
+	if stateResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/state failed: %d", stateResp.StatusCode)
+	}
+	versMap, _ := stateOut["versions"].(map[string]any)
+	codeList, _ := versMap["code"].([]any)
+	latestCode, _ := codeList[len(codeList)-1].(map[string]any)
+	if _, hasContract := latestCode["contract"]; hasContract {
+		t.Fatalf("/api/state 不应为无契约整改草稿输出 contract 字段：%v", latestCode)
+	}
+	adResp, adOut := h.do(t, http.MethodGet, "/api/artifacts/ad-structure?pbc="+pbc, nil, RolePA)
+	if adResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/artifacts/ad-structure failed: %d", adResp.StatusCode)
+	}
+	if _, hasTrace := adOut["codeContract"]; hasTrace {
+		t.Fatalf("/api/artifacts/ad-structure 不应返回 codeContract：%v", adOut["codeContract"])
+	}
+}

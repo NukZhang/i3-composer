@@ -407,3 +407,46 @@ func TestDDDGoFilesV2ContractWithoutLegacyEntitiesBuildsAndTests(t *testing.T) {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 }
+
+// 验证内置业务预览 HTML 的 <head> 均携带零开销 data favicon，避免浏览器控制台报 /favicon.ico 404。
+func TestDDDPreviewHTMLIncludesDataFavicon(t *testing.T) {
+	const wantIcon = `<link rel="icon" href="data:,">`
+	shape := ShapeOf(Spec{UnitID: "pbc-energy", UnitName: "能碳管理域", ADContract: sampleContract()})
+	html := dddPreviewHTML(shape)
+	headStart := strings.Index(html, "<head>")
+	headEnd := strings.Index(html, "</head>")
+	if headStart < 0 || headEnd <= headStart {
+		t.Fatalf("dddPreviewHTML 缺少 <head>...</head>：%s", html)
+	}
+	if !strings.Contains(html[headStart:headEnd], wantIcon) {
+		t.Fatalf("dddPreviewHTML 的 <head> 应包含 %s，实际：\n%s", wantIcon, html[headStart:headEnd])
+	}
+
+	files := DDDGoFiles(Spec{UnitID: "pbc-energy", UnitName: "能碳管理域", ADContract: sampleContract()})
+	router := files["interfaces/httpapi/router.go"]
+	if !strings.Contains(router, `<link rel=\"icon\" href=\"data:,\">`) {
+		t.Fatalf("生成的 router.go 预览页常量应包含 data favicon")
+	}
+
+	// 同包其余内置预览 HTML 同步检查。
+	matFiles := materialCode(Spec{UnitID: "mat-demo", UnitName: "材料入库"})
+	if !strings.Contains(matFiles["web/index.html"], wantIcon) {
+		t.Fatalf("materialinbound/web/index.html 应包含 %s", wantIcon)
+	}
+	if body, err := javaStoryTemplates.ReadFile("java_story/index.html"); err != nil || !strings.Contains(string(body), wantIcon) {
+		t.Fatalf("java_story/index.html 应包含 %s (err=%v)", wantIcon, err)
+	}
+	jvFiles := legacyJavaVueFiles(Spec{UnitID: "pbc-jv", UnitName: "监管域", Title: "列表", ADText: "Vue 3 + Spring Boot 3"})
+	foundJV := false
+	for _, f := range jvFiles {
+		if f.Path == "frontend/index.html" {
+			foundJV = true
+			if !strings.Contains(f.Content, `<link rel="icon" href="data:,"`) {
+				t.Fatalf("Java+Vue 内置 frontend/index.html 应包含 data favicon：%s", f.Content)
+			}
+		}
+	}
+	if !foundJV {
+		t.Fatal("未找到 Java+Vue 内置 frontend/index.html")
+	}
+}

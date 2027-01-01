@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -116,6 +117,16 @@ type ContractRef struct {
 	Scope   []string `json:"scope,omitempty"`
 	// Legacy 表示这条引用来自迁移口径（旧单元没有授权事实，已确认即视为已授权）。
 	Legacy bool `json:"legacy,omitempty"`
+}
+
+// Clone 返回 ContractRef 的深拷贝，避免新草稿与前版共享 Scope 切片；r 为 nil 时返回 nil。
+func (r *ContractRef) Clone() *ContractRef {
+	if r == nil {
+		return nil
+	}
+	cp := *r
+	cp.Scope = slices.Clone(r.Scope)
+	return &cp
 }
 
 // Chain 是「代码 ← 契约 ← AD」的一条可读链（页面直接显示这句话）。
