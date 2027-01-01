@@ -88,8 +88,12 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	}
 	// 每个项目下有几个交付单元：侧栏和项目页都要用。
 	count := map[string]int{}
+	independent := map[string]bool{}
 	for _, u := range uv.Units {
 		count[u.Proj]++
+		if u.Repo != nil {
+			independent[u.Proj] = true
+		}
 	}
 	// BRD 摘要：版本线在 units 日志里，项目日志只存「挂了哪份 BRD」。
 	// 这里按项目重放一次，让侧栏的「v1.2 / 待建」跟着真实版本走。
@@ -125,6 +129,9 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 		}
 		if checkProjectAccess(pv, p.ID, c, false) != nil {
 			continue
+		}
+		if independent[p.ID] {
+			p.RepoMode = "multi-repo"
 		}
 		projectsOut = append(projectsOut, p)
 	}

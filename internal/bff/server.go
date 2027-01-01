@@ -288,6 +288,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST "+s.MCPPath(), s.mcpHandler)
 	m.HandleFunc("POST /api/projects/{id}/brd/pull", s.wrap(s.brdPull))
 	// 项目绑定 Git 仓库（#229）：绑定、解绑、连通性测试与提交。
+	m.HandleFunc("GET /api/projects/{id}/repos", s.wrap(s.projectRepos))
+	m.HandleFunc("PUT /api/projects/{id}/assembly-repo", s.wrap(s.assemblyRepo))
+	m.HandleFunc("DELETE /api/projects/{id}/assembly-repo", s.wrap(s.assemblyRepo))
+	m.HandleFunc("PUT /api/units/{id}/repo", s.wrap(s.bindUnitRepo))
+	m.HandleFunc("DELETE /api/units/{id}/repo", s.wrap(s.bindUnitRepo))
+	m.HandleFunc("POST /api/units/{id}/repo/validate-delivery", s.wrap(s.validateDelivery))
 	m.HandleFunc("GET /api/projects/{id}/repo", s.wrap(s.projectRepo))
 	m.HandleFunc("POST /api/projects/{id}/repo", s.wrap(s.bindProjectRepo))
 	m.HandleFunc("DELETE /api/projects/{id}/repo", s.wrap(s.unbindProjectRepo))

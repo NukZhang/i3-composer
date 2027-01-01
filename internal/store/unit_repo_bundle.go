@@ -13,6 +13,7 @@ import (
 
 // UnitRepoBundleInput 是构建单个交付单元「工程文件 + 源码」完整仓库文件集的输入。
 type UnitRepoBundleInput struct {
+	CleanDelivery  bool
 	ProjectName    string
 	Unit           Unit
 	BRD            *BRDView
@@ -173,6 +174,13 @@ func BuildUnitRepoFiles(in UnitRepoBundleInput) map[string]string {
 	// 5) 若源码中没有 README.md，则生成单元工程索引说明，保证空单元首次同步也有有意义的提交内容。
 	if _, exists := files["README.md"]; !exists {
 		files["README.md"] = buildUnitReadme(in, codeVersion, len(codeFiles), docSummary, specSummary)
+	}
+	if in.CleanDelivery {
+		for p := range files {
+			if domain.ForbiddenDeliveryPath(p) != nil {
+				delete(files, p)
+			}
+		}
 	}
 	return files
 }
@@ -356,10 +364,15 @@ func appendItemSpecFiles(files map[string]string, in UnitRepoBundleInput) []stri
 			generated = append(generated, "`review.md`")
 		}
 
-		// 对所有符合条件的工作项始终生成可审计的执行快照。
-		files[dir+"/audit.md"] = buildItemAuditMarkdown(in, it)
-		generated = append(generated, "`audit.md`")
+		// 客户交付不附内部执行快照，也不生成指向快照的索引。
+		if !in.CleanDelivery {
+			files[dir+"/audit.md"] = buildItemAuditMarkdown(in, it)
+			generated = append(generated, "`audit.md`")
+		}
 
+		if len(generated) == 0 {
+			continue
+		}
 		label := strings.TrimSpace(it.ID)
 		if label == "" {
 			label = itemID

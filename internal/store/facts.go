@@ -163,7 +163,11 @@ const (
 	FactProjectRepoBound   = "project.repo.bound"
 	FactProjectRepoUnbound = "project.repo.unbound"
 	// 交付单元绑定独立 Git 仓库（#IL1RJC）：未配置项目级外部仓库时，每个单元默认在托管 GitLab 群组下拥有独立仓库。
-	FactUnitRepoBound = "unit.repo.bound"
+	FactProjectAssemblyRepoBound   = "project.assembly-repo.bound"
+	FactProjectAssemblyRepoUnbound = "project.assembly-repo.unbound"
+	FactUnitRepoUnbound            = "unit.repo.unbound"
+	FactUnitRepoBaseline           = "unit.repo.baseline"
+	FactUnitRepoBound              = "unit.repo.bound"
 	// 交付完成后把代码提交到绑定仓库（#229）：记下仓库提交 SHA 与本账提交号。
 	FactRepoCommitted = "project.repo.committed"
 

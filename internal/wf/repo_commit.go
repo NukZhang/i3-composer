@@ -2,6 +2,7 @@ package wf
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -30,10 +31,11 @@ func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.
 	if store.HasOp(facts, in.OpID+"/repo/commit") {
 		return nil
 	}
-	proj, err := a.unitProject(ctx, in.Input)
+	unit, err := a.repoUnit(ctx, in.Input)
 	if err != nil {
 		return err
 	}
+	proj := unit.Proj
 	var (
 		binding     *store.RepoBinding
 		projectName string
@@ -55,7 +57,8 @@ func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.
 			}
 		}
 	}
-	if binding == nil {
+	binding = unit.SourceRepo(binding)
+	if binding == nil || (unit.Repo != nil && unit.Repo.Managed) {
 		// 项目未绑定外部仓库时，若启用了默认托管 GitLab，按「一个交付单元一个仓库」自动托管并同步。
 		if a.D.DefaultGitLab == nil {
 			return nil
@@ -82,10 +85,36 @@ func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.
 	if err != nil {
 		return fmt.Errorf("项目已绑定 Git 仓库，但无法提交代码：%w", err)
 	}
+	// 吊销只更新凭据账本，密文仍可能存在。独立仓必须确认凭据仍有效。
+	if unit.Repo != nil {
+		entries, err := log.Load(ctx, "integrations")
+		if err != nil {
+			return err
+		}
+		active := false
+		for _, f := range entries {
+			switch f.Type {
+			case store.FactGitCredentialAdded, store.FactGitCredentialRotated, store.FactGitCredentialRevoked:
+				var m gitcred.Meta
+				if err := json.Unmarshal(f.Payload, &m); err != nil {
+					return err
+				}
+				if m.ID == binding.CredentialID {
+					active = f.Type != store.FactGitCredentialRevoked && !m.Revoked && m.Provider == binding.Provider
+				}
+			}
+		}
+		if !active {
+			return fmt.Errorf("独立仓凭据不可用")
+		}
+	}
 	creds := gitcred.New(log.Client(), log.StateStore(), key)
 	sec, err := creds.Load(ctx, binding.CredentialID)
 	if err != nil {
 		return fmt.Errorf("读取仓库凭据失败：%w", err)
+	}
+	if sec.Provider != binding.Provider {
+		return fmt.Errorf("仓库凭据提供方不匹配")
 	}
 	message := head.Msg
 	if strings.TrimSpace(message) == "" {
@@ -170,6 +199,9 @@ func (a *Activities) autoSyncDefaultGitLab(
 	}
 
 	var repoBinding store.UnitRepoBinding
+	if unit.Repo != nil && !unit.Repo.Managed {
+		return store.ErrSnapshotChanged
+	}
 	if unit.Repo != nil && unit.Repo.Provider == "gitlab" && unit.Repo.Repo != "" {
 		repoBinding = *unit.Repo
 	} else {
@@ -234,10 +266,7 @@ func (a *Activities) autoSyncDefaultGitLab(
 	if branch == "" {
 		branch = cfg.Branch
 	}
-	baseURL := strings.TrimSpace(repoBinding.BaseURL)
-	if baseURL == "" {
-		baseURL = cfg.BaseURL
-	}
+	baseURL := cfg.BaseURL
 	message := strings.TrimSpace(head.Msg)
 	if message == "" {
 		message = fmt.Sprintf("同步交付单元 %s（%s）工程文件与源码", unit.Name, head.No)
@@ -266,32 +295,35 @@ func (a *Activities) autoSyncDefaultGitLab(
 	return err
 }
 
-// unitProject 解析工作项所属项目：优先用工作流快照，旧实例回登记账本读。
-func (a *Activities) unitProject(ctx context.Context, in Input) (string, error) {
-	if in.Unit != nil && in.Unit.Proj != "" {
-		return in.Unit.Proj, nil
-	}
+// 即使工作流快照含项目 ID，也必须读取最新单元绑定，避免换绑后误推旧仓。
+func (a *Activities) repoUnit(ctx context.Context, in Input) (store.Unit, error) {
 	reg := a.logOf(in)
 	if reg.Prefix() != "" {
 		reg = reg.Shared()
 	}
 	facts, err := reg.Load(ctx, "units")
 	if err != nil {
-		return "", err
+		return store.Unit{}, err
 	}
 	uv, err := store.ProjectUnits(facts)
 	if err != nil {
-		return "", err
+		return store.Unit{}, err
 	}
 	for _, u := range uv.Units {
 		if u.ID == in.PBC {
-			return u.Proj, nil
+			if in.Unit != nil && in.Unit.Proj != "" && in.Unit.Proj != u.Proj {
+				return store.Unit{}, store.ErrSnapshotChanged
+			}
+			return u, nil
 		}
 	}
 	if u, ok := uv.Removed[in.PBC]; ok {
-		return u.Proj, nil
+		return store.Unit{Proj: u.Proj}, nil
 	}
-	return "", nil
+	if in.Unit != nil {
+		return store.Unit{Proj: in.Unit.Proj}, nil
+	}
+	return store.Unit{}, nil
 }
 
 func prefixFiles(subdir string, files map[string]string) map[string]string {

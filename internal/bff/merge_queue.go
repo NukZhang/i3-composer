@@ -1278,79 +1278,41 @@ func defaultGitWTBaseDir() string {
 	return filepath.Join(os.TempDir(), "i3-composer-gitwt")
 }
 
-// resolveUnitGitTarget 依次查找项目外部仓库绑定与单元默认托管 GitLab 绑定，
+// resolveUnitGitTarget 优先使用单元绑定，兼容旧项目仓，
 // 返回统一供 gitwt 与 scm 使用的仓库访问上下文；未绑定仓库时返回 bound=false。
 func (s *Server) resolveUnitGitTarget(ctx context.Context, unitID string) (unitGitTarget, bool, error) {
-	unit, err := s.registeredUnit(ctx, unitID)
+	b, err := s.resolveEffectiveUnitRepo(ctx, unitID)
+	if err != nil || b == nil {
+		return unitGitTarget{}, false, err
+	}
+	ref, err := s.unitRepoRef(ctx, b)
 	if err != nil {
 		return unitGitTarget{}, false, err
 	}
-	if projectRepo, err := s.projectRepoForProject(ctx, unit.Proj); err == nil && projectRepo != nil {
-		_, baseURL, token, err := s.credentialFor(ctx, projectRepo.CredentialID)
+	branch := strings.TrimSpace(b.Branch)
+	if branch == "" {
+		branch, err = scm.DefaultBranch(ctx, scmHTTPClient, ref)
 		if err != nil {
 			return unitGitTarget{}, false, err
 		}
-		branch := strings.TrimSpace(projectRepo.Branch)
 		if branch == "" {
-			branch = "main"
+			return unitGitTarget{}, false, fmt.Errorf("仓库没有默认分支")
 		}
-		remoteURL := remoteCloneURL(projectRepo.Provider, baseURL, projectRepo.Repo)
-		ref := scm.Ref{
-			Provider: projectRepo.Provider,
-			BaseURL:  baseURL,
-			Repo:     projectRepo.Repo,
-			Token:    token,
-		}
-		return unitGitTarget{
-			RepoConfig: gitwt.RepoConfig{
-				UnitID:      unitID,
-				RemoteURL:   remoteURL,
-				BaseBranch:  branch,
-				Token:       token,
-				AuthorName:  "Ginloop",
-				AuthorEmail: "i3-composer@localhost",
-			},
-			SCMRef:     ref,
-			BaseBranch: branch,
-			Managed:    false,
-		}, true, nil
 	}
-
-	if unit.Repo != nil && strings.TrimSpace(unit.Repo.Repo) != "" {
-		baseURL := strings.TrimSpace(unit.Repo.BaseURL)
-		token := ""
-		if unit.Repo.Managed && s.defaultGitLab != nil {
-			if baseURL == "" {
-				baseURL = s.defaultGitLab.BaseURL
-			}
-			token = s.defaultGitLab.Token
-		}
-		branch := strings.TrimSpace(unit.Repo.Branch)
-		if branch == "" {
-			branch = "main"
-		}
-		remoteURL := remoteCloneURL(unit.Repo.Provider, baseURL, unit.Repo.Repo)
-		ref := scm.Ref{
-			Provider: unit.Repo.Provider,
-			BaseURL:  baseURL,
-			Repo:     unit.Repo.Repo,
-			Token:    token,
-		}
-		return unitGitTarget{
-			RepoConfig: gitwt.RepoConfig{
-				UnitID:      unitID,
-				RemoteURL:   remoteURL,
-				BaseBranch:  branch,
-				Token:       token,
-				AuthorName:  "Ginloop",
-				AuthorEmail: "i3-composer@localhost",
-			},
-			SCMRef:     ref,
-			BaseBranch: branch,
-			Managed:    unit.Repo.Managed,
-		}, true, nil
-	}
-	return unitGitTarget{}, false, nil
+	remoteURL := remoteCloneURL(b.Provider, ref.BaseURL, b.Repo)
+	return unitGitTarget{
+		RepoConfig: gitwt.RepoConfig{
+			UnitID:      unitID,
+			RemoteURL:   remoteURL,
+			BaseBranch:  branch,
+			Token:       ref.Token,
+			AuthorName:  "Ginloop",
+			AuthorEmail: "i3-composer@localhost",
+		},
+		SCMRef:     ref,
+		BaseBranch: branch,
+		Managed:    b.managed,
+	}, true, nil
 }
 
 func remoteCloneURL(provider, baseURL, repo string) string {

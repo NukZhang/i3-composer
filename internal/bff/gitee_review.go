@@ -307,7 +307,7 @@ func (s *Server) readGiteeReviewStatus(ctx context.Context, c reqCtx, id string,
 	if err != nil {
 		return err
 	}
-	binding, err := s.projectRepoForProject(ctx, unit.Proj)
+	binding, err := s.projectRepoForUnit(ctx, id)
 	if err != nil {
 		return err
 	}

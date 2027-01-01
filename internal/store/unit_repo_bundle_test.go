@@ -574,3 +574,15 @@ func TestBuildUnitRepoFilesRendersStructuredADAndMacroAD(t *testing.T) {
 		t.Fatal("macro_skeleton unit should still include docs/project-ad.md when project macro AD exists")
 	}
 }
+
+func TestUnitRepoBundleCleanDelivery(t *testing.T) {
+	in := UnitRepoBundleInput{View: &View{Items: map[string]*Item{"US": {ID: "US", Run: "done"}}, Versions: map[domain.Artifact][]domain.Version{domain.Code: {{Files: map[string]string{"app.go": "ok", ".i3-state/data": "private", ".env": "private", "specs/source/audit.md": "private", ".env.example": "sample"}}}}}}
+	if _, ok := BuildUnitRepoFiles(in)["specs/US/audit.md"]; !ok {
+		t.Fatal("旧导出应保留审计")
+	}
+	in.CleanDelivery = true
+	files := BuildUnitRepoFiles(in)
+	if files["app.go"] != "ok" || files[".env.example"] != "sample" || len(files) != 3 || strings.Contains(files["README.md"], "audit.md") {
+		t.Fatal(files)
+	}
+}

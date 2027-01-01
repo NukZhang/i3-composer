@@ -312,13 +312,20 @@ func (s *Server) syncUnitRepo(w http.ResponseWriter, r *http.Request, c reqCtx) 
 }
 
 func (s *Server) syncUnitRepoInternal(ctx context.Context, unitID, actor, message string) (unitRepoSyncResult, error) {
+	return s.syncUnitRepoTarget(ctx, unitID, actor, message, false)
+}
+
+func (s *Server) syncUnitRepoTarget(ctx context.Context, unitID, actor, message string, managedOnly bool) (unitRepoSyncResult, error) {
 	bundle, err := s.loadUnitRepoBundle(ctx, unitID)
 	if err != nil {
 		return unitRepoSyncResult{}, err
 	}
 	unit := bundle.unit
 	projectName := bundle.projectName
-	projectRepo := bundle.projectRepo
+	projectRepo := unit.SourceRepo(bundle.projectRepo)
+	if unit.Repo != nil && unit.Repo.Managed {
+		projectRepo = nil
+	}
 	v := bundle.view
 	files := bundle.allFiles
 	if len(files) == 0 {
@@ -337,8 +344,11 @@ func (s *Server) syncUnitRepoInternal(ctx context.Context, unitID, actor, messag
 		}
 	}
 
-	// 1) 若所属项目显式绑定了外部 GitHub/GitLab 仓库，优先同步到项目绑定的仓库。
+	// 1) 外部独立仓优先，未绑定单元仓时沿用项目仓的子目录。
 	if projectRepo != nil {
+		if managedOnly {
+			return unitRepoSyncResult{}, store.ErrSnapshotChanged
+		}
 		if projectRepo.Provider == gitcred.GiteeProvider {
 			return unitRepoSyncResult{}, fmt.Errorf("%w：%w", errBadRequest, gitcred.ErrGiteeReadOnly)
 		}
@@ -526,7 +536,7 @@ func (s *Server) provisionUnitDefaultGitLab(ctx context.Context, unit store.Unit
 	if projectRepo, err := s.projectRepoForProject(provisionCtx, unit.Proj); err == nil && projectRepo != nil {
 		return nil, nil
 	}
-	res, err := s.syncUnitRepoInternal(provisionCtx, unit.ID, actor, fmt.Sprintf("初始化交付单元 %s 工程仓库", unit.Name))
+	res, err := s.syncUnitRepoTarget(provisionCtx, unit.ID, actor, fmt.Sprintf("初始化交付单元 %s 工程仓库", unit.Name), true)
 	if err != nil {
 		slog.Warn("新建单元默认托管 GitLab 建仓/初始化失败（可稍后在界面重试同步）", "unit", unit.ID, "err", err)
 		return nil, err
@@ -590,7 +600,7 @@ func (s *Server) TriggerDefaultGitLabDocSync(unitID, actor, message string) {
 			slog.Warn("自动同步工程文档跳过：读取项目仓库绑定失败", "unit", unitID, "err", err)
 			return
 		}
-		if projectRepo != nil {
+		if projectRepo != nil || (unit.Repo != nil && !unit.Repo.Managed) {
 			// 项目已绑定外部仓库时，绝不私自直推外部主干，交由显式同步或 AutoPR 流程处理。
 			return
 		}
@@ -598,7 +608,7 @@ func (s *Server) TriggerDefaultGitLabDocSync(unitID, actor, message string) {
 			slog.Info("单元正处于活跃 DAG Worktree 批次中，跳过直推 main 同步工程文档", "unit", unitID, "message", msg)
 			return
 		}
-		if _, err := s.syncUnitRepoInternal(ctx, unitID, actor, msg); err != nil {
+		if _, err := s.syncUnitRepoTarget(ctx, unitID, actor, msg, true); err != nil {
 			syncErr = err
 			slog.Warn("自动同步工程文档到默认托管 GitLab 失败（不影响主业务，可稍后手动重试）", "unit", unitID, "message", msg, "err", err)
 			return
@@ -626,4 +636,45 @@ func repoWebURL(provider, baseURL, repo string) string {
 	default:
 		return ""
 	}
+}
+
+// 只在调用 SCM 前解密，读取绑定或判断 AutoPR 不需要令牌。
+type effectiveUnitRepo struct {
+	*store.RepoBinding
+	managed bool
+}
+
+func (s *Server) resolveEffectiveUnitRepo(ctx context.Context, id string) (*effectiveUnitRepo, error) {
+	u, err := s.registeredUnit(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if b := u.SourceRepo(nil); b != nil {
+		return &effectiveUnitRepo{b, u.Repo.Managed}, nil
+	}
+	b, err := s.projectRepoForProject(ctx, u.Proj)
+	if err != nil || b == nil {
+		return nil, err
+	}
+	return &effectiveUnitRepo{b, false}, nil
+}
+
+func (s *Server) unitRepoRef(ctx context.Context, b *effectiveUnitRepo) (scm.Ref, error) {
+	ref := scm.Ref{Provider: b.Provider, Repo: b.Repo}
+	if b.managed {
+		if s.defaultGitLab == nil || b.Provider != "gitlab" {
+			return scm.Ref{}, errors.New("默认 GitLab 未配置")
+		}
+		ref.BaseURL, ref.Token = s.defaultGitLab.BaseURL, s.defaultGitLab.Token
+	} else {
+		meta, url, token, err := s.credentialFor(ctx, b.CredentialID)
+		if err != nil {
+			return scm.Ref{}, err
+		}
+		if meta.Provider != b.Provider {
+			return scm.Ref{}, errors.New("凭据与仓库提供方不一致")
+		}
+		ref.BaseURL, ref.Token = url, token
+	}
+	return ref, nil
 }

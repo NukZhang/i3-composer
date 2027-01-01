@@ -164,6 +164,11 @@ func TestVerifiedSkipsRepoWhenNotBound(t *testing.T) {
 // 自动评审开启时，交付提交必须落在 i3/<unit>/<commit> 这个交付分支上，
 // 并从绑定分支起头——否则评审没有可比较的差异（GitHub 会回 422 No commits between）。
 func TestAutoCommitRepoTargetsDeliveryBranch(t *testing.T) {
+	t.Run("项目仓", func(t *testing.T) { testDeliveryBranch(t, false) })
+	t.Run("独立仓覆盖项目仓", func(t *testing.T) { testDeliveryBranch(t, true) })
+}
+
+func testDeliveryBranch(t *testing.T, independent bool) {
 	ds := httptest.NewServer(newFakeState())
 	defer ds.Close()
 	ctx := t.Context()
@@ -201,6 +206,19 @@ func TestAutoCommitRepoTargetsDeliveryBranch(t *testing.T) {
 		"repo": map[string]any{"provider": "gitlab", "repo": "group/demo", "branch": "main", "autoPr": true, "credentialId": "gc1"},
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if independent {
+		for _, fact := range []struct {
+			ledger, typ string
+			data        any
+		}{
+			{"projects", store.FactProjectRepoBound, map[string]any{"id": "p1", "repo": store.RepoBinding{Provider: "gitlab", Repo: "group/legacy", CredentialID: "legacy"}}},
+			{"units", store.FactUnitRepoBound, map[string]any{"id": "svc", "repo": store.UnitRepoBinding{Provider: "gitlab", Repo: "group/demo", Branch: "main", AutoPR: true, CredentialID: "gc1"}}},
+		} {
+			if _, err := log.Append(ctx, fact.ledger, fact.typ, "PA", fact.data); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if _, err := log.Append(ctx, "integrations", store.FactGitCredentialAdded, "SA", map[string]any{
 		"id": "gc1", "provider": "gitlab", "mask": "****",

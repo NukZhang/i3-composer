@@ -14,6 +14,7 @@ import "encoding/json"
 
 // RepoBaseline 是一条「项目现状结论」，由 project.repo.baseline 落账。
 type RepoBaseline struct {
+	Unit     string         `json:"unit,omitempty"`
 	Proj     string         `json:"id"`
 	Provider string         `json:"provider"`
 	Repo     string         `json:"repo"`
@@ -78,4 +79,32 @@ func RepoBaselines(facts []Fact) (map[string]*RepoBaseline, error) {
 		out[b.Proj] = &b
 	}
 	return out, nil
+}
+
+// UnitRepoBaselines 只读单元账本，同一单元以后写入的基线为准。
+func UnitRepoBaselines(facts []Fact) (map[string]*RepoBaseline, error) {
+	out := map[string]*RepoBaseline{}
+	for _, f := range facts {
+		if f.Type != FactUnitRepoBaseline {
+			continue
+		}
+		var b RepoBaseline
+		if err := json.Unmarshal(f.Payload, &b); err != nil {
+			return nil, err
+		}
+		if b.Unit != "" {
+			b.Seq = f.Seq
+			out[b.Unit] = &b
+		}
+	}
+	return out, nil
+}
+
+// SourceRepo 是 BFF 与 Activity 共用的源码目标选择规则。装配仓不参与回落。
+func (u Unit) SourceRepo(legacy *RepoBinding) *RepoBinding {
+	b := u.Repo
+	if b == nil || b.Repo == "" {
+		return legacy
+	}
+	return &RepoBinding{Provider: b.Provider, Repo: b.Repo, Branch: b.Branch, Subdir: b.Subdir, AutoPR: b.AutoPR, CredentialID: b.CredentialID}
 }

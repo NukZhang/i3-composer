@@ -22,6 +22,10 @@ import (
 // UnitRepoBinding 是交付单元级的 Git 仓库绑定（一个交付单元一个仓库）。
 // 当项目未绑定外部 Git 仓库时，默认托管在服务端配置的 GitLab 群组下（Managed=true）。
 type UnitRepoBinding struct {
+	Subdir       string `json:"subdir,omitempty"`
+	AutoPR       bool   `json:"autoPr,omitempty"`
+	Role         string `json:"role,omitempty"`
+	WebhookID    string `json:"webhookId,omitempty"`
 	Provider     string `json:"provider"`
 	BaseURL      string `json:"baseUrl,omitempty"`
 	Repo         string `json:"repo"`
@@ -363,7 +367,7 @@ func projectUnits(facts []Fact, recordRegistration func(Unit)) (*UnitsView, erro
 				}
 			}
 
-		case FactUnitRepoBound:
+		case FactUnitRepoBound, FactUnitRepoUnbound:
 			var p struct {
 				ID   string           `json:"id"`
 				Repo *UnitRepoBinding `json:"repo"`
@@ -371,11 +375,15 @@ func projectUnits(facts []Fact, recordRegistration func(Unit)) (*UnitsView, erro
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
-			if p.ID == "" || p.Repo == nil {
+			if p.ID == "" || (f.Type == FactUnitRepoBound && p.Repo == nil) {
 				continue
 			}
 			for i := range v.Units {
 				if v.Units[i].ID == p.ID {
+					if f.Type == FactUnitRepoUnbound {
+						v.Units[i].Repo = nil
+						break
+					}
 					repoCopy := *p.Repo
 					v.Units[i].Repo = &repoCopy
 					break

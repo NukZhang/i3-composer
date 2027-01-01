@@ -40,67 +40,50 @@ func (s *Server) verifyReleaseGitReviews(ctx context.Context, proj, env string, 
 	if err != nil {
 		return nil, err
 	}
-	var binding *store.RepoBinding
-	for _, p := range projects.Projects {
-		if p.ID == proj {
-			binding = p.Repo
-			break
-		}
-	}
-	// 项目压根没绑定仓库时，这是明确的前置条件缺失（不是「Git 评审判不了」）。
-	// 直接点名「未绑定仓库」并阻止本次发布，避免绕进「无法读取仓库、凭据或目标分支」（Gitee #IL3GBO B12）。
-	if binding == nil || strings.TrimSpace(binding.Repo) == "" {
-		firstUnit := ""
-		for _, u := range units {
-			if _, needsReview := snapshots[u.ID]; needsReview {
-				firstUnit = u.ID
-				break
-			}
-		}
-		detail := fmt.Sprintf("未绑定仓库，预发/生产不可用（当前目标环境：%s）；请先在项目配置中绑定 Git 仓库并完成 PR/MR 合并评审", env)
-		errMsg := fmt.Sprintf("项目 %s 未绑定仓库，预发/生产不可用（当前目标环境：%s）；请先绑定 Git 仓库并完成评审后再发布", proj, env)
-		if env != "预发" && env != "生产" {
-			detail = fmt.Sprintf("未绑定仓库，当前已开启严格评审门禁，%s 不可用；请先在项目配置中绑定 Git 仓库并完成 PR/MR 合并评审", env)
-			errMsg = fmt.Sprintf("项目 %s 未绑定仓库，当前已开启严格评审门禁，%s 不可用；请先绑定 Git 仓库并完成评审后再发布", proj, env)
-		}
-		return &releaseReviewBlock{
-			Error: errMsg,
-			Unit:  firstUnit,
-			Gate:  domain.Gate{Key: "git-review", Label: "Git 评审", OK: false, Unknown: false, Detail: detail},
-		}, nil
-	}
-	// 外部慢请求不能无限等待。读回失败仍按准入前置未满足处理，不沿用缓存。
 	gitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	var ref scm.Ref
-	var base string
-	if binding != nil && binding.Provider != gitcred.GiteeProvider {
-		meta, baseURL, token, err := s.credentialFor(ctx, binding.CredentialID)
-		if err == nil && meta.Provider == binding.Provider {
-			ref = scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token}
-			base = baseBranchName(binding)
-			if base == "" {
-				base, _ = scm.DefaultBranch(gitCtx, scmHTTPClient, ref)
-			}
-		}
-	}
-
 	for i := range units {
 		unit := &units[i]
 		snapshot, needsReview := snapshots[unit.ID]
 		if !needsReview {
 			continue
 		}
+		target, err := s.resolveEffectiveUnitRepo(gitCtx, unit.ID)
+		if err != nil {
+			return nil, err
+		}
+		if target == nil || target.Repo == "" {
+			firstUnit := unit.ID
+			detail := fmt.Sprintf("未绑定仓库，预发/生产不可用（当前目标环境：%s）；请先在项目配置中绑定 Git 仓库并完成 PR/MR 合并评审", env)
+			errMsg := fmt.Sprintf("项目 %s 未绑定仓库，预发/生产不可用（当前目标环境：%s）；请先绑定 Git 仓库并完成评审后再发布", proj, env)
+			if env != "预发" && env != "生产" {
+				detail = fmt.Sprintf("未绑定仓库，当前已开启严格评审门禁，%s 不可用；请先在项目配置中绑定 Git 仓库并完成 PR/MR 合并评审", env)
+				errMsg = fmt.Sprintf("项目 %s 未绑定仓库，当前已开启严格评审门禁，%s 不可用；请先绑定 Git 仓库并完成评审后再发布", proj, env)
+			}
+			return &releaseReviewBlock{
+				Error: errMsg,
+				Unit:  firstUnit,
+				Gate:  domain.Gate{Key: "git-review", Label: "Git 评审", OK: false, Unknown: false, Detail: detail},
+			}, nil
+		}
+		binding := target.RepoBinding
+		var ref scm.Ref
+		var base string
+		if binding.Provider != gitcred.GiteeProvider {
+			if ref, err = s.unitRepoRef(gitCtx, target); err == nil {
+				base = baseBranchName(binding)
+				if base == "" {
+					base, _ = scm.DefaultBranch(gitCtx, scmHTTPClient, ref)
+				}
+			}
+		}
 		reviews, err := store.ProjectReviews(unit.ID, snapshot.facts)
 		if err != nil {
 			return nil, err
 		}
-		var subdir string
-		if binding != nil {
-			subdir = binding.Subdir
-		}
+		subdir := binding.Subdir
 		reviewRef, reviewBase, giteeRepoID, giteeSource := ref, base, int64(0), ""
-		if binding != nil && binding.Provider == gitcred.GiteeProvider {
+		if binding.Provider == gitcred.GiteeProvider {
 			reviewRef.Provider = binding.Provider
 			head := deliveryBranch(unit.ID, unit.Commit)
 			if s.giteeWrite.authorizesReview(proj, head, *binding) {

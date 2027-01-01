@@ -116,7 +116,7 @@ func (s *Server) unitReview(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	}
 	// 现场读平台。读失败时保留账本里的最后结论，并带 checkedError——
 	// 不把「读不到」写成「状态变了」。
-	binding, err := s.projectRepoForUnit(r.Context(), id)
+	binding, err := s.resolveEffectiveUnitRepo(r.Context(), id)
 	if err != nil || binding == nil {
 		resp.CheckedAt, resp.CheckedError = nowStamp(), "项目还没有绑定仓库"
 		writeJSON(w, http.StatusOK, resp)
@@ -127,14 +127,14 @@ func (s *Server) unitReview(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		writeJSON(w, http.StatusOK, resp)
 		return nil
 	}
-	_, baseURL, token, err := s.credentialFor(r.Context(), binding.CredentialID)
+	ref, err := s.unitRepoRef(r.Context(), binding)
 	if err != nil {
 		resp.CheckedAt, resp.CheckedError = nowStamp(), err.Error()
 		writeJSON(w, http.StatusOK, resp)
 		return nil
 	}
 	rv, err := scm.GetReview(r.Context(), scmHTTPClient, scm.ReviewRef{
-		Ref:    scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token},
+		Ref:    ref,
 		Number: resp.Review.Number,
 	})
 	resp.CheckedAt = nowStamp()
@@ -172,12 +172,12 @@ func (s *Server) readReviewPreparation(ctx context.Context, id string, v *store.
 	if domain.ParseKind(unit.Kind) != domain.KindPBC {
 		return nil, nil
 	}
-	binding, err := s.projectRepoForProject(ctx, unit.Proj)
+	binding, err := s.resolveEffectiveUnitRepo(ctx, id)
 	if err != nil || binding == nil || binding.AutoPR {
 		return nil, err
 	}
 	if binding.Provider == gitcred.GiteeProvider {
-		return s.readGiteeReviewPreparation(ctx, unit, *binding, v)
+		return s.readGiteeReviewPreparation(ctx, unit, *binding.RepoBinding, v)
 	}
 	commit := v.Commits[0]
 	req, err := s.deliveryReviewTarget(ctx, binding, id, commit.No)
@@ -264,7 +264,7 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string, ma
 	if len(v.Commits) == 0 || v.Commits[0].Tag != tag {
 		return nil, fmt.Errorf("%w：tag %s 不在当前 HEAD 上，先打 tag 再提评审", errBadRequest, tag)
 	}
-	binding, err := s.projectRepoForProject(ctx, unit.Proj)
+	binding, err := s.resolveEffectiveUnitRepo(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +282,7 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string, ma
 		if err := c.requireSigned(); err != nil {
 			return nil, err
 		}
-		return s.openGiteeReview(ctx, c, unit, *binding, v)
+		return s.openGiteeReview(ctx, c, unit, *binding.RepoBinding, v)
 	}
 	// 幂等：同一 tag 已经开过就直接读回，不重复开。
 	recs, err := s.loadReviews(ctx, id)
@@ -392,13 +392,13 @@ func recordedReviewForTag(recs *store.ReviewsView, tag string) *store.ReviewRef 
 	return nil
 }
 
-func (s *Server) deliveryReviewTarget(ctx context.Context, binding *store.RepoBinding, unit, commit string) (scm.ReviewRequest, error) {
-	req := scm.ReviewRequest{Head: deliveryBranch(unit, commit), Base: baseBranchName(binding)}
-	_, baseURL, token, err := s.credentialFor(ctx, binding.CredentialID)
+func (s *Server) deliveryReviewTarget(ctx context.Context, binding *effectiveUnitRepo, unit, commit string) (scm.ReviewRequest, error) {
+	req := scm.ReviewRequest{Head: deliveryBranch(unit, commit), Base: baseBranchName(binding.RepoBinding)}
+	ref, err := s.unitRepoRef(ctx, binding)
 	if err != nil {
 		return req, err
 	}
-	req.Ref = scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token}
+	req.Ref = ref
 	if req.Base == "" {
 		// 老绑定可能没写分支，仓库的默认分支也可能不是 main。
 		req.Base, err = scm.DefaultBranch(ctx, scmHTTPClient, req.Ref)
@@ -549,26 +549,13 @@ func (s *Server) loadReviews(ctx context.Context, id string) (*store.ReviewsView
 	return store.ProjectReviews(id, facts)
 }
 
-// projectRepoForUnit 由单元反查所属项目的仓库绑定。
-//
-// 单元登记在共享账本上（units 日志不带 LEDGER_PREFIX 前缀）：隔离实例里读 s.Log
-// 只会得到空的单元表，于是打 tag 后的自动评审整段被跳过、也不报错。
+// 保留打 tag 时的调用入口，绑定选择与手动评审一致。
 func (s *Server) projectRepoForUnit(ctx context.Context, unit string) (*store.RepoBinding, error) {
-	facts, err := s.sharedLog().Load(ctx, unitsLog)
-	if err != nil {
+	b, err := s.resolveEffectiveUnitRepo(ctx, unit)
+	if b == nil {
 		return nil, err
 	}
-	uv, err := store.ProjectUnits(facts)
-	if err != nil {
-		return nil, err
-	}
-	proj := ""
-	for _, u := range uv.Units {
-		if u.ID == unit {
-			proj = u.Proj
-		}
-	}
-	return s.projectRepoForProject(ctx, proj)
+	return b.RepoBinding, nil
 }
 
 func (s *Server) projectRepoForProject(ctx context.Context, proj string) (*store.RepoBinding, error) {

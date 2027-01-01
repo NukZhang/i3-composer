@@ -61,14 +61,16 @@ type RepoBinding struct {
 //
 // 名字不叫 Project：那个名字已经给了「重放某本账」的纯函数（project.go）。
 type ProjectRow struct {
-	ID      string         `json:"id"`
-	Ws      string         `json:"ws,omitempty"` // 空 = 未归入工作空间
-	Name    string         `json:"name"`
-	Owner   string         `json:"owner,omitempty"`
-	Shared  bool           `json:"shared,omitempty"`  // 加入别人的项目：原处不动，只出现在你的侧栏
-	Private bool           `json:"private,omitempty"` // 私有项目：非工作空间成员访问返回 403 且不留事实（#IL2RJE）
-	BRD     *ProjectBRDRef `json:"brd,omitempty"`
-	Repo   *RepoBinding   `json:"repo,omitempty"`
+	RepoMode     string         `json:"repoMode,omitempty"`
+	AssemblyRepo *RepoBinding   `json:"assemblyRepo,omitempty"`
+	ID           string         `json:"id"`
+	Ws           string         `json:"ws,omitempty"` // 空 = 未归入工作空间
+	Name         string         `json:"name"`
+	Owner        string         `json:"owner,omitempty"`
+	Shared       bool           `json:"shared,omitempty"`  // 加入别人的项目：原处不动，只出现在你的侧栏
+	Private      bool           `json:"private,omitempty"` // 私有项目：非工作空间成员访问返回 403 且不留事实（#IL2RJE）
+	BRD          *ProjectBRDRef `json:"brd,omitempty"`
+	Repo         *RepoBinding   `json:"repo,omitempty"`
 	// Baseline 是这个项目最近一条「仓库现状结论」（005）。
 	//
 	// 挂在项目行上是为了让 /api/projects 一次带回，侧栏与项目页不用再各发一次请求；
@@ -190,6 +192,24 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 				return nil, err
 			}
 
+		case FactProjectAssemblyRepoBound, FactProjectAssemblyRepoUnbound:
+			var p struct {
+				ID           string
+				Repo         *RepoBinding
+				AssemblyRepo *RepoBinding
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, err
+			}
+			if i, ok := pjSeen[p.ID]; ok {
+				if p.AssemblyRepo == nil {
+					p.AssemblyRepo = p.Repo
+				}
+				if f.Type == FactProjectAssemblyRepoUnbound {
+					p.AssemblyRepo = nil
+				}
+				v.Projects[i].AssemblyRepo = p.AssemblyRepo
+			}
 		case FactProjectCreated, FactProjectJoined, FactProjectArchived, FactProjectRestored, FactProjectRepoBound, FactProjectRepoUnbound:
 			switch f.Type {
 			case FactProjectArchived, FactProjectRestored:
@@ -252,6 +272,7 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 					pj.Repo = v.Projects[i].Repo
 				}
 				// 归档状态、私有标记与 seed 标记不因后续登记被冲掉。
+				pj.AssemblyRepo = v.Projects[i].AssemblyRepo
 				pj.Private = pj.Private || v.Projects[i].Private
 				pj.Archived, pj.ArchivedAt, pj.ArchivedBy = v.Projects[i].Archived, v.Projects[i].ArchivedAt, v.Projects[i].ArchivedBy
 				pj.Seed = pj.Seed || v.Projects[i].Seed
@@ -290,6 +311,14 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 			if b := baselines[v.Projects[i].ID]; b != nil {
 				v.Projects[i].Baseline = b
 			}
+		}
+	}
+	for i := range v.Projects {
+		p := &v.Projects[i]
+		if p.AssemblyRepo != nil {
+			p.RepoMode = "multi-repo"
+		} else if p.Repo != nil {
+			p.RepoMode = "monorepo"
 		}
 	}
 	return v, nil
