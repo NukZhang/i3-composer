@@ -885,6 +885,56 @@ func (p *Pipeline) previewRuntimeEnv(pbc, env string) ([]string, error) {
 // Stop 停掉某个部署（回滚用）。
 func (p *Pipeline) Stop(pbc, env string) { p.Dep.Stop(pbc, env) }
 
+// StopUnit 停掉指定交付单元在全部环境下的本机预览/部署进程（#IL7NK9）。
+func (p *Pipeline) StopUnit(unitID string) int {
+	if p == nil || p.Dep == nil {
+		return 0
+	}
+	return p.Dep.StopUnit(unitID)
+}
+
+// PurgeUnitDirs 安全删除指定交付单元的本地构建工作目录（<WORK_DIR>/<unitID>）
+// 与全部环境的本机预览持久化目录（<ARTIFACT_DIR>/spec-data/<hash>）（#IL7NK9）。
+func (p *Pipeline) PurgeUnitDirs(unitID string, extraEnvs []string) (int, error) {
+	unitID = strings.TrimSpace(unitID)
+	if p == nil || unitID == "" || strings.ContainsAny(unitID, `/\`) || unitID == "." || unitID == ".." || strings.Contains(unitID, "..") {
+		return 0, fmt.Errorf("单元目录标识非法：%q", unitID)
+	}
+	removed := 0
+	if strings.TrimSpace(p.Work) != "" {
+		workDir := filepath.Join(p.Work, unitID)
+		if _, err := os.Stat(workDir); err == nil {
+			if err := os.RemoveAll(workDir); err != nil {
+				return removed, fmt.Errorf("删除单元构建工作目录失败：%w", err)
+			}
+			removed++
+		}
+	}
+	if p.Store != nil && strings.TrimSpace(p.Store.Root()) != "" {
+		prefix := ""
+		if p.Log != nil {
+			prefix = p.Log.Prefix()
+		}
+		envs := map[string]bool{"dev": true, "test": true, "SIT": true, "UAT": true, "预发": true, "生产": true}
+		for _, env := range extraEnvs {
+			if env = strings.TrimSpace(env); env != "" {
+				envs[env] = true
+			}
+		}
+		for env := range envs {
+			identity := artifacts.DigestOf([]byte(prefix + "\x00" + unitID + "\x00" + env))
+			dir := filepath.Join(p.Store.Root(), "spec-data", strings.TrimPrefix(identity, "sha256:"))
+			if _, err := os.Stat(dir); err == nil {
+				if err := os.RemoveAll(dir); err != nil {
+					return removed, fmt.Errorf("删除单元预览数据目录失败：%w", err)
+				}
+				removed++
+			}
+		}
+	}
+	return removed, nil
+}
+
 // StopAll 停掉所有部署。服务退出前必须调它——
 // 部署起的进程是这个流水线起的，不收就留在机器上。
 func (p *Pipeline) StopAll() { p.Dep.StopAll() }

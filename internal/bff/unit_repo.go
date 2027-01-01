@@ -593,6 +593,10 @@ func (s *Server) TriggerDefaultGitLabDocSync(unitID, actor, message string) {
 			slog.Warn("自动同步工程文档跳过：读取交付单元失败", "unit", unitID, "err", err)
 			return
 		}
+		if unit.Deleting || s.isUnitOrProjectDeleting(ctx, unit.ID, unit.Proj) {
+			slog.Info("目标单元或项目正在彻底删除中，跳过自动同步工程文档以避免重建 GitLab 仓", "unit", unitID, "proj", unit.Proj)
+			return
+		}
 		if domain.ParseKind(unit.Kind) != domain.KindPBC {
 			return
 		}

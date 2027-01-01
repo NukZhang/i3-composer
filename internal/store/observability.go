@@ -18,6 +18,15 @@ const (
 func ProjectObservability(facts []Fact) map[string]map[string]domain.ObservabilityProfile {
 	out := map[string]map[string]domain.ObservabilityProfile{}
 	for _, f := range facts {
+		if f.Type == FactProjectDeleted {
+			var p struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(f.Payload, &p) == nil && p.ID != "" {
+				delete(out, p.ID)
+			}
+			continue
+		}
 		if f.Type != FactObservabilityProfileSaved && f.Type != FactObservabilityProfileDisabled {
 			continue
 		}
@@ -44,6 +53,15 @@ type ObservabilityView struct {
 
 func ObservabilityReceipts(facts []Fact, proj, env string) (v ObservabilityView) {
 	for _, f := range facts {
+		if f.Type == FactProjectDeleted {
+			var p struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(f.Payload, &p) == nil && p.ID == proj {
+				v = ObservabilityView{}
+			}
+			continue
+		}
 		if f.Type != FactObservabilityDiscoverySynced && f.Type != FactObservabilityDashboardSynced {
 			continue
 		}
@@ -124,6 +142,15 @@ type AlertView struct {
 func ProjectAlerts(facts []Fact) map[string]*AlertView {
 	out := map[string]*AlertView{}
 	for _, f := range facts {
+		if f.Type == FactProjectDeleted {
+			var p struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(f.Payload, &p) == nil && p.ID != "" {
+				delete(out, p.ID)
+			}
+			continue
+		}
 		// 同账本的发现、看板和配置回执不参与告警重放。
 		switch f.Type {
 		case FactAlertRuleSaved, FactAlertRuleDeleted, FactAlertChannelSaved, FactAlertChannelDeleted, FactAlertEventTriggered, FactAlertEventResolved, FactAlertDeliveryRecorded:

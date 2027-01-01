@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // DefaultGitLab 表示未手动绑定外部 Git 仓库时，交付单元默认托管的目标 GitLab 群组配置。
@@ -103,13 +104,34 @@ type GitLabProjectRequest struct {
 
 // GitLabProject 是 GitLab 群组下创建或查回的项目信息。
 type GitLabProject struct {
-	ID                int64  `json:"id"`
-	Name              string `json:"name"`
-	Path              string `json:"path"`
-	PathWithNamespace string `json:"path_with_namespace"`
-	WebURL            string `json:"web_url"`
-	DefaultBranch     string `json:"default_branch"`
-	Created           bool   `json:"created"`
+	ID                  int64  `json:"id"`
+	Name                string `json:"name"`
+	Path                string `json:"path"`
+	PathWithNamespace   string `json:"path_with_namespace"`
+	Description         string `json:"description,omitempty"`
+	WebURL              string `json:"web_url"`
+	DefaultBranch       string `json:"default_branch"`
+	MarkedForDeletionAt string `json:"marked_for_deletion_at,omitempty"`
+	MarkedForDeletionOn string `json:"marked_for_deletion_on,omitempty"`
+	Created             bool   `json:"created"`
+}
+
+// GitLabDeleteResult 记录删除托管 GitLab 仓库的真实回执（宪法 II：明确区分已永久清除与仅排期延迟删除）。
+type GitLabDeleteResult struct {
+	FullPath             string `json:"fullPath"`
+	ProjectID            int64  `json:"projectId,omitempty"`
+	Deleted              bool   `json:"deleted"`
+	AlreadyGone          bool   `json:"alreadyGone,omitempty"`
+	PermanentlyRemoved   bool   `json:"permanentlyRemoved,omitempty"`
+	ScheduledForDeletion bool   `json:"scheduledForDeletion,omitempty"`
+	Detail               string `json:"detail,omitempty"`
+}
+
+// gitlabDeletePollBackoffs 控制删除后回查 GitLab 确认是否彻底消失的短轮询间隔；单测可覆写以加速。
+var gitlabDeletePollBackoffs = []time.Duration{
+	250 * time.Millisecond,
+	500 * time.Millisecond,
+	1 * time.Second,
 }
 
 var (
@@ -245,6 +267,181 @@ func getGitLabProject(ctx context.Context, client *http.Client, ref Ref, u strin
 	}
 	out.WebURL = strings.TrimRight(ref.BaseURL, "/") + "/" + strings.TrimLeft(out.PathWithNamespace, "/")
 	return out, true, nil
+}
+
+// GetGitLabProject 只读查询指定路径的 GitLab 仓库信息；404 时返回 (zero, false, nil)。
+func GetGitLabProject(ctx context.Context, client *http.Client, cfg *DefaultGitLab, fullPath string) (GitLabProject, bool, error) {
+	if cfg == nil {
+		return GitLabProject{}, false, errors.New("未配置默认 GitLab 托管环境")
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	fullPath = strings.Trim(strings.TrimSpace(fullPath), "/")
+	if baseURL == "" || strings.TrimSpace(cfg.Token) == "" || fullPath == "" {
+		return GitLabProject{}, false, errors.New("GitLab 地址、令牌与仓库路径均不能为空")
+	}
+	ref := Ref{Provider: "gitlab", BaseURL: baseURL, Repo: fullPath, Token: cfg.Token}
+	apiBase, err := ref.apiBase()
+	if err != nil {
+		return GitLabProject{}, false, err
+	}
+	return getGitLabProject(ctx, client, ref, apiBase+"/projects/"+url.PathEscape(fullPath))
+}
+
+func gitlabProjectMarkedForDeletion(p GitLabProject) bool {
+	return strings.TrimSpace(p.MarkedForDeletionAt) != "" || strings.TrimSpace(p.MarkedForDeletionOn) != ""
+}
+
+func wrapGitLabDeleteAuthErr(fullPath string, err error) error {
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) && (statusErr.status == http.StatusUnauthorized || statusErr.status == http.StatusForbidden) {
+		return fmt.Errorf("无权删除 GitLab 仓库 %s（HTTP %d），请检查 I3_DEFAULT_GITLAB_TOKEN 是否具备 Group Owner / Admin 权限及 api scope：%w",
+			fullPath, statusErr.status, err)
+	}
+	return err
+}
+
+// DeleteGitLabProject 幂等地彻底删除托管群组下的 GitLab 仓库（两步清除，兼容自建 GitLab 延迟删除策略）。
+//
+// 安全防线：
+//   - 仅允许删除位于 cfg.Group 命名空间下的仓库，防止越界误删其他群组仓库；
+//   - 目标不存在（404）按幂等成功返回；401/403 明确返回权限错误提示检查 I3_DEFAULT_GITLAB_TOKEN；
+//   - 首次 DELETE 后若实例将其放入延迟删除回收站（marked_for_deletion_at/on 非空），自动以最新
+//     path_with_namespace 发起 permanently_remove=true 二次永久清除；若实例策略禁止立即清除
+//     （400/403），如实返回 ScheduledForDeletion=true 及原始错误，绝不谎报已彻底消失。
+func DeleteGitLabProject(ctx context.Context, client *http.Client, cfg *DefaultGitLab, fullPath string) (GitLabDeleteResult, error) {
+	fullPath = strings.Trim(strings.TrimSpace(fullPath), "/")
+	res := GitLabDeleteResult{FullPath: fullPath}
+	if cfg == nil {
+		return res, errors.New("未配置默认 GitLab 托管环境，拒绝删除远端仓库")
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	group := strings.Trim(strings.TrimSpace(cfg.Group), "/")
+	if baseURL == "" || group == "" || strings.TrimSpace(cfg.Token) == "" || fullPath == "" {
+		return res, errors.New("GitLab 地址、托管群组、访问令牌与仓库路径均不能为空")
+	}
+	if !strings.HasPrefix(strings.ToLower(fullPath), strings.ToLower(group)+"/") {
+		return res, fmt.Errorf("安全拦截：仓库 %s 不属于平台托管群组 %s，拒绝调用远端删除", fullPath, group)
+	}
+
+	ref := Ref{Provider: "gitlab", BaseURL: baseURL, Repo: fullPath, Token: cfg.Token}
+	apiBase, err := ref.apiBase()
+	if err != nil {
+		return res, err
+	}
+
+	// 1) 查询目标仓库；404 视为已删除（幂等成功）。
+	proj, exists, err := getGitLabProject(ctx, client, ref, apiBase+"/projects/"+url.PathEscape(fullPath))
+	if err != nil {
+		return res, wrapGitLabDeleteAuthErr(fullPath, err)
+	}
+	if !exists {
+		res.Deleted = true
+		res.AlreadyGone = true
+		res.PermanentlyRemoved = true
+		res.Detail = "远端 GitLab 仓库已不存在（幂等完成）"
+		return res, nil
+	}
+	res.ProjectID = proj.ID
+	idURL := apiBase + "/projects/" + strconv.FormatInt(proj.ID, 10)
+
+	// 2) 若尚未进入延迟删除态，先发起常规删除 DELETE /api/v4/projects/:id。
+	if !gitlabProjectMarkedForDeletion(proj) {
+		if err := ref.do(ctx, client, http.MethodDelete, idURL, nil, nil); err != nil {
+			var statusErr *httpStatusError
+			if errors.As(err, &statusErr) && statusErr.status == http.StatusNotFound {
+				res.Deleted = true
+				res.AlreadyGone = true
+				res.PermanentlyRemoved = true
+				res.Detail = "远端 GitLab 仓库已不存在（幂等完成）"
+				return res, nil
+			}
+			return res, wrapGitLabDeleteAuthErr(fullPath, err)
+		}
+	}
+
+	// 3) 短轮询回查：确认是否已立即消失，或已被 GitLab 标记进入延迟删除回收站。
+	cur := proj
+	stillExists := true
+	for i := 0; i < len(gitlabDeletePollBackoffs); i++ {
+		if i > 0 {
+			if err := sleepWithContext(ctx, gitlabDeletePollBackoffs[i-1]); err != nil {
+				return res, err
+			}
+		}
+		got, ok, err := getGitLabProject(ctx, client, ref, idURL)
+		if err != nil {
+			return res, wrapGitLabDeleteAuthErr(fullPath, err)
+		}
+		if !ok {
+			stillExists = false
+			break
+		}
+		cur = got
+		if gitlabProjectMarkedForDeletion(cur) {
+			break
+		}
+	}
+	if !stillExists {
+		res.Deleted = true
+		res.PermanentlyRemoved = true
+		res.Detail = "GitLab 仓库已永久删除"
+		return res, nil
+	}
+
+	// 4) 若被标记延迟删除，则以 GitLab 最新 path_with_namespace（兼容 -deleted-<id> 改名）
+	//    发起二次永久清除 DELETE /api/v4/projects/:id?permanently_remove=true&full_path=...
+	if gitlabProjectMarkedForDeletion(cur) {
+		currentPath := strings.Trim(strings.TrimSpace(cur.PathWithNamespace), "/")
+		if currentPath == "" {
+			currentPath = fullPath
+		}
+		permURL := idURL + "?permanently_remove=true&full_path=" + url.QueryEscape(currentPath)
+		if err := ref.do(ctx, client, http.MethodDelete, permURL, nil, nil); err != nil {
+			var statusErr *httpStatusError
+			if errors.As(err, &statusErr) && statusErr.status == http.StatusNotFound {
+				res.Deleted = true
+				res.PermanentlyRemoved = true
+				res.Detail = "GitLab 仓库已完成两步永久清除"
+				return res, nil
+			}
+			if errors.As(err, &statusErr) && (statusErr.status == http.StatusBadRequest || statusErr.status == http.StatusForbidden) {
+				// 宪法 II：实例策略禁止立即清除时绝不谎报已彻底清除，如实回传 ScheduledForDeletion 与原因。
+				res.Deleted = true
+				res.ScheduledForDeletion = true
+				res.Detail = fmt.Sprintf("GitLab 实例策略禁止立即永久清除，仓库已移入延迟删除队列（%s）：%v", currentPath, err)
+				return res, nil
+			}
+			return res, wrapGitLabDeleteAuthErr(fullPath, err)
+		}
+
+		// 二次清除受理后回查确认彻底消失。
+		for i := 0; i < len(gitlabDeletePollBackoffs); i++ {
+			if i > 0 {
+				if err := sleepWithContext(ctx, gitlabDeletePollBackoffs[i-1]); err != nil {
+					return res, err
+				}
+			}
+			_, ok, err := getGitLabProject(ctx, client, ref, idURL)
+			if err != nil {
+				return res, wrapGitLabDeleteAuthErr(fullPath, err)
+			}
+			if !ok {
+				res.Deleted = true
+				res.PermanentlyRemoved = true
+				res.Detail = "GitLab 仓库已完成两步永久清除"
+				return res, nil
+			}
+		}
+		res.Deleted = true
+		res.ScheduledForDeletion = true
+		res.Detail = "GitLab 已受理永久清除请求（202），后台异步清理进行中"
+		return res, nil
+	}
+
+	res.Deleted = true
+	res.ScheduledForDeletion = true
+	res.Detail = "GitLab 已受理删除请求（202），后台异步清理进行中"
+	return res, nil
 }
 
 // gitlabBranchFileSet 分页拉取指定分支的现有文件路径集合，供 commitGitLab 区分 create/update。

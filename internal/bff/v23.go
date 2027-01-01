@@ -96,14 +96,15 @@ func (s *Server) loadAgents(ctx context.Context) (*store.AgentsView, error) {
 // UnitProgress 是侧栏用的单元摘要：构成 + HEAD + tag。
 type UnitProgress struct {
 	store.Unit
-	Head    string        `json:"head"`
-	HeadTag string        `json:"headTag,omitempty"` // HEAD 上的 tag；空 = 还没进发布编排池
-	Line    string        `json:"line"`
-	Tags    []string      `json:"tags"`
-	Commits int           `json:"commits"`
-	Deploys int           `json:"deploys"`
-	Items   int           `json:"items"`
-	Agent   *domain.Agent `json:"agent,omitempty"`
+	DeleteFailed bool          `json:"deleteFailed,omitempty"`
+	Head         string        `json:"head"`
+	HeadTag      string        `json:"headTag,omitempty"` // HEAD 上的 tag；空 = 还没进发布编排池
+	Line         string        `json:"line"`
+	Tags         []string      `json:"tags"`
+	Commits      int           `json:"commits"`
+	Deploys      int           `json:"deploys"`
+	Items        int           `json:"items"`
+	Agent        *domain.Agent `json:"agent,omitempty"`
 }
 
 // gateSet 是 /api/state 额外给出的门禁结论：服务侧 4 闸 / Agent 侧 4 闸。
@@ -465,6 +466,11 @@ func (s *Server) units(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			return err
 		}
 		up := UnitProgress{Unit: u, Tags: v.Tags, Commits: v.CommitCount, Deploys: v.DeployCount, Items: v.ItemCount, Head: v.Head, HeadTag: v.HeadTag, Line: v.Line}
+		if u.Deleting {
+			if job, err := s.loadDeleteJob(r.Context(), "unit", u.ID); err == nil && job != nil && job.Status == "failed" {
+				up.DeleteFailed = true
+			}
+		}
 		if u.AgentID != "" {
 			up.Agent = av.Agents[u.AgentID]
 		}
@@ -582,13 +588,18 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	if err != nil {
 		return err
 	}
-	if _, ok := pv.ProjectByID(in.Proj); !ok {
+	if proj, ok := pv.ProjectByID(in.Proj); !ok {
 		if !(pv.Seq == 0 && in.Proj == store.DefaultProject) {
 			return fmt.Errorf("%w：项目 %s 不存在", errBadRequest, in.Proj)
 		}
-	} else if err := checkProjectAccess(pv, in.Proj, c, true); err != nil {
-		// 非成员或只读成员在私有项目下新建单元必须在落账前拒绝（403 且零事实，#IL2RJE）。
-		return err
+	} else {
+		if proj.Deleting {
+			return fmt.Errorf("%w：项目 %s 正在彻底删除清理中，禁止新建交付单元", errDeletingConflict, in.Proj)
+		}
+		if err := checkProjectAccess(pv, in.Proj, c, true); err != nil {
+			// 非成员或只读成员在私有项目下新建单元必须在落账前拒绝（403 且零事实，#IL2RJE）。
+			return err
+		}
 	}
 	s.unitRegistryMu.Lock()
 	defer s.unitRegistryMu.Unlock()

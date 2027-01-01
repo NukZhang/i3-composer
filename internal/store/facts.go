@@ -173,6 +173,14 @@ const (
 	FactProjectRestored   = "project.restored"
 	FactDemoPurged        = "demo.purged"
 
+	// 项目、交付单元与会话的彻底删除写栅栏与终态墓碑事实（#IL7NK9）。
+	// 共享全局账本严格 append-only，不重写既有 Seq，避免破坏其他项目的 DraftSeq 与 RegistrySeq。
+	FactProjectDeleteStarted = "project.delete.started"
+	FactProjectDeleted       = "project.deleted"
+	FactUnitPurgeStarted     = "unit.purge.started"
+	FactUnitPurged           = "unit.purged"
+	FactSessionPurged        = "session.purged"
+
 	// Git 访问凭据的元数据（#230）。账本只存 id / 提供方 / 掩码 / 操作人 / 时间，
 	// 永不落明文 token；密文由 internal/gitcred 加密后进状态存储。
 	FactWebhookConfigured = "git.webhook.configured"

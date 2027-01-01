@@ -64,21 +64,38 @@ type BaselineTest struct {
 // 历史结论不删除：这里只回答「当下是哪一条」。晚到的坏数据（缺项目 id）跳过而不是猜项目。
 func RepoBaselines(facts []Fact) (map[string]*RepoBaseline, error) {
 	out := map[string]*RepoBaseline{}
-	for _, f := range facts {
-		if f.Type != FactRepoBaseline {
-			continue
-		}
-		var b RepoBaseline
-		if err := json.Unmarshal(f.Payload, &b); err != nil {
-			return nil, err
-		}
-		if b.Proj == "" {
-			continue
-		}
-		b.Seq = f.Seq
-		out[b.Proj] = &b
+	if err := applyRepoBaselines(out, facts); err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+func applyRepoBaselines(out map[string]*RepoBaseline, facts []Fact) error {
+	for _, f := range facts {
+		switch f.Type {
+		case FactRepoBaseline:
+			var b RepoBaseline
+			if err := json.Unmarshal(f.Payload, &b); err != nil {
+				return err
+			}
+			if b.Proj == "" {
+				continue
+			}
+			b.Seq = f.Seq
+			out[b.Proj] = &b
+		case FactProjectDeleted:
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return err
+			}
+			if p.ID != "" {
+				delete(out, p.ID)
+			}
+		}
+	}
+	return nil
 }
 
 // UnitRepoBaselines 只读单元账本，同一单元以后写入的基线为准。

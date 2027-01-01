@@ -51,6 +51,7 @@ type Unit struct {
 	Repo *UnitRepoBinding `json:"repo,omitempty"`
 	// RegistrySeq 绑定作废请求与这一版登记，避免延迟写入误伤重登后的单元。
 	RegistrySeq   int  `json:"registrySeq,omitempty"`
+	Deleting      bool `json:"deleting,omitempty"`
 	Reregistered  bool `json:"-"`
 	ScopeStartSeq int  `json:"-"`
 }
@@ -331,6 +332,7 @@ func applyUnitsFact(v *UnitsView, f Fact, seen map[string]bool, recordRegistrati
 		if seen[u.ID] {
 			for i := range v.Units {
 				if v.Units[i].ID == u.ID {
+					u.Deleting = v.Units[i].Deleting
 					u.Reregistered = v.Units[i].Reregistered
 					u.withPriorScope(v.Units[i])
 					if u.Repo == nil && v.Units[i].Repo != nil {
@@ -373,6 +375,41 @@ func applyUnitsFact(v *UnitsView, f Fact, seen map[string]bool, recordRegistrati
 				delete(seen, p.ID)
 				break
 			}
+		}
+
+	case FactUnitPurgeStarted:
+		var p struct {
+			ID         string `json:"id"`
+			CreatedSeq int    `json:"createdSeq"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		for i := range v.Units {
+			if v.Units[i].ID == p.ID && (p.CreatedSeq == 0 || v.Units[i].RegistrySeq == p.CreatedSeq) {
+				v.Units[i].Deleting = true
+				break
+			}
+		}
+
+	case FactUnitPurged:
+		// 彻底删除同时从 Units 与 Removed 剔除，释放原 UnitID（未来新建不再触发 Reregistered）。
+		var p struct {
+			ID         string `json:"id"`
+			CreatedSeq int    `json:"createdSeq"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		for i := range v.Units {
+			if v.Units[i].ID == p.ID && (p.CreatedSeq == 0 || v.Units[i].RegistrySeq == p.CreatedSeq) {
+				v.Units = append(v.Units[:i], v.Units[i+1:]...)
+				delete(seen, p.ID)
+				break
+			}
+		}
+		if prev, ok := v.Removed[p.ID]; ok && (p.CreatedSeq == 0 || prev.RegistrySeq == p.CreatedSeq) {
+			delete(v.Removed, p.ID)
 		}
 
 	case FactUnitRepoBound, FactUnitRepoUnbound:
@@ -419,6 +456,18 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 	}
 	v := &BRDView{}
 	for _, f := range facts {
+		if f.Type == FactProjectDeleted {
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			if strings.TrimSpace(p.ID) == proj {
+				v = &BRDView{}
+			}
+			continue
+		}
 		// brd.reviewed 只挂评审结论，不改变版本线（Gitee #IL2RJ8）。
 		// 放在 brd.confirmed / brd.saved 之前分支：它俩和评审事实互不影响。
 		if f.Type == FactBRDReviewed {

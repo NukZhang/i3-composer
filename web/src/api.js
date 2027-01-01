@@ -323,6 +323,13 @@ export const api = {
   // 归档 / 恢复：账本只追加，归档是一条事实；演示数据可一键清理（#231）。
   archiveProject: (id, reason) => request('/api/projects/' + encodeURIComponent(id) + '/archive', { method: 'POST', body: JSON.stringify({ reason: reason || '' }) }),
   restoreProject: (id) => request('/api/projects/' + encodeURIComponent(id) + '/restore', { method: 'POST' }),
+  // 项目与 PBC 彻底删除两阶段接口（#IL7NK9）：预检 -> 确认/重试 -> 查询进度。
+  projectDeletePlan: (id) => request('/api/projects/' + encodeURIComponent(id) + '/delete-plan', { cache: 'no-store' }),
+  deleteProject: (id, body) => request('/api/projects/' + encodeURIComponent(id) + '/delete', postJSON(body || {})),
+  projectDeleteStatus: (id) => request('/api/projects/' + encodeURIComponent(id) + '/delete-status', { cache: 'no-store' }),
+  unitDeletePlan: (id) => request('/api/units/' + encodeURIComponent(id) + '/delete-plan', { cache: 'no-store' }),
+  purgeUnit: (id, body) => request('/api/units/' + encodeURIComponent(id) + '/purge', postJSON(body || {})),
+  unitDeleteStatus: (id) => request('/api/units/' + encodeURIComponent(id) + '/delete-status', { cache: 'no-store' }),
   archiveWorkspace: (id) => request('/api/workspaces/' + encodeURIComponent(id) + '/archive', { method: 'POST' }),
   restoreWorkspace: (id) => request('/api/workspaces/' + encodeURIComponent(id) + '/restore', { method: 'POST' }),
   purgeDemo: () => request('/api/demo/purge', { method: 'POST' }),

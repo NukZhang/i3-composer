@@ -529,3 +529,37 @@ func (c *Client) TerminateWorkflow(ctx context.Context, component, instanceID st
 	}
 	return nil
 }
+
+// PurgeWorkflow 彻底清理已终态的 Dapr Workflow 实例历史与 actor 状态（#IL7NK9）。
+// 实例不存在（404）或尚未存在时按幂等成功返回。
+func (c *Client) PurgeWorkflow(ctx context.Context, component, instanceID string) error {
+	if c == nil || strings.TrimSpace(instanceID) == "" {
+		return nil
+	}
+	wctx, release, err := c.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	u := fmt.Sprintf("%s/v1.0/workflows/%s/%s/purge",
+		c.base, url.PathEscape(component), url.PathEscape(instanceID))
+	req, err := http.NewRequestWithContext(wctx, http.MethodPost, u, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return unwrapWriteErr(wctx, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode < 300 {
+		return nil
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	// 部分 Dapr 版本对不存在或已清除的实例返回 500 + no such instance / not found。
+	low := strings.ToLower(string(b))
+	if strings.Contains(low, "no such instance") || strings.Contains(low, "not found") || strings.Contains(low, "err_instance_id_not_found") {
+		return nil
+	}
+	return fmt.Errorf("dapr purge %s: %d %s", instanceID, resp.StatusCode, b)
+}

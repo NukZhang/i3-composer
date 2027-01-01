@@ -56,24 +56,55 @@ func ADDesignBindingKey(runID, pbcID string) string {
 }
 
 // ProjectADDesignBindings 读出某项目全部候选 PBC 绑定（按出现顺序，后者覆盖前者）。
+// 遇到 project.deleted 清除该项目全部绑定，遇到 unit.purged 清除指向该单元的绑定，使候选恢复可重绑态。
 func ProjectADDesignBindings(facts []Fact, proj string) map[string]ADDesignBinding {
 	out := map[string]ADDesignBinding{}
 	proj = strings.TrimSpace(proj)
 	for _, f := range facts {
-		if f.Type != FactADDesignPBCBound {
-			continue
+		switch f.Type {
+		case FactADDesignPBCBound:
+			var b ADDesignBinding
+			if err := json.Unmarshal(f.Payload, &b); err != nil {
+				continue
+			}
+			if proj != "" && strings.TrimSpace(b.ProjectID) != proj {
+				continue
+			}
+			if strings.TrimSpace(b.RunID) == "" || strings.TrimSpace(b.PBCID) == "" {
+				continue
+			}
+			out[ADDesignBindingKey(b.RunID, b.PBCID)] = b
+		case FactUnitPurged:
+			var p struct {
+				ID   string `json:"id"`
+				Proj string `json:"proj"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil || strings.TrimSpace(p.ID) == "" {
+				continue
+			}
+			uid := strings.TrimSpace(p.ID)
+			for k, b := range out {
+				if strings.TrimSpace(b.UnitID) == uid && (proj == "" || strings.TrimSpace(b.ProjectID) == proj) {
+					delete(out, k)
+				}
+			}
+		case FactProjectDeleted:
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil || strings.TrimSpace(p.ID) == "" {
+				continue
+			}
+			pid := strings.TrimSpace(p.ID)
+			if proj != "" && pid != proj {
+				continue
+			}
+			for k, b := range out {
+				if strings.TrimSpace(b.ProjectID) == pid {
+					delete(out, k)
+				}
+			}
 		}
-		var b ADDesignBinding
-		if err := json.Unmarshal(f.Payload, &b); err != nil {
-			continue
-		}
-		if proj != "" && strings.TrimSpace(b.ProjectID) != proj {
-			continue
-		}
-		if strings.TrimSpace(b.RunID) == "" || strings.TrimSpace(b.PBCID) == "" {
-			continue
-		}
-		out[ADDesignBindingKey(b.RunID, b.PBCID)] = b
 	}
 	return out
 }
@@ -90,22 +121,45 @@ func UnitADDesignBinding(facts []Fact, proj, unitID string) (ADDesignBinding, bo
 	var latest ADDesignBinding
 	found := false
 	for _, f := range facts {
-		if f.Type != FactADDesignPBCBound {
-			continue
-		}
-		var b ADDesignBinding
-		if err := json.Unmarshal(f.Payload, &b); err != nil {
-			continue
-		}
-		if proj != "" && strings.TrimSpace(b.ProjectID) != proj {
-			continue
-		}
-		if strings.TrimSpace(b.RunID) == "" || strings.TrimSpace(b.PBCID) == "" {
-			continue
-		}
-		if strings.TrimSpace(b.UnitID) == unitID {
-			latest = b
-			found = true
+		switch f.Type {
+		case FactADDesignPBCBound:
+			var b ADDesignBinding
+			if err := json.Unmarshal(f.Payload, &b); err != nil {
+				continue
+			}
+			if proj != "" && strings.TrimSpace(b.ProjectID) != proj {
+				continue
+			}
+			if strings.TrimSpace(b.RunID) == "" || strings.TrimSpace(b.PBCID) == "" {
+				continue
+			}
+			if strings.TrimSpace(b.UnitID) == unitID {
+				latest = b
+				found = true
+			}
+		case FactUnitPurged:
+			var p struct {
+				ID   string `json:"id"`
+				Proj string `json:"proj"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				continue
+			}
+			if strings.TrimSpace(p.ID) == unitID && (proj == "" || strings.TrimSpace(p.Proj) == "" || strings.TrimSpace(p.Proj) == proj) {
+				latest = ADDesignBinding{}
+				found = false
+			}
+		case FactProjectDeleted:
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				continue
+			}
+			if found && strings.TrimSpace(p.ID) != "" && strings.TrimSpace(latest.ProjectID) == strings.TrimSpace(p.ID) {
+				latest = ADDesignBinding{}
+				found = false
+			}
 		}
 	}
 	return latest, found
@@ -340,6 +394,28 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 				r.Stage = p.Stage
 			}
 			r.FinishedAt = orFactAt(p.At, f.At)
+
+		case FactProjectDeleted:
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			pid := strings.TrimSpace(p.ID)
+			if pid == "" || !keep(pid) {
+				continue
+			}
+			filtered := v.Runs[:0]
+			idx = map[string]int{}
+			for _, run := range v.Runs {
+				if strings.TrimSpace(run.Run.ProjectID) == pid {
+					continue
+				}
+				idx[run.Run.RunID] = len(filtered)
+				filtered = append(filtered, run)
+			}
+			v.Runs = filtered
 		}
 	}
 	sort.SliceStable(v.Runs, func(i, j int) bool { return v.Runs[i].Seq < v.Runs[j].Seq })

@@ -216,12 +216,8 @@ func projectProjectsIncremental(base *projectsCheckpointSnapshot, _ string, tail
 		}
 	}
 	v.Seq += len(tail)
-	baselines, err := RepoBaselines(tail)
-	if err != nil {
+	if err := applyRepoBaselines(base.Baselines, tail); err != nil {
 		return nil, nil, err
-	}
-	for id, b := range baselines {
-		base.Baselines[id] = b
 	}
 	for i, p := range v.Projects {
 		if b := base.Baselines[p.ID]; b != nil {

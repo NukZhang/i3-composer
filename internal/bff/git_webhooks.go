@@ -240,6 +240,10 @@ func (s *Server) handleGitWebhook(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if s.isUnitOrProjectDeleting(ctx, cfg.UnitID, cfg.ProjectID) {
+		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "目标项目或交付单元正在彻底删除中，忽略本次 Webhook 回调"})
+		return
+	}
 	cs, err := s.gitCredentialStore()
 	if err != nil {
 		unavailable()

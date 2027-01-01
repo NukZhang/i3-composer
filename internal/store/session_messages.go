@@ -100,6 +100,14 @@ type SessionIndexed struct {
 	SessionID string `json:"sessionId"`
 }
 
+// SessionPurged 记录某个 Super Agent 会话账本已被物理擦除，重放索引时不再尝试加载已销毁账本（#IL7NK9）。
+type SessionPurged struct {
+	SessionID string `json:"sessionId"`
+	ProjectID string `json:"projectId,omitempty"`
+	By        string `json:"by,omitempty"`
+	At        string `json:"at,omitempty"`
+}
+
 // SessionAttachmentRef 是随消息提交的一份文本附件在私有转录目录里的引用（Gitee #IL2D3O）。
 // 账本只存元数据与 digest，正文另存私有内容寻址目录，与消息正文同一套归属与校验。
 // Kind 用 markdown / text / json 三档表述，前端据此显示类型标签。

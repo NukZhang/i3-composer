@@ -45,6 +45,19 @@ func ProjectReleaseEnvConfigs(facts []Fact, project string) (*ReleaseEnvConfigsV
 	v := &ReleaseEnvConfigsView{Seq: len(facts), Envs: []ReleaseEnvConfig{}}
 	index := map[string]int{}
 	for _, f := range facts {
+		if f.Type == FactProjectDeleted {
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, err
+			}
+			if p.ID == project {
+				v.Envs = []ReleaseEnvConfig{}
+				index = map[string]int{}
+			}
+			continue
+		}
 		if f.Type != FactReleaseEnvSaved && f.Type != FactReleaseEnvDisabled {
 			continue
 		}

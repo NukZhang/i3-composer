@@ -39,6 +39,7 @@ import TraceView from './views/TraceView.vue';
 import BlueprintView from './views/BlueprintView.vue';
 import OpsView from './views/OpsView.vue';
 import AddProjectModal from './components/AddProjectModal.vue';
+import ResourceDeleteModal from './components/ResourceDeleteModal.vue';
 import BacklogRunVerification from './views/BacklogRunVerification.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import ErrorBoundary from './components/ErrorBoundary.vue';
@@ -406,6 +407,7 @@ onUnmounted(() => {
   </div>
 
   <AddProjectModal />
+  <ResourceDeleteModal />
 
   <div id="toast">
     <div v-for="t in S.toasts" :key="t.id" class="tst" :class="t.kind">{{ t.text }}</div>

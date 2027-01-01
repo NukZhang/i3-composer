@@ -141,6 +141,15 @@ type Server struct {
 	// canarySleep 是分批放量的批间等待。生产走真实计时；单测注入它来观测
 	// 「上一批过完健康门禁之后才等，等到才起下一批」，不靠真实睡眠断言顺序（#IL2RJ2）。
 	canarySleep func(context.Context, time.Duration) error
+
+	// 项目与交付单元两阶段彻底删除状态机与进程内写栅栏（#IL7NK9）。
+	purgeMu             sync.Mutex
+	purgeRunning        map[string]bool
+	deletingMu          sync.RWMutex
+	deletingProjects    map[string]bool
+	deletingUnits       map[string]bool
+	deleteGitLabProject func(context.Context, *scm.DefaultGitLab, string) (scm.GitLabDeleteResult, error)
+	casGCGrace          time.Duration
 }
 
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {
@@ -153,7 +162,9 @@ func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *S
 		browserVerifyStatus: map[string]*browserVerifyStatus{},
 		aiReviewStages:      map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{},
 		brdReviewRuns: map[string]*brdReviewRun{}, sshTargets: map[string]*sshSITTarget{},
-		aiDraftRuns: map[string]*aiDraftRun{}}
+		aiDraftRuns: map[string]*aiDraftRun{}, purgeRunning: map[string]bool{},
+		deletingProjects: map[string]bool{}, deletingUnits: map[string]bool{},
+		casGCGrace: 5 * time.Minute}
 	s.webhookDispatcher = s.dispatchGitWebhookEvent
 	return s
 }
@@ -252,6 +263,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/units", s.wrap(s.units))
 	m.HandleFunc("POST /api/units", s.wrap(s.createUnit))
 	m.HandleFunc("DELETE /api/units/{id}", s.wrap(s.removeUnit))
+	m.HandleFunc("GET /api/units/{id}/delete-plan", s.wrap(s.unitDeletePlan))
+	m.HandleFunc("POST /api/units/{id}/purge", s.wrap(s.purgeUnit))
+	m.HandleFunc("GET /api/units/{id}/delete-status", s.wrap(s.unitDeleteStatus))
 	m.HandleFunc("POST /api/units/{id}/svcverify", s.wrap(s.svcVerify))
 	m.HandleFunc("GET /api/brd", s.wrap(s.brd))
 	m.HandleFunc("POST /api/brd", s.wrap(s.saveBRD))
@@ -308,6 +322,9 @@ func (s *Server) Handler() http.Handler {
 	// 项目 / 工作空间归档与恢复；演示数据可一键清理（#231）。账本只追加，归档是事实。
 	m.HandleFunc("POST /api/projects/{id}/archive", s.wrap(s.archiveProject))
 	m.HandleFunc("POST /api/projects/{id}/restore", s.wrap(s.restoreProject))
+	m.HandleFunc("GET /api/projects/{id}/delete-plan", s.wrap(s.projectDeletePlan))
+	m.HandleFunc("POST /api/projects/{id}/delete", s.wrap(s.deleteProject))
+	m.HandleFunc("GET /api/projects/{id}/delete-status", s.wrap(s.projectDeleteStatus))
 	m.HandleFunc("POST /api/workspaces/{id}/archive", s.wrap(s.archiveWorkspace))
 	m.HandleFunc("POST /api/workspaces/{id}/restore", s.wrap(s.restoreWorkspace))
 	m.HandleFunc("POST /api/demo/purge", s.wrap(s.purgeDemo))
@@ -688,6 +705,9 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 		}
 		err := s.checkRouteWorkspaceAccess(r, &ctx)
 		if err == nil {
+			err = s.checkDeletionFence(r, &ctx)
+		}
+		if err == nil {
 			err = h(w, r, ctx)
 		}
 		if err != nil {
@@ -713,7 +733,8 @@ func (s *Server) writeWrapError(w http.ResponseWriter, r *http.Request, role Rol
 	}
 	code := http.StatusInternalServerError
 	if errors.Is(err, store.ErrAppendBusy) || errors.Is(err, store.ErrSnapshotChanged) ||
-		errors.Is(err, errSpecConflict) || errors.Is(err, wf.ErrOrdinaryStartConflict) || errors.Is(err, dapr.ErrConflict) {
+		errors.Is(err, errSpecConflict) || errors.Is(err, wf.ErrOrdinaryStartConflict) ||
+		errors.Is(err, dapr.ErrConflict) || errors.Is(err, errDeletingConflict) {
 		// 写入没成是「这会儿并发太高」，不是「账本坏了」，更不是「不存在」（#41）。
 		code = http.StatusConflict
 	} else if errors.Is(err, ErrForbidden) {

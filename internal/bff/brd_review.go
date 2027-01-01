@@ -345,6 +345,10 @@ func (s *Server) runBRDReviewAsync(proj, version, text, actor string) {
 	review.Truncated = truncated
 	review.RepoDocs = repoDocLabels(repoDocs)
 	review.Tokens = comp.Tokens
+	if s.isProjectDeleting(ctx, proj) {
+		finish(fmt.Errorf("%w：项目正在彻底删除清理中，取消 BRD 评审落账", errDeletingConflict))
+		return
+	}
 	if _, err := s.sharedLog().Append(ctx, unitsLog, store.FactBRDReviewed, actor,
 		brdReviewPayload{Proj: proj, BRDReview: *review}); err != nil {
 		finish(fmt.Errorf("BRD 评审结论落账失败：%w", err))

@@ -586,6 +586,40 @@ func (m *Manager) CleanupStoryWorktree(ctx context.Context, cfg RepoConfig, stor
 	return nil
 }
 
+// RemoveUnit 持单元级互斥锁彻底删除指定交付单元的全部 Story worktree 目录与本地 bare 仓，
+// 并释放对应的 unitLocks 条目（#IL7NK9）。幂等安全：目录不存在时静默成功。
+func (m *Manager) RemoveUnit(unitID string) error {
+	if m == nil {
+		return nil
+	}
+	baseDir, err := m.resolveBaseDir()
+	if err != nil {
+		return err
+	}
+	safeUnitID, err := validateSafeID("UnitID", unitID)
+	if err != nil {
+		return err
+	}
+	barePath := m.bareRepoPath(baseDir, safeUnitID)
+	wtRoot := filepath.Join(baseDir, "worktrees", safeUnitID)
+	lockKey := evalPathBestEffort(barePath)
+
+	unlock := m.lockByKey(lockKey)
+	var removeErr error
+	if err := os.RemoveAll(wtRoot); err != nil {
+		removeErr = fmt.Errorf("删除单元 worktrees 目录失败: %w", err)
+	}
+	if err := os.RemoveAll(barePath); err != nil && removeErr == nil {
+		removeErr = fmt.Errorf("删除单元 bare 仓目录失败: %w", err)
+	}
+	unlock()
+
+	m.mu.Lock()
+	delete(m.unitLocks, lockKey)
+	m.mu.Unlock()
+	return removeErr
+}
+
 // ListActiveWorktrees 查询指定单元当前活跃的 Story worktree 清单。
 func (m *Manager) ListActiveWorktrees(ctx context.Context, unitID string) ([]WorktreeInfo, error) {
 	baseDir, err := m.resolveBaseDir()

@@ -19,6 +19,18 @@ type MeshView struct {
 func ProjectMesh(project string, facts []Fact) (MeshView, error) {
 	v := MeshView{map[string]MeshAudit{}, []MeshAudit{}}
 	for _, f := range facts {
+		if f.Type == FactProjectDeleted {
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return v, err
+			}
+			if p.ID == project {
+				v = MeshView{map[string]MeshAudit{}, []MeshAudit{}}
+			}
+			continue
+		}
 		if f.Type != FactMeshReconciled && f.Type != FactMeshDLQReplayed {
 			continue
 		}

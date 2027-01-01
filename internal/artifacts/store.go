@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Store 是产物仓库。
@@ -229,4 +230,112 @@ func (s *Store) List() ([]string, error) {
 		out = append(out, "sha256:"+e.Name())
 	}
 	return out, nil
+}
+
+// Delete 物理删除指定 digest 对应的制品文件及孤立运行标记（如存在）。
+// 仅接受合法 sha256:<64位小写hex> 摘要，防止路径穿越；文件已不存在时返回 (false, nil)。
+func (s *Store) Delete(digest string) (bool, error) {
+	if !ValidDigest(digest) {
+		return false, fmt.Errorf("digest 格式非法：%q", digest)
+	}
+	hexPart := strings.TrimPrefix(digest, "sha256:")
+	blobPath := filepath.Join(s.root, "blobs", "sha256", hexPart)
+	isolatedPath := filepath.Join(s.root, "isolated", hexPart)
+
+	removed := false
+	if err := os.Remove(blobPath); err == nil {
+		removed = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if err := os.Remove(isolatedPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return removed, err
+	}
+	return removed, nil
+}
+
+// SweepResult 是 CAS 引用 Mark-and-Sweep GC 的清扫统计。
+type SweepResult struct {
+	Scanned      int      `json:"scanned"`
+	Kept         int      `json:"kept"`
+	Deleted      int      `json:"deleted"`
+	GraceSkipped int      `json:"graceSkipped"`
+	FreedBytes   int64    `json:"freedBytes"`
+	Errors       []string `json:"errors,omitempty"`
+}
+
+// SweepUnreferenced 依据全量存活账本收集到的 live digest 集合，物理回收未被引用的 CAS blob 与 isolated 标记。
+//
+// 安全边界：
+//   - 内容寻址允许跨项目去重，仅当 digest 明确不在 live 集合中才回收；
+//   - 对修改时间晚于 now-grace 的文件跳过，防止并发上传/构建尚未落账的在途制品被误删。
+func (s *Store) SweepUnreferenced(live map[string]bool, grace time.Duration, now time.Time) (SweepResult, error) {
+	var res SweepResult
+	if s == nil {
+		return res, nil
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	dir := filepath.Join(s.root, "blobs", "sha256")
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return res, nil
+		}
+		return res, err
+	}
+	for _, e := range ents {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") || strings.HasSuffix(e.Name(), ".tmp") {
+			continue
+		}
+		digest := "sha256:" + e.Name()
+		if !ValidDigest(digest) {
+			continue
+		}
+		res.Scanned++
+		if live[digest] {
+			res.Kept++
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				res.Errors = append(res.Errors, fmt.Sprintf("stat %s: %v", e.Name(), err))
+			}
+			continue
+		}
+		if grace > 0 && now.Sub(info.ModTime()) < grace {
+			res.GraceSkipped++
+			continue
+		}
+		deleted, err := s.Delete(digest)
+		if err != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("delete %s: %v", e.Name(), err))
+			continue
+		}
+		if deleted {
+			res.Deleted++
+			res.FreedBytes += info.Size()
+		}
+	}
+
+	// 顺带清理没有对应 blob 的残留 isolated 标记文件。
+	isoDir := filepath.Join(s.root, "isolated")
+	if isoEnts, err := os.ReadDir(isoDir); err == nil {
+		for _, e := range isoEnts {
+			if e.IsDir() {
+				continue
+			}
+			digest := "sha256:" + e.Name()
+			if !ValidDigest(digest) || live[digest] || s.Exists(digest) {
+				continue
+			}
+			if info, err := e.Info(); err == nil && grace > 0 && now.Sub(info.ModTime()) < grace {
+				continue
+			}
+			_ = os.Remove(filepath.Join(isoDir, e.Name()))
+		}
+	}
+	return res, nil
 }

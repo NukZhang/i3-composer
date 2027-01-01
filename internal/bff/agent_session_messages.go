@@ -271,16 +271,37 @@ func (s *Server) writeAgentSessionGoal(w http.ResponseWriter, id string, facts [
 func indexedAgentSessionIDs(facts []store.Fact) ([]string, error) {
 	ids := make([]string, 0, len(facts))
 	seen := make(map[string]bool, len(facts))
+	purged := make(map[string]bool)
 	for _, f := range facts {
-		var entry store.SessionIndexed
-		if f.Type != store.FactSessionIndexed || json.Unmarshal(f.Payload, &entry) != nil ||
-			!sessionIDPattern.MatchString(entry.SessionID) || seen[entry.SessionID] {
+		switch f.Type {
+		case store.FactSessionIndexed:
+			var entry store.SessionIndexed
+			if json.Unmarshal(f.Payload, &entry) != nil ||
+				!sessionIDPattern.MatchString(entry.SessionID) || seen[entry.SessionID] {
+				return nil, errors.New("试点会话索引损坏")
+			}
+			ids = append(ids, entry.SessionID)
+			seen[entry.SessionID] = true
+		case store.FactSessionPurged:
+			var entry store.SessionPurged
+			if json.Unmarshal(f.Payload, &entry) != nil || !sessionIDPattern.MatchString(entry.SessionID) {
+				return nil, errors.New("试点会话索引损坏")
+			}
+			purged[entry.SessionID] = true
+		default:
 			return nil, errors.New("试点会话索引损坏")
 		}
-		ids = append(ids, entry.SessionID)
-		seen[entry.SessionID] = true
 	}
-	return ids, nil
+	if len(purged) == 0 {
+		return ids, nil
+	}
+	alive := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !purged[id] {
+			alive = append(alive, id)
+		}
+	}
+	return alive, nil
 }
 
 func (s *Server) indexAgentSession(ctx context.Context, id string) error {

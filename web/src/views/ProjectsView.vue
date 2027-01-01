@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
-import { S, refresh, toast, currentProject, currentWorkspace, unitsOfProject, ISSUE_SOURCE_FILTERS, sourceFilterMatches } from '../store.js';
+import { S, refresh, toast, currentProject, currentWorkspace, unitsOfProject, ISSUE_SOURCE_FILTERS, sourceFilterMatches, openResourceDeleteModal } from '../store.js';
 import { createUnitDraft, canSubmitUnitDraft, buildUnitCreatePayload, isActiveUnitDraft } from '../unitDraft.js';
 import { shouldShowFallbackEmptyBRDCard } from '../projectViewState.js';
 import { api } from '../api.js';
@@ -43,20 +43,25 @@ const nf = computed(() => unitDraft.value?.fields);
 // 项目页会复用组件。同步清除可覆盖同一轮 A → B → A，刷新同一项目的投影则保留输入。
 watch(() => S.projId, () => { unitDraft.value = null; }, { flush: 'sync' });
 
-// 作废单元：账本只追加，作废是一条 unit.removed 事实，单元自己的日志一条不动（#40）。
-// createdSeq 是 CAS：作废只针对「列表里看到的那一版登记」，登记换过就 409，让调用方刷新重来。
-async function removeUnit(u) {
-  const why = window.prompt(
-    '作废单元「' + u.name + '」？\n\n账本只追加：作废是一条 unit.removed 事实，单元自己的日志一条不动。\n' +
-    '作废后它不再出现在单元列表与发布编排里，id 可以在没有历史作业时重建。\n\n作废原因（可留空）：', '');
-  if (why === null) return;
-  try {
-    await api.removeUnit(u.id, u.registrySeq);
-    toast('已作废 ' + u.id + '（账本上多了一条 unit.removed）', 'ok');
-  } catch (e) {
-    toast(e.message, 'err');
-  }
-  await refresh();
+// 彻底删除交付单元：打开统一结构化确认弹窗（展示托管仓库、蓝图依赖与运行态预览，替代原生 window.prompt，#IL7NK9）。
+function openDeleteUnit(u) {
+  openResourceDeleteModal({
+    targetType: 'unit',
+    targetId: u.id,
+    targetName: u.name || u.id,
+    createdSeq: u.registrySeq || 0,
+    projId: S.projId,
+  });
+}
+
+function openDeleteProject() {
+  if (!proj.value || proj.value.shared) return;
+  openResourceDeleteModal({
+    targetType: 'project',
+    targetId: proj.value.id,
+    targetName: proj.value.name || proj.value.id,
+    projId: proj.value.id,
+  });
 }
 
 // 执行状态（#161）：阶段、负责方、最近更新时间一律读服务端判好的结论，
@@ -227,6 +232,15 @@ async function submitTask() {
     <span v-if="proj && proj.archived" class="tag t-warn" style="margin-left: 6px">已归档</span>
     <button v-if="proj && proj.archived && canPbc" class="btn small" style="margin-left: 6px" @click="restoreProj">恢复项目</button>
     <button v-else-if="proj && canPbc" class="btn small" style="margin-left: 6px" @click="archiveProj">归档项目</button>
+    <button
+      v-if="proj && canPbc && !proj.shared"
+      type="button"
+      class="btn small danger"
+      style="margin-left: 6px"
+      data-testid="project-header-delete-btn"
+      :title="proj.deleting ? '查看或重试项目彻底删除进度' : '彻底删除项目及关联资源'"
+      @click="openDeleteProject"
+    ><span v-html="icon('trash', 12)" /> {{ proj.deleteFailed ? '重试删除' : proj.deleting ? '清理中…' : '删除项目' }}</button>
   </PageHeader>
 
   <div v-if="!proj" class="card">
@@ -296,9 +310,16 @@ async function submitTask() {
                 <span v-html="icon(g[0] === 'agent' ? 'robot' : 'layers', 12)" /> {{ u.name }}
                 <span class="mono small" style="color: var(--accent-tx2)">{{ u.head }}</span>
               </button>
-              <!-- 删错的东西要有退路：没有这条入口，做错的单元只能换 id 重来（#40）。 -->
-              <button v-if="canPbc" class="btn small" :title="'作废单元 ' + u.id + '（账本追加一条 unit.removed，不物理删除）'"
-                :data-remove-unit="u.id" @click="removeUnit(u)">作废</button>
+              <!-- 统一使用结构化确认弹窗执行彻底删除（含托管仓库、运行态与蓝图依赖预检，#IL7NK9）。 -->
+              <button
+                v-if="canPbc"
+                type="button"
+                class="btn small danger"
+                :title="'彻底删除交付单元 ' + u.id"
+                :data-remove-unit="u.id"
+                :data-testid="'project-unit-delete-' + u.id"
+                @click="openDeleteUnit(u)"
+              >{{ u.deleteFailed ? '重试删除' : '删除' }}</button>
             </span>
           </div>
         </div>

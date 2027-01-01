@@ -31,6 +31,8 @@ export const ICONS = {
   clock: 'M12 3a9 9 0 109 9 M12 7v5l3 2',
   edit: 'M12 20h9 M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z',
   shield: 'M12 3l8 4v5c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V7z',
+  more: 'M5 12a1 1 0 100 .01 M12 12a1 1 0 100 .01 M19 12a1 1 0 100 .01',
+  trash: 'M3 6h18 M8 6V4h8v2 M19 6l-1 14H6L5 6 M10 11v6 M14 11v6',
 };
 
 export function icon(name, size) {

@@ -51,6 +51,8 @@ export const S = reactive({
   addOpen: false, // 「＋ 新建项目 / 工作空间」弹窗
   addTab: 'new',  // new | join
   addKind: 'proj',// proj | ws
+  deleteModal: null,    // 全局彻底删除弹窗载荷（#IL7NK9）
+  deletingTarget: null, // 正在彻底删除中的目标，防止删除瞬态 SSE 触发 404 抢跑请求
 
   // 投影（全部来自 /api/*，不持有第二份真相）
   state: null,      // /api/state
@@ -471,14 +473,19 @@ export function refresh() {
       // 冷启动尚未拉回单元清单时，对默认占位值 'fee' 不抢跑请求，避免非演示环境产生无意义的 404 与未捕获拒绝。
       const initialPbc = S.pbcId;
       const initialProj = S.projId;
-      const canSpeculatePbc = Boolean(initialPbc) && (S.units.some((u) => u.id === initialPbc) || initialPbc !== 'fee');
+      const deletingPbc = S.deletingTarget && (
+        (S.deletingTarget.type === 'unit' && S.deletingTarget.id === initialPbc) ||
+        (S.deletingTarget.type === 'project' && S.deletingTarget.id === initialProj)
+      );
+      const deletingProj = S.deletingTarget && S.deletingTarget.type === 'project' && S.deletingTarget.id === initialProj;
+      const canSpeculatePbc = !deletingPbc && Boolean(initialPbc) && (S.units.some((u) => u.id === initialPbc) || initialPbc !== 'fee');
       let pbcTaskErr = null;
       const pbcTask = canSpeculatePbc
         ? loadPbcState(initialPbc).catch((err) => { pbcTaskErr = err; })
         : Promise.resolve();
       const globalCoreTask = loadGlobalCore();
       let brdTaskErr = null;
-      const brdTask = initialProj
+      const brdTask = (initialProj && !deletingProj)
         ? loadBRD().catch((err) => { brdTaskErr = err; })
         : Promise.resolve();
       const sideTask = refreshGlobalSideInBackground({ skipInbox: inboxLoaded });
@@ -492,9 +499,9 @@ export function refresh() {
       } else if (canSpeculatePbc) {
         followUps.push(pbcTask.then(() => { if (pbcTaskErr) throw pbcTaskErr; }));
       }
-      if (S.projId && S.projId !== initialProj) {
+      if (S.projId && (S.projId !== initialProj || deletingProj)) {
         followUps.push(loadBRD());
-      } else if (initialProj) {
+      } else if (initialProj && !deletingProj) {
         followUps.push(brdTask.then(() => { if (brdTaskErr) throw brdTaskErr; }));
       }
       await Promise.all(followUps);
@@ -528,9 +535,119 @@ export function refresh() {
   return inflight;
 }
 
+// ---------- 彻底删除弹窗控制与零 404 路由切态（#IL7NK9） ----------
+
+const UNIT_ONLY_VIEWS = ['plan', 'proto', 'build', 'verify', 'agent', 'item'];
+
+export function openResourceDeleteModal(target) {
+  if (!target || !target.targetType || !target.targetId) return;
+  S.deleteModal = {
+    targetType: target.targetType,
+    targetId: String(target.targetId),
+    targetName: String(target.targetName || target.targetId),
+    createdSeq: Number(target.createdSeq || 0),
+    projId: String(target.projId || ''),
+  };
+}
+
+export function closeResourceDeleteModal() {
+  S.deleteModal = null;
+}
+
+// switchAwayFromDeletedUnit 在调用 refresh() 之前同步把视图与选中态切离已删单元，
+// 防止 refresh() 对已销毁单元发起抢跑 /api/state 产生 404 与错误 Toast。
+export function switchAwayFromDeletedUnit(unitId, projId) {
+  const uid = String(unitId || '');
+  if (!uid) return;
+  const remainingUnits = (S.units || []).filter((u) => u.id !== uid);
+  S.units = remainingUnits;
+  if (S.pbcId !== uid) return;
+
+  const ownerProj = String(projId || S.projId || '');
+  const siblings = remainingUnits.filter((u) => u.proj === ownerProj);
+  S.itemId = '';
+  if (siblings.length > 0) {
+    S.pbcId = siblings[0].id;
+    if (S.view === 'item') S.view = 'plan';
+  } else {
+    S.pbcId = '';
+    if (UNIT_ONLY_VIEWS.includes(S.view)) {
+      S.view = 'projects';
+    }
+  }
+}
+
+// switchAwayFromDeletedProject 在调用 refresh() 之前同步切离已删项目与名下单元/会话，
+// 优先切到同工作空间下一个未归档存活项目，无存活项目则优雅落入空态 projects 视图。
+export function switchAwayFromDeletedProject(projId) {
+  const pid = String(projId || '');
+  if (!pid) return;
+  const prevProj = (S.projects || []).find((p) => p.id === pid) || null;
+  const remainingProjects = (S.projects || []).filter((p) => p.id !== pid);
+  const remainingUnits = (S.units || []).filter((u) => u.proj !== pid);
+  S.projects = remainingProjects;
+  S.units = remainingUnits;
+
+  if (S.projId !== pid) return;
+  S.itemId = '';
+  if (S.agentSessionId) {
+    S.agentSessionId = '';
+    S.agentDrawerOpen = false;
+  }
+
+  const sameWs = prevProj?.ws
+    ? remainingProjects.find((p) => p.ws === prevProj.ws && !p.archived)
+    : null;
+  const nextProj = sameWs || remainingProjects.find((p) => !p.archived) || remainingProjects[0] || null;
+  if (nextProj) {
+    S.projId = nextProj.id;
+    S.wsId = nextProj.ws || '';
+    const nextUnits = remainingUnits.filter((u) => u.proj === nextProj.id);
+    S.pbcId = nextUnits.length ? nextUnits[0].id : '';
+    S.view = 'projects';
+  } else {
+    S.projId = '';
+    S.pbcId = '';
+    S.view = 'projects';
+  }
+}
+
+export async function afterUnitPurged(unitId, projId) {
+  switchAwayFromDeletedUnit(unitId, projId);
+  try {
+    await refresh();
+  } finally {
+    if (S.deletingTarget?.type === 'unit' && S.deletingTarget?.id === unitId) {
+      S.deletingTarget = null;
+    }
+  }
+}
+
+export async function afterProjectDeleted(projId) {
+  switchAwayFromDeletedProject(projId);
+  try {
+    await refresh();
+  } finally {
+    if (S.deletingTarget?.type === 'project' && S.deletingTarget?.id === projId) {
+      S.deletingTarget = null;
+    }
+  }
+}
+
 export function connect() {
   // SSE 是按账本推的；空项目也要能收到「项目/BRD 变了」与原生会话变更通知。
-  return api.stream(S.pbcId || 'units', refresh, (msg) => {
+  const onSSEChange = () => {
+    // 弹窗正在执行两阶段清理期间暂缓由进度 SSE 触发的全量刷新，避免瞬态 404；
+    // 清理结束或失败后由 afterUnitPurged / afterProjectDeleted / modal 统一精准刷新。
+    if (S.deletingTarget) return;
+    refresh();
+  };
+  return api.stream(S.pbcId || 'units', onSSEChange, (msg) => {
+    if (msg && msg.type === 'unit.purged' && msg.data?.id) {
+      switchAwayFromDeletedUnit(msg.data.id, msg.data.proj);
+    } else if (msg && msg.type === 'project.deleted' && msg.data?.id) {
+      switchAwayFromDeletedProject(msg.data.id);
+    }
     if (msg && msg.pbc === 'sessions') {
       S.lastSessionEvent = { type: msg.type || '', data: msg.data || {}, at: Date.now() };
       S.sessionTick++;
