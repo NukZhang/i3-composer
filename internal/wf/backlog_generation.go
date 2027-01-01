@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/dapr/durabletask-go/workflow"
@@ -143,10 +144,12 @@ func (a *Activities) generatePlan(ctx context.Context, in BacklogGenerationInput
 	result, err := a.D.BacklogModel.GeneratePlan(ctx, in.Request.UnitID, in.Request.ID, sources)
 	tokens = result.Tokens
 	if err == nil {
-		if domain.ValidateLLMBacklogPlan(sources, result.Output) != nil {
+		if valErr := domain.ValidateLLMBacklogPlan(sources, result.Output); valErr != nil {
+			slog.Warn("Backlog AI 计划未通过锁定来源校验", "unit", in.Request.UnitID, "generation", in.Request.ID, "tokens", tokens, "err", valErr)
 			err = errBacklogModelEvidence
 		}
 	} else {
+		slog.Warn("Backlog AI 计划生成失败", "unit", in.Request.UnitID, "generation", in.Request.ID, "tokens", tokens, "err", err)
 		err = errBacklogModelCall
 	}
 	if err != nil {
@@ -184,10 +187,12 @@ func (a *Activities) generateChecks(ctx context.Context, in backlogChecksInput, 
 	result, err := a.D.BacklogModel.GenerateChecks(ctx, in.Request.UnitID, in.Request.ID, sources, in.Plan)
 	tokens = result.Tokens
 	if err == nil {
-		if domain.ValidateLLMBacklogChecks(sources, in.Plan, result.Output) != nil {
+		if valErr := domain.ValidateLLMBacklogChecks(sources, in.Plan, result.Output); valErr != nil {
+			slog.Warn("Backlog AI 验收未通过锁定来源校验", "unit", in.Request.UnitID, "generation", in.Request.ID, "tokens", tokens, "err", valErr)
 			err = errBacklogModelEvidence
 		}
 	} else {
+		slog.Warn("Backlog AI 验收生成失败", "unit", in.Request.UnitID, "generation", in.Request.ID, "tokens", tokens, "err", err)
 		err = errBacklogModelCall
 	}
 	if err != nil {
