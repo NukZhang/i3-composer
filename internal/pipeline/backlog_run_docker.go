@@ -742,6 +742,196 @@ func (r backlogDockerRun) gracefulRemoveContainer(ctx context.Context, id string
 	return nil
 }
 
+// DockerUnitContainer 描述属于某个交付单元的受管预览容器摘要（供 delete-plan 展示）。
+type DockerUnitContainer struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Env     string `json:"env,omitempty"`
+	ImageID string `json:"imageId,omitempty"`
+	State   string `json:"state,omitempty"`
+}
+
+// DockerPurgeResult 记录单个交付单元 Docker 容器、关联镜像与持久化数据卷的物理清理回执。
+type DockerPurgeResult struct {
+	Configured        bool     `json:"configured"`
+	RemovedContainers []string `json:"removedContainers,omitempty"`
+	RemovedImages     []string `json:"removedImages,omitempty"`
+	RemovedVolumes    []string `json:"removedVolumes,omitempty"`
+}
+
+type dockerContainerDetailSummary struct {
+	ID      string            `json:"Id"`
+	Names   []string          `json:"Names"`
+	Image   string            `json:"Image"`
+	ImageID string            `json:"ImageID"`
+	State   string            `json:"State"`
+	Labels  map[string]string `json:"Labels"`
+}
+
+func (p *Pipeline) dockerLedgerPrefix() string {
+	if p != nil && p.Log != nil {
+		return p.Log.Prefix()
+	}
+	return os.Getenv("LEDGER_PREFIX")
+}
+
+// ListUnitDockerContainers 只读列举属于当前账本前缀与指定 unitID 的受管预览容器。
+// 未配置 BACKLOG_RUN_DOCKER_SOCKET 时返回 (nil, nil)。
+func (p *Pipeline) ListUnitDockerContainers(ctx context.Context, unitID string) ([]DockerUnitContainer, error) {
+	unitID = strings.TrimSpace(unitID)
+	if unitID == "" || strings.TrimSpace(os.Getenv(backlogDockerSocket)) == "" {
+		return nil, nil
+	}
+	engine, err := backlogDockerEngineFor()
+	if err != nil {
+		return nil, err
+	}
+	defer engine.client.CloseIdleConnections()
+	return listUnitDockerContainersWithEngine(ctx, engine, p.dockerLedgerPrefix(), unitID)
+}
+
+func listUnitDockerContainersWithEngine(ctx context.Context, engine backlogEngine, ledgerPrefix, unitID string) ([]DockerUnitContainer, error) {
+	filtersJSON, err := json.Marshal(map[string][]string{
+		"label": {
+			backlogManagedLabel + "=true",
+			backlogUnitLabel + "=" + unitID,
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{"all": {"1"}, "filters": {string(filtersJSON)}}
+	var raw []dockerContainerDetailSummary
+	if err := engine.json(ctx, http.MethodGet, "/containers/json?"+query.Encode(), nil, &raw); err != nil {
+		return nil, err
+	}
+	out := make([]DockerUnitContainer, 0, len(raw))
+	for _, c := range raw {
+		if !backlogDockerID.MatchString(c.ID) {
+			continue
+		}
+		if c.Labels[backlogManagedLabel] != "true" ||
+			c.Labels[backlogUnitLabel] != unitID ||
+			c.Labels[backlogLedgerLabel] != ledgerPrefix {
+			continue
+		}
+		name := c.ID[:12]
+		if len(c.Names) > 0 && c.Names[0] != "" {
+			name = strings.TrimPrefix(c.Names[0], "/")
+		}
+		out = append(out, DockerUnitContainer{
+			ID:      c.ID,
+			Name:    name,
+			Env:     c.Labels[backlogUnitEnvLabel],
+			ImageID: c.ImageID,
+			State:   c.State,
+		})
+	}
+	return out, nil
+}
+
+// PurgeUnitDockerResources 彻底停删指定交付单元在当前账本前缀下的全部受管预览容器、
+// 单元专属 scratch 镜像，以及全部持久化 Named Volume（i3-preview-data-<hash>）（#IL7NK9）。
+func (p *Pipeline) PurgeUnitDockerResources(ctx context.Context, unitID string, extraEnvs []string) (DockerPurgeResult, error) {
+	unitID = strings.TrimSpace(unitID)
+	var res DockerPurgeResult
+	if unitID == "" || strings.TrimSpace(os.Getenv(backlogDockerSocket)) == "" {
+		return res, nil
+	}
+	res.Configured = true
+	engine, err := backlogDockerEngineFor()
+	if err != nil {
+		return res, err
+	}
+	defer engine.client.CloseIdleConnections()
+	return purgeUnitDockerResourcesWithEngine(ctx, engine, p.dockerLedgerPrefix(), unitID, extraEnvs)
+}
+
+func purgeUnitDockerResourcesWithEngine(ctx context.Context, engine backlogEngine, ledgerPrefix, unitID string, extraEnvs []string) (DockerPurgeResult, error) {
+	res := DockerPurgeResult{Configured: true}
+	containers, err := listUnitDockerContainersWithEngine(ctx, engine, ledgerPrefix, unitID)
+	if err != nil {
+		return res, fmt.Errorf("查询单元 %s 受管 Docker 容器失败：%w", unitID, err)
+	}
+	helper := backlogDockerRun{engine: engine}
+	candidateImages := map[string]bool{}
+	envSet := map[string]bool{"dev": true, "test": true, "SIT": true, "UAT": true, "预发": true, "生产": true}
+	for _, e := range extraEnvs {
+		if e = strings.TrimSpace(e); e != "" {
+			envSet[e] = true
+		}
+	}
+	for _, c := range containers {
+		if c.Env != "" {
+			envSet[c.Env] = true
+		}
+		if err := helper.gracefulRemoveContainer(ctx, c.ID); err != nil {
+			return res, fmt.Errorf("停删单元 %s 预览容器 %s 失败：%w", unitID, c.Name, err)
+		}
+		res.RemovedContainers = append(res.RemovedContainers, c.Name)
+		if c.ImageID != "" {
+			candidateImages[c.ImageID] = true
+		}
+	}
+
+	// 仅清理属于该单元的受管镜像（二次校验镜像标签），绝不删除通用基础镜像。
+	for imgID := range candidateImages {
+		var meta struct {
+			Config struct {
+				Labels map[string]string `json:"Labels"`
+			} `json:"Config"`
+		}
+		if err := engine.json(ctx, http.MethodGet, "/images/"+url.PathEscape(imgID)+"/json", nil, &meta); err != nil {
+			continue
+		}
+		labels := meta.Config.Labels
+		if labels[backlogManagedLabel] != "true" || labels[backlogUnitLabel] != unitID || labels[backlogLedgerLabel] != ledgerPrefix {
+			continue
+		}
+		if err := engine.json(ctx, http.MethodDelete, "/images/"+url.PathEscape(imgID)+"?noprune=1", nil, nil); err == nil {
+			res.RemovedImages = append(res.RemovedImages, imgID)
+		}
+	}
+
+	// 汇总待删持久化 Named Volume：既按标签检索也按确定性公式补全全环境候选，确保无遗漏。
+	volNames := map[string]bool{}
+	for env := range envSet {
+		volNames[backlogPreviewVolumeName(ledgerPrefix, unitID, env)] = true
+	}
+	volFilter, _ := json.Marshal(map[string][]string{
+		"label": {
+			backlogManagedLabel + "=true",
+			backlogUnitLabel + "=" + unitID,
+		},
+	})
+	var volList struct {
+		Volumes []struct {
+			Name   string            `json:"Name"`
+			Labels map[string]string `json:"Labels"`
+		} `json:"Volumes"`
+	}
+	if err := engine.json(ctx, http.MethodGet, "/volumes?"+url.Values{"filters": {string(volFilter)}}.Encode(), nil, &volList); err == nil {
+		for _, v := range volList.Volumes {
+			if v.Name != "" && v.Labels[backlogManagedLabel] == "true" && v.Labels[backlogUnitLabel] == unitID && v.Labels[backlogLedgerLabel] == ledgerPrefix {
+				volNames[v.Name] = true
+			}
+		}
+	}
+	for vname := range volNames {
+		if err := engine.json(ctx, http.MethodDelete, "/volumes/"+url.PathEscape(vname)+"?force=1", nil, nil); err != nil {
+			if backlogDockerStatus(err, http.StatusNotFound) {
+				continue
+			}
+			return res, fmt.Errorf("删除单元 %s 持久化数据卷 %s 失败：%w", unitID, vname, err)
+		}
+		res.RemovedVolumes = append(res.RemovedVolumes, vname)
+	}
+	slices.Sort(res.RemovedContainers)
+	slices.Sort(res.RemovedImages)
+	slices.Sort(res.RemovedVolumes)
+	return res, nil
+}
+
 func (r backlogDockerRun) createContainer(ctx context.Context, imageID string) (string, error) {
 	host := map[string]any{
 		"NetworkMode":    r.network.Name,

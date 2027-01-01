@@ -489,6 +489,63 @@ func (d *Deployer) StopInstance(pbc, env, runtimeID, url string) bool {
 	return true
 }
 
+// StopUnit 停止并摘除指定交付单元在全部环境下的本机运行进程，返回实际停止的进程数（#IL7NK9）。
+func (d *Deployer) StopUnit(unitID string) int {
+	unitID = strings.TrimSpace(unitID)
+	if d == nil || unitID == "" {
+		return 0
+	}
+	prefix := unitID + "/"
+	var targets []*proc
+	d.mu.Lock()
+	for k, p := range d.running {
+		if strings.HasPrefix(k, prefix) || (p != nil && p.inst != nil && p.inst.PBC == unitID) {
+			targets = append(targets, p)
+			delete(d.running, k)
+		}
+	}
+	d.mu.Unlock()
+	if len(targets) == 0 {
+		return 0
+	}
+	var wg sync.WaitGroup
+	for _, p := range targets {
+		wg.Add(1)
+		go func(target *proc) {
+			defer wg.Done()
+			stopProc(target)
+		}(p)
+	}
+	wg.Wait()
+	return len(targets)
+}
+
+// UnitInstances 返回指定交付单元当前存活的全部本机部署实例快照（供 delete-plan 预检展示）。
+func (d *Deployer) UnitInstances(unitID string) []Instance {
+	unitID = strings.TrimSpace(unitID)
+	if d == nil || unitID == "" {
+		return nil
+	}
+	prefix := unitID + "/"
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []Instance
+	for k, p := range d.running {
+		if p == nil || p.inst == nil {
+			continue
+		}
+		if strings.HasPrefix(k, prefix) || p.inst.PBC == unitID {
+			select {
+			case <-p.done:
+				continue
+			default:
+				out = append(out, *p.inst)
+			}
+		}
+	}
+	return out
+}
+
 // StopAll 停掉所有还在跑的部署。
 //
 // 进程是这个部署器起的，就得由它收。服务退出时不收，

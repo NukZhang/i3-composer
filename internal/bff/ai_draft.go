@@ -461,6 +461,9 @@ func (s *Server) appendAIDraft(ctx context.Context, job aiDraftJob, text string)
 			norm := domain.NormalizeADContract(c)
 			ver.Structured = &norm
 		}
+		if s.isUnitOrProjectDeleting(ctx, job.Unit, job.Proj) {
+			return "", fmt.Errorf("%w：目标单元或项目正在彻底删除清理中", errDeletingConflict)
+		}
 		_, err = s.Log.Append(ctx, job.Unit, store.FactArtifactDrafted, job.Role, ver,
 			store.AppendCondition{AfterSeq: v.Seq})
 		if errors.Is(err, store.ErrSnapshotChanged) {

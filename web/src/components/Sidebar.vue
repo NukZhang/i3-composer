@@ -1,6 +1,7 @@
 <script setup>
-import { computed, watch } from 'vue';
-import { S, myTodo, unitKind, unitsOfProject, refresh } from '../store.js';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { S, myTodo, unitKind, unitsOfProject, refresh, toast, openResourceDeleteModal } from '../store.js';
+import { api } from '../api.js';
 import { icon } from '../icons.js';
 
 // 单元 badge：pbc 显示 HEAD；agent 显示「产物」——它是交付出去的东西，
@@ -26,8 +27,9 @@ const STAGES = [
 ];
 
 // 两级结构：工作空间（文件夹）→ 项目。项目可以不属于任何工作空间。
-// 已归档项目默认隐藏，主动打开筛选后才和当前项目一起列出（#231）。
-const visible = (p) => S.showArchived || !p.archived;
+// 已归档项目默认隐藏，主动打开筛选后才和当前项目一起列出（#231）；
+// 正处于彻底删除/失败待重试态的项目始终保持可见，确保用户可直接点击徽标续清（#IL7NK9）。
+const visible = (p) => S.showArchived || !p.archived || p.deleting || p.deleteFailed;
 const archivedCount = computed(() => S.projects.filter((p) => p.archived).length);
 watch(archivedCount, (count) => {
   if (count === 0) S.showArchived = false;
@@ -106,6 +108,110 @@ function add() {
   S.addTab = canAdd.value ? 'new' : 'join';
   S.addKind = 'proj';
 }
+
+// ---------- 侧边栏行更多操作菜单（Teleport 到 body，避免被 .sidebar overflow-x:hidden 裁切，#IL7NK9） ----------
+const moreMenu = ref(null); // { kind: 'project'|'unit', item, top, left }
+
+function isMenuOpen(kind, id) {
+  return !!(moreMenu.value && moreMenu.value.kind === kind && moreMenu.value.item?.id === id);
+}
+
+function closeMoreMenu() {
+  moreMenu.value = null;
+}
+
+function toggleMoreMenu(ev, kind, item) {
+  if (isMenuOpen(kind, item.id)) {
+    closeMoreMenu();
+    return;
+  }
+  const btn = ev?.currentTarget;
+  const rect = btn && typeof btn.getBoundingClientRect === 'function'
+    ? btn.getBoundingClientRect()
+    : { top: 80, bottom: 100, left: 220, right: 238 };
+  const menuWidth = 176;
+  const estHeight = kind === 'project' ? 148 : 108;
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  let left = rect.right + 6;
+  if (left + menuWidth > vw - 8) {
+    left = Math.max(8, rect.left - menuWidth - 6);
+  }
+  let top = rect.top;
+  if (top + estHeight > vh - 8) {
+    top = Math.max(8, vh - estHeight - 8);
+  }
+  moreMenu.value = { kind, item, top, left };
+}
+
+function openPurgeForProject(p) {
+  closeMoreMenu();
+  if (!p || p.shared || !canAdd.value) return;
+  openResourceDeleteModal({
+    targetType: 'project',
+    targetId: p.id,
+    targetName: p.name || p.id,
+    projId: p.id,
+  });
+}
+
+function openPurgeForUnit(u) {
+  closeMoreMenu();
+  if (!u || !canAdd.value) return;
+  openResourceDeleteModal({
+    targetType: 'unit',
+    targetId: u.id,
+    targetName: u.name || u.id,
+    createdSeq: u.registrySeq || 0,
+    projId: u.proj || S.projId,
+  });
+}
+
+async function archiveOrRestoreProject(p) {
+  closeMoreMenu();
+  if (!p || !canAdd.value) return;
+  try {
+    if (p.archived) {
+      await api.restoreProject(p.id);
+      toast('已恢复项目「' + p.name + '」', 'ok');
+    } else {
+      await api.archiveProject(p.id, '');
+      toast('已归档项目「' + p.name + '」', 'ok');
+    }
+  } catch (e) {
+    toast(e.message || '操作失败', 'err');
+  }
+  await refresh();
+}
+
+function handleDocClick(ev) {
+  if (!moreMenu.value) return;
+  const target = ev?.target;
+  if (target && typeof target.closest === 'function') {
+    if (target.closest('.sb-more-menu') || target.closest('.sb-more-btn')) return;
+  }
+  closeMoreMenu();
+}
+
+function handleGlobalEsc(ev) {
+  if (ev.key === 'Escape' && moreMenu.value) {
+    closeMoreMenu();
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('mousedown', handleDocClick);
+  window.addEventListener('keydown', handleGlobalEsc);
+  window.addEventListener('resize', closeMoreMenu);
+  window.addEventListener('scroll', closeMoreMenu, true);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('mousedown', handleDocClick);
+  window.removeEventListener('keydown', handleGlobalEsc);
+  window.removeEventListener('resize', closeMoreMenu);
+  window.removeEventListener('scroll', closeMoreMenu, true);
+});
 </script>
 
 <template>
@@ -168,8 +274,8 @@ function add() {
       <template v-if="isOpen(g.w.id)">
         <template v-for="p in g.projects" :key="p.id">
           <div
-            class="trow sub"
-            :class="{ on: S.projId === p.id && S.view !== 'orch' }"
+            class="trow sub sb-action-row"
+            :class="{ on: S.projId === p.id && S.view !== 'orch', 'menu-open': isMenuOpen('project', p.id) }"
             :title="p.owner || ''"
             style="padding-left:18px"
             :data-proj="p.id"
@@ -177,8 +283,26 @@ function add() {
           >
             <span v-html="icon('box', 12)" />
             <span class="sb-name">{{ p.name }}</span>
-            <span v-if="p.archived" class="sb-archive-state">已归档</span>
+            <button
+              v-if="p.deleteFailed || p.deleting"
+              type="button"
+              class="sb-purge-badge"
+              :class="p.deleteFailed ? 'is-failed' : 'is-running'"
+              :data-testid="'sb-purge-badge-proj-' + p.id"
+              :title="p.deleteFailed ? '彻底删除未完成，点击查看详情并一键重试' : '彻底删除清理中，点击查看进度'"
+              @click.stop="openPurgeForProject(p)"
+            >{{ p.deleteFailed ? '清理失败' : '清理中' }}</button>
+            <span v-else-if="p.archived" class="sb-archive-state">已归档</span>
             <span v-if="p.shared" class="cnt" style="color: var(--info)">共享</span>
+            <button
+              type="button"
+              class="sb-more-btn"
+              :aria-expanded="isMenuOpen('project', p.id)"
+              :aria-label="'更多操作：' + p.name"
+              :data-testid="'sb-more-proj-' + p.id"
+              title="更多操作"
+              @click.stop="toggleMoreMenu($event, 'project', p)"
+            ><span aria-hidden="true" v-html="icon('more', 12)" /></button>
             <button
               class="orch-ico"
               :class="{ on: S.view === 'orch' && S.projId === p.id }"
@@ -203,15 +327,33 @@ function add() {
             </div>
             <template v-for="u in curUnits" :key="u.id">
               <div
-                class="trow sub"
-                :class="{ on: S.pbcId === u.id && S.view !== 'orch' }"
+                class="trow sub sb-action-row"
+                :class="{ on: S.pbcId === u.id && S.view !== 'orch', 'menu-open': isMenuOpen('unit', u.id) }"
                 :title="'v' + (u.head || '—') + ' · ' + (u.kind === 'agent' ? 'Agent' : u.kind === 'hybrid' ? 'PBC + Agent' : 'PBC')"
                 :data-unit="u.id"
                 @click="openUnit(u.id)"
               >
                 <span v-html="icon(u.kind === 'agent' ? 'robot' : 'layers', 12)" />
                 <span class="sb-name">{{ u.name }}</span>
-                <span class="cnt" :style="{ color: badgeColor(u.kind), fontWeight: 600 }">{{ badge(u) }}</span>
+                <button
+                  v-if="u.deleteFailed || u.deleting"
+                  type="button"
+                  class="sb-purge-badge"
+                  :class="u.deleteFailed ? 'is-failed' : 'is-running'"
+                  :data-testid="'sb-purge-badge-unit-' + u.id"
+                  :title="u.deleteFailed ? '彻底删除未完成，点击重试' : '彻底删除清理中'"
+                  @click.stop="openPurgeForUnit(u)"
+                >{{ u.deleteFailed ? '清理失败' : '清理中' }}</button>
+                <span v-else class="cnt" :style="{ color: badgeColor(u.kind), fontWeight: 600 }">{{ badge(u) }}</span>
+                <button
+                  type="button"
+                  class="sb-more-btn"
+                  :aria-expanded="isMenuOpen('unit', u.id)"
+                  :aria-label="'更多操作：' + u.name"
+                  :data-testid="'sb-more-unit-' + u.id"
+                  title="更多操作"
+                  @click.stop="toggleMoreMenu($event, 'unit', u)"
+                ><span aria-hidden="true" v-html="icon('more', 12)" /></button>
               </div>
               <template v-if="S.pbcId === u.id && S.view !== 'orch'">
                 <div
@@ -239,11 +381,36 @@ function add() {
     <template v-if="solo.length">
       <div class="sb-solo">未归入工作空间</div>
       <template v-for="p in solo" :key="p.id">
-        <div class="trow sub" :class="{ on: S.projId === p.id && S.view !== 'orch' }" :title="p.owner || ''" style="padding-left:18px" :data-proj="p.id" @click="openProject(p.id)">
+        <div
+          class="trow sub sb-action-row"
+          :class="{ on: S.projId === p.id && S.view !== 'orch', 'menu-open': isMenuOpen('project', p.id) }"
+          :title="p.owner || ''"
+          style="padding-left:18px"
+          :data-proj="p.id"
+          @click="openProject(p.id)"
+        >
           <span v-html="icon('box', 12)" />
           <span class="sb-name">{{ p.name }}</span>
-          <span v-if="p.archived" class="sb-archive-state">已归档</span>
+          <button
+            v-if="p.deleteFailed || p.deleting"
+            type="button"
+            class="sb-purge-badge"
+            :class="p.deleteFailed ? 'is-failed' : 'is-running'"
+            :data-testid="'sb-purge-badge-proj-' + p.id"
+            :title="p.deleteFailed ? '彻底删除未完成，点击查看详情并一键重试' : '彻底删除清理中，点击查看进度'"
+            @click.stop="openPurgeForProject(p)"
+          >{{ p.deleteFailed ? '清理失败' : '清理中' }}</button>
+          <span v-else-if="p.archived" class="sb-archive-state">已归档</span>
           <span v-if="p.shared" class="cnt" style="color: var(--info)">共享</span>
+          <button
+            type="button"
+            class="sb-more-btn"
+            :aria-expanded="isMenuOpen('project', p.id)"
+            :aria-label="'更多操作：' + p.name"
+            :data-testid="'sb-more-proj-' + p.id"
+            title="更多操作"
+            @click.stop="toggleMoreMenu($event, 'project', p)"
+          ><span aria-hidden="true" v-html="icon('more', 12)" /></button>
           <button
             class="orch-ico"
             :class="{ on: S.view === 'orch' && S.projId === p.id }"
@@ -268,15 +435,33 @@ function add() {
           </div>
           <template v-for="u in unitsOfProject(p.id)" :key="u.id">
             <div
-              class="trow sub"
-              :class="{ on: S.pbcId === u.id && S.view !== 'orch' }"
+              class="trow sub sb-action-row"
+              :class="{ on: S.pbcId === u.id && S.view !== 'orch', 'menu-open': isMenuOpen('unit', u.id) }"
               :title="'v' + (u.head || '—')"
               :data-unit="u.id"
               @click="openUnit(u.id)"
             >
               <span v-html="icon(u.kind === 'agent' ? 'robot' : 'layers', 12)" />
               <span class="sb-name">{{ u.name }}</span>
-              <span class="cnt" :style="{ color: badgeColor(u.kind), fontWeight: 600 }">{{ badge(u) }}</span>
+              <button
+                v-if="u.deleteFailed || u.deleting"
+                type="button"
+                class="sb-purge-badge"
+                :class="u.deleteFailed ? 'is-failed' : 'is-running'"
+                :data-testid="'sb-purge-badge-unit-' + u.id"
+                :title="u.deleteFailed ? '彻底删除未完成，点击重试' : '彻底删除清理中'"
+                @click.stop="openPurgeForUnit(u)"
+              >{{ u.deleteFailed ? '清理失败' : '清理中' }}</button>
+              <span v-else class="cnt" :style="{ color: badgeColor(u.kind), fontWeight: 600 }">{{ badge(u) }}</span>
+              <button
+                type="button"
+                class="sb-more-btn"
+                :aria-expanded="isMenuOpen('unit', u.id)"
+                :aria-label="'更多操作：' + u.name"
+                :data-testid="'sb-more-unit-' + u.id"
+                title="更多操作"
+                @click.stop="toggleMoreMenu($event, 'unit', u)"
+              ><span aria-hidden="true" v-html="icon('more', 12)" /></button>
             </div>
             <template v-if="S.pbcId === u.id && S.view !== 'orch'">
               <div v-for="m in STAGES" :key="m[0]" class="trow sub2" :class="{ on: S.view === m[0] }" @click="go(m[0])">
@@ -321,6 +506,62 @@ function add() {
     <div class="trow" :class="{ on: S.view === 'ops' }" data-testid="nav-ops" @click="go('ops')">
       <span v-html="icon('shield')" /> 运营
     </div>
+
+    <!-- 行右侧「...」下拉菜单：通过 Teleport 挂到 body + position:fixed，杜绝被侧边栏 overflow-x 裁切 -->
+    <Teleport to="body">
+      <div
+        v-if="moreMenu"
+        class="sb-more-menu"
+        role="menu"
+        data-testid="sb-more-menu"
+        :style="{ top: moreMenu.top + 'px', left: moreMenu.left + 'px' }"
+        @click.stop
+      >
+        <template v-if="moreMenu.kind === 'project'">
+          <button
+            type="button"
+            class="sb-more-item"
+            role="menuitem"
+            @click="openProject(moreMenu.item.id); closeMoreMenu()"
+          ><span v-html="icon('box', 12)" /> 打开项目</button>
+          <button
+            v-if="canAdd && !moreMenu.item.shared"
+            type="button"
+            class="sb-more-item"
+            role="menuitem"
+            @click="archiveOrRestoreProject(moreMenu.item)"
+          ><span v-html="icon('clock', 12)" /> {{ moreMenu.item.archived ? '恢复项目' : '归档项目' }}</button>
+          <div class="sb-more-sep" role="separator" />
+          <button
+            type="button"
+            class="sb-more-item is-danger"
+            role="menuitem"
+            data-testid="sb-menu-delete-proj"
+            :disabled="!canAdd || moreMenu.item.shared"
+            :title="moreMenu.item.shared ? '共享项目仅支持退出或归档，不支持彻底删除' : (!canAdd ? '当前角色缺少项目删除权限' : '彻底删除项目及托管仓库与关联数据')"
+            @click="openPurgeForProject(moreMenu.item)"
+          ><span v-html="icon('trash', 12)" /> {{ moreMenu.item.deleteFailed ? '重试删除项目…' : '彻底删除项目…' }}</button>
+        </template>
+        <template v-else-if="moreMenu.kind === 'unit'">
+          <button
+            type="button"
+            class="sb-more-item"
+            role="menuitem"
+            @click="openUnit(moreMenu.item.id); closeMoreMenu()"
+          ><span v-html="icon('layers', 12)" /> 打开单元</button>
+          <div class="sb-more-sep" role="separator" />
+          <button
+            type="button"
+            class="sb-more-item is-danger"
+            role="menuitem"
+            data-testid="sb-menu-delete-unit"
+            :disabled="!canAdd"
+            :title="!canAdd ? '当前角色缺少单元删除权限' : '彻底删除 PBC 及托管仓库与本地数据'"
+            @click="openPurgeForUnit(moreMenu.item)"
+          ><span v-html="icon('trash', 12)" /> {{ moreMenu.item.deleteFailed ? '重试删除 PBC…' : '彻底删除 PBC…' }}</button>
+        </template>
+      </div>
+    </Teleport>
   </nav>
 </template>
 
@@ -379,4 +620,110 @@ function add() {
 }
 .sb-ws-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-ws-priv { font-size: 9px; color: var(--warn-2); flex: 0 0 auto; }
+
+.sb-more-btn {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tx-8);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .12s, background .12s, color .12s;
+}
+.sb-action-row:hover .sb-more-btn,
+.sb-action-row:focus-within .sb-more-btn,
+.sb-action-row.menu-open .sb-more-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+.sb-more-btn:hover,
+.sb-action-row.menu-open .sb-more-btn {
+  background: var(--bg-hover);
+  color: var(--tx-1);
+}
+.sb-more-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.sb-purge-badge {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  font-size: 9.5px;
+  line-height: 1.3;
+  padding: 1px 6px;
+  cursor: pointer;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sb-purge-badge.is-failed {
+  border: 1px solid var(--line-err);
+  background: var(--bg-err-soft);
+  color: var(--err-2);
+}
+.sb-purge-badge.is-running {
+  border: 1px solid var(--line-warn);
+  background: var(--bg-warn-soft);
+  color: var(--warn-2);
+}
+</style>
+
+<style>
+/* Teleport 挂载到 body 的侧栏更多操作下拉菜单：严格复用 app.css 语义变量适配暗/亮双主题，且使用 EasyList 安全类名 */
+.sb-more-menu {
+  position: fixed;
+  z-index: 120;
+  min-width: 172px;
+  padding: 5px;
+  border-radius: 8px;
+  border: 1px solid var(--line-c);
+  background: var(--bg-modal);
+  box-shadow: 0 12px 32px var(--shadow-1);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sb-more-item {
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--tx-1);
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 9px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.sb-more-item:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.sb-more-item.is-danger {
+  color: var(--err-2);
+}
+.sb-more-item.is-danger:hover:not(:disabled) {
+  background: var(--bg-err-soft);
+}
+.sb-more-item:disabled {
+  color: var(--tx-11);
+  cursor: not-allowed;
+  opacity: .65;
+}
+.sb-more-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--line-1);
+}
 </style>

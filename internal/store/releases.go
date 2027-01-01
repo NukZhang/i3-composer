@@ -413,6 +413,24 @@ func applyReleasesFact(v *ReleasesView, f Fact) error {
 				}
 			}
 		}
+	case FactProjectDeleted:
+		var p struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		if p.ID == "" {
+			return nil
+		}
+		kept := make([]ReleaseBatch, 0, len(v.Batches))
+		for _, b := range v.Batches {
+			if b.Proj == p.ID {
+				continue
+			}
+			kept = append(kept, b)
+		}
+		v.Batches = kept
 	}
 	return nil
 }

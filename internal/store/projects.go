@@ -84,6 +84,10 @@ type ProjectRow struct {
 	Archived   bool   `json:"archived,omitempty"`
 	ArchivedAt string `json:"archivedAt,omitempty"`
 	ArchivedBy string `json:"archivedBy,omitempty"`
+	// Deleting 标记项目已进入两阶段彻底删除写栅栏，拒绝一切新业务写入直到清理完成（#IL7NK9）。
+	Deleting bool `json:"deleting,omitempty"`
+	// DeleteFailed 为读时派生字段（仅当 Deleting 且清理任务单为 failed 时由 BFF 填充），不参与纯重放。
+	DeleteFailed bool `json:"deleteFailed,omitempty"`
 	// Seed 标记演示种子写入的项目，一键清理演示数据据此识别。
 	Seed bool `json:"seed,omitempty"`
 }
@@ -304,15 +308,42 @@ func applyProjectsFact(v *ProjectsView, f Fact, wsSeen, pjSeen map[string]int) e
 			if pj.Repo == nil {
 				pj.Repo = v.Projects[i].Repo
 			}
-			// 归档状态、私有标记与 seed 标记不因后续登记被冲掉。
+			// 归档状态、删除栅栏、私有标记与 seed 标记不因后续登记被冲掉。
 			pj.AssemblyRepo = v.Projects[i].AssemblyRepo
 			pj.Private = pj.Private || v.Projects[i].Private
 			pj.Archived, pj.ArchivedAt, pj.ArchivedBy = v.Projects[i].Archived, v.Projects[i].ArchivedAt, v.Projects[i].ArchivedBy
+			pj.Deleting = v.Projects[i].Deleting
 			pj.Seed = pj.Seed || v.Projects[i].Seed
 			v.Projects[i] = pj
 		} else {
 			pjSeen[p.ID] = len(v.Projects)
 			v.Projects = append(v.Projects, pj)
+		}
+
+	case FactProjectDeleteStarted:
+		var p struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		if i, ok := pjSeen[p.ID]; ok {
+			v.Projects[i].Deleting = true
+		}
+
+	case FactProjectDeleted:
+		var p struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		if i, ok := pjSeen[p.ID]; ok {
+			v.Projects = append(v.Projects[:i], v.Projects[i+1:]...)
+			delete(pjSeen, p.ID)
+			for k := i; k < len(v.Projects); k++ {
+				pjSeen[v.Projects[k].ID] = k
+			}
 		}
 
 	case FactBRDSaved:

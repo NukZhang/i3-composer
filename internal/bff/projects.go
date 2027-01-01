@@ -120,7 +120,7 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	projectsOut := make([]store.ProjectRow, 0, len(pv.Projects))
 	includeArchived := r.URL.Query().Get("archived") == "1"
 	for _, p := range pv.Projects {
-		if !includeArchived && p.Archived {
+		if !includeArchived && p.Archived && !p.Deleting {
 			continue
 		}
 		if checkProjectAccess(pv, p.ID, c, false) != nil {
@@ -128,6 +128,11 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 		}
 		if independent[p.ID] {
 			p.RepoMode = "multi-repo"
+		}
+		if p.Deleting {
+			if job, err := s.loadDeleteJob(r.Context(), "project", p.ID); err == nil && job != nil && job.Status == "failed" {
+				p.DeleteFailed = true
+			}
 		}
 		projectsOut = append(projectsOut, p)
 	}

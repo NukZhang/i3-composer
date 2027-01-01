@@ -277,6 +277,39 @@ func (q *StoryMergeQueue) emitChange(unitID, eventType string, payload map[strin
 	}
 }
 
+// CancelUnit 清空指定单元在内存中的串行合入队列状态，返回清理前的条目数（#IL7NK9）。
+func (q *StoryMergeQueue) CancelUnit(unitID string) int {
+	if q == nil || strings.TrimSpace(unitID) == "" {
+		return 0
+	}
+	q.mu.Lock()
+	uq, ok := q.units[unitID]
+	delete(q.units, unitID)
+	q.mu.Unlock()
+	if !ok || uq == nil {
+		return 0
+	}
+	uq.mu.Lock()
+	n := len(uq.entries)
+	uq.order = nil
+	uq.entries = map[string]*MergeQueueEntry{}
+	uq.meta = map[string]*mergeEntryMeta{}
+	uq.completingStory = ""
+	uq.mu.Unlock()
+	return n
+}
+
+// WorktreeManager 返回底层本地 gitwt.Manager（若已配置），供单元彻底删除时持同一套互斥锁回收 bare 仓与 worktrees。
+func (q *StoryMergeQueue) WorktreeManager() *gitwt.Manager {
+	if q == nil {
+		return nil
+	}
+	if mgr, ok := q.deps.Worktree.(*gitwt.Manager); ok {
+		return mgr
+	}
+	return nil
+}
+
 // GetMergeMode 返回单元当前合入模式（默认 auto）。
 func (q *StoryMergeQueue) GetMergeMode(unitID string) string {
 	uq := q.unitQueue(unitID)

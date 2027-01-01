@@ -181,6 +181,51 @@ func ProjectBlueprint(facts []Fact, proj string) (*BlueprintView, error) {
 				meta.Events = []domain.BlueprintEvent{}
 			}
 			v.Meta[unit] = meta
+
+		case FactUnitPurged:
+			var p struct {
+				ID   string `json:"id"`
+				Proj string `json:"proj"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			uid := strings.TrimSpace(p.ID)
+			if uid == "" {
+				continue
+			}
+			if strings.TrimSpace(p.Proj) != "" && strings.TrimSpace(p.Proj) != proj {
+				continue
+			}
+			delete(v.Meta, uid)
+			if len(v.Edges) > 0 {
+				kept := make([]BlueprintEdgeFact, 0, len(v.Edges))
+				for _, e := range v.Edges {
+					if e.From == uid || e.To == uid {
+						continue
+					}
+					kept = append(kept, e)
+				}
+				v.Edges = kept
+				if v.EdgeSet != nil {
+					setCopy := *v.EdgeSet
+					setCopy.Edges = kept
+					v.EdgeSet = &setCopy
+				}
+			}
+
+		case FactProjectDeleted:
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			if strings.TrimSpace(p.ID) == proj {
+				v.Edges = []BlueprintEdgeFact{}
+				v.EdgeSet = nil
+				v.Meta = map[string]BlueprintMetaFact{}
+			}
 		}
 	}
 	return v, nil

@@ -139,6 +139,20 @@ func (v *RulesView) Effective() []domain.RuleRecord {
 func ProjectRules(projectID string, facts []Fact) (*RulesView, error) {
 	view := &RulesView{ProjectID: projectID, Rules: []domain.RuleRecord{}, ByID: map[string]*domain.RuleRecord{}}
 	for _, f := range facts {
+		if f.Type == FactProjectDeleted {
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, err
+			}
+			if p.ID == projectID {
+				view.Rules = []domain.RuleRecord{}
+				view.ByID = map[string]*domain.RuleRecord{}
+				view.Applied = nil
+			}
+			continue
+		}
 		switch f.Type {
 		case FactRuleProposed, FactRuleActivated, FactRuleRolledBack, FactRuleApplied:
 		default:

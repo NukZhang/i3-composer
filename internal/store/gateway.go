@@ -24,6 +24,18 @@ type GatewayState struct {
 func ProjectGatewayState(facts []Fact, project, env, mode string) (GatewayState, error) {
 	var state GatewayState
 	for _, f := range facts {
+		if f.Type == FactProjectDeleted {
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return GatewayState{}, err
+			}
+			if p.ID == project {
+				state = GatewayState{}
+			}
+			continue
+		}
 		if f.Type != FactGatewayReconciled && f.Type != FactGatewayRolledBack {
 			continue
 		}

@@ -124,6 +124,31 @@ func (d *storyDAGScheduler) lockUnitReconcile(unitID string) func() {
 	return lk.Unlock
 }
 
+// CancelUnit 清空指定单元在内存中的 DAG 批量调度状态，供彻底删除单元前停用并发调度（#IL7NK9）。
+func (d *storyDAGScheduler) CancelUnit(unitID string) bool {
+	if d == nil || strings.TrimSpace(unitID) == "" {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, had := d.batches[unitID]
+	delete(d.batches, unitID)
+	delete(d.reconciling, unitID)
+	delete(d.reconcileQueued, unitID)
+	return had
+}
+
+// HasActiveBatch 判定指定单元是否存在进行中的 Story DAG 批量调度。
+func (d *storyDAGScheduler) HasActiveBatch(unitID string) bool {
+	if d == nil || strings.TrimSpace(unitID) == "" {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	st := d.batches[unitID]
+	return st != nil && st.batch.Status == BatchStatusRunning
+}
+
 func (s *Server) ensureStoryDAG() (*storyDAGScheduler, *StoryMergeQueue) {
 	s.storyDAGMu.Lock()
 	defer s.storyDAGMu.Unlock()

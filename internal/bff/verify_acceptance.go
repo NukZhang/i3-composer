@@ -121,6 +121,9 @@ func (s *Server) saveBrowserResults(ctx context.Context, id, actor string, j pip
 	}
 	last := facts[len(facts)-1]
 	for {
+		if s.isUnitOrProjectDeleting(ctx, id, "") {
+			return fmt.Errorf("%w：目标单元正在彻底删除清理中", errDeletingConflict)
+		}
 		v, err := s.loadCurrent(ctx, id)
 		if err != nil {
 			return err

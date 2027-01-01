@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestCommitGitLabSelectsCreateOrUpdateActions(t *testing.T) {
@@ -243,4 +244,165 @@ func TestCommitGitLabReplaceAllDeletesStaleFilesOnly(t *testing.T) {
 			t.Fatalf("ReplaceAll=false 不应触发 delete 动作：%v", gotActions)
 		}
 	}
+}
+
+func TestDeleteGitLabProjectScenarios(t *testing.T) {
+	oldBackoffs := gitlabDeletePollBackoffs
+	gitlabDeletePollBackoffs = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	defer func() { gitlabDeletePollBackoffs = oldBackoffs }()
+
+	t.Run("404幂等成功", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer srv.Close()
+		cfg := &DefaultGitLab{BaseURL: srv.URL, Group: "i3-products", Token: "tok"}
+		res, err := DeleteGitLabProject(t.Context(), srv.Client(), cfg, "i3-products/pbc-gone")
+		if err != nil {
+			t.Fatalf("404 应幂等成功，got err: %v", err)
+		}
+		if !res.Deleted || !res.AlreadyGone || !res.PermanentlyRemoved {
+			t.Fatalf("unexpected 404 result: %+v", res)
+		}
+	})
+
+	t.Run("无延迟删除立即消失", func(t *testing.T) {
+		var mu sync.Mutex
+		deleted := false
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case r.Method == http.MethodGet && (r.URL.EscapedPath() == "/api/v4/projects/i3-products%2Fpbc-fast" || r.URL.Path == "/api/v4/projects/42"):
+				if deleted {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				_, _ = w.Write([]byte(`{"id":42,"path_with_namespace":"i3-products/pbc-fast"}`))
+			case r.Method == http.MethodDelete && r.URL.Path == "/api/v4/projects/42":
+				deleted = true
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = w.Write([]byte(`{"message":"202 Accepted"}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+		cfg := &DefaultGitLab{BaseURL: srv.URL, Group: "i3-products", Token: "tok"}
+		res, err := DeleteGitLabProject(t.Context(), srv.Client(), cfg, "i3-products/pbc-fast")
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if !res.Deleted || !res.PermanentlyRemoved || res.AlreadyGone || res.ScheduledForDeletion || res.ProjectID != 42 {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+	})
+
+	t.Run("延迟删除改名后二次permanently_remove成功", func(t *testing.T) {
+		var mu sync.Mutex
+		stage := 0 // 0=active, 1=marked_for_deletion_renamed, 2=purged
+		var gotPermQuery string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/projects/i3-products%2Fpbc-delay":
+				if stage == 0 {
+					_, _ = w.Write([]byte(`{"id":77,"path_with_namespace":"i3-products/pbc-delay"}`))
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			case r.Method == http.MethodGet && r.URL.Path == "/api/v4/projects/77":
+				if stage == 1 {
+					_, _ = w.Write([]byte(`{"id":77,"path_with_namespace":"i3-products/pbc-delay-deleted-77","marked_for_deletion_on":"2027-01-02"}`))
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			case r.Method == http.MethodDelete && r.URL.Path == "/api/v4/projects/77":
+				if r.URL.Query().Get("permanently_remove") == "true" {
+					gotPermQuery = r.URL.Query().Get("full_path")
+					stage = 2
+					w.WriteHeader(http.StatusAccepted)
+					return
+				}
+				stage = 1
+				w.WriteHeader(http.StatusAccepted)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+		cfg := &DefaultGitLab{BaseURL: srv.URL, Group: "i3-products", Token: "tok"}
+		res, err := DeleteGitLabProject(t.Context(), srv.Client(), cfg, "i3-products/pbc-delay")
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if !res.Deleted || !res.PermanentlyRemoved || res.ScheduledForDeletion {
+			t.Fatalf("expected permanently removed, got %+v", res)
+		}
+		if gotPermQuery != "i3-products/pbc-delay-deleted-77" {
+			t.Fatalf("二次永久清除必须使用改名后的 full_path，got %q", gotPermQuery)
+		}
+	})
+
+	t.Run("二次永久清除被实例策略禁止返回ScheduledForDeletion", func(t *testing.T) {
+		var mu sync.Mutex
+		marked := false
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case r.Method == http.MethodGet && (r.URL.EscapedPath() == "/api/v4/projects/i3-products%2Fpbc-policy" || r.URL.Path == "/api/v4/projects/88"):
+				if !marked {
+					_, _ = w.Write([]byte(`{"id":88,"path_with_namespace":"i3-products/pbc-policy"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"id":88,"path_with_namespace":"i3-products/pbc-policy-deleted-88","marked_for_deletion_at":"2027-01-02T00:00:00Z"}`))
+			case r.Method == http.MethodDelete && r.URL.Path == "/api/v4/projects/88":
+				if r.URL.Query().Get("permanently_remove") == "true" {
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = w.Write([]byte(`{"message":"immediate deletion is disabled"}`))
+					return
+				}
+				marked = true
+				w.WriteHeader(http.StatusAccepted)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+		cfg := &DefaultGitLab{BaseURL: srv.URL, Group: "i3-products", Token: "tok"}
+		res, err := DeleteGitLabProject(t.Context(), srv.Client(), cfg, "i3-products/pbc-policy")
+		if err != nil {
+			t.Fatalf("政策禁止立即清除时应如实返回 ScheduledForDeletion 而非报错，got err: %v", err)
+		}
+		if !res.Deleted || res.PermanentlyRemoved || !res.ScheduledForDeletion || !strings.Contains(res.Detail, "immediate deletion is disabled") {
+			t.Fatalf("unexpected scheduled result: %+v", res)
+		}
+	})
+
+	t.Run("403权限不足返回明确错误提示Token", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(`{"id":91,"path_with_namespace":"i3-products/pbc-noauth"}`))
+				return
+			}
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"403 Forbidden"}`))
+		}))
+		defer srv.Close()
+		cfg := &DefaultGitLab{BaseURL: srv.URL, Group: "i3-products", Token: "tok"}
+		_, err := DeleteGitLabProject(t.Context(), srv.Client(), cfg, "i3-products/pbc-noauth")
+		if err == nil || !strings.Contains(err.Error(), "I3_DEFAULT_GITLAB_TOKEN") {
+			t.Fatalf("403 必须返回带 I3_DEFAULT_GITLAB_TOKEN 提示的权限错误，got: %v", err)
+		}
+	})
+
+	t.Run("越界非托管群组路径硬拦截", func(t *testing.T) {
+		cfg := &DefaultGitLab{BaseURL: "http://127.0.0.1:8929", Group: "i3-products", Token: "tok"}
+		_, err := DeleteGitLabProject(t.Context(), http.DefaultClient, cfg, "other-group/prod-service")
+		if err == nil || !strings.Contains(err.Error(), "安全拦截") {
+			t.Fatalf("非托管群组路径必须硬拦截，got: %v", err)
+		}
+	})
 }
