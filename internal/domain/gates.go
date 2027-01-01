@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -442,6 +443,77 @@ func MigrationGate(ev *MigrationEvidence, hasMigrations, strict bool) Gate {
 		g.OK = !strict
 		g.Unknown = true
 		g.Detail = "判不了，缺少真实数据库验证结果"
+	}
+	return g
+}
+
+func ContractDaprGate(ev *ContractDaprEvidence, requireDapr bool) Gate {
+	g := Gate{Key: "contract_dapr", Label: "OpenAPI 与 Dapr", OK: !requireDapr, Unknown: true, Detail: "判不了：缺少契约或消息实测"}
+	if ev == nil {
+		return g
+	}
+	if ev.Status == "failed" || ev.OpenAPI == "failed" || len(ev.Missing)+len(ev.Extra)+len(ev.SchemaDrifts) > 0 {
+		g.OK = false
+		g.Unknown = false
+		g.Detail = fmt.Sprintf("缺失 %d，多出 %d，漂移 %d，Dapr %s", len(ev.Missing), len(ev.Extra), len(ev.SchemaDrifts), ev.Status)
+		return g
+	}
+	if requireDapr || ev.HasOutbox {
+		g.OK = false
+		if ev.Status != "passed" || len(ev.Messages) == 0 {
+			return g
+		}
+		for _, m := range ev.Messages {
+			if m.SpecVersion != "1.0" || m.Source == "" || m.Topic == "" || m.EventID == "" || m.CloudEventDigest == "" || ev.HasOutbox && !m.OutboxDrained {
+				return g
+			}
+		}
+		g.OK = true
+	} else if ev.Status != "not_applicable" && ev.Status != "passed" {
+		return g
+	}
+	if ev.OpenAPI != "passed" && ev.OpenAPI != "not_applicable" {
+		return g
+	}
+	g.Unknown = false
+	g.Detail = fmt.Sprintf("接口 %d，消息 %d（%s）", len(ev.Matched), len(ev.Messages), ev.Status)
+	return g
+}
+
+func SecurityScanGate(scan *SecurityScanEvidence, policy SecurityGatePolicy, now string) Gate {
+	g := Gate{Key: "security", Label: "安全扫描", OK: !policy.RequireScanBeforeTag, Unknown: true, Detail: "判不了：缺少完整离线扫描"}
+	if scan == nil {
+		return g
+	}
+	blocked := 0
+	for _, f := range scan.Findings {
+		if policy.Waived(f, scan.Unit, now) {
+			continue
+		}
+		switch f.Tool {
+		case "trivy-secret":
+			if policy.BlockOnSecrets {
+				blocked++
+			}
+		case "semgrep":
+			if policy.BlockOnSemgrepError && f.Severity == "ERROR" {
+				blocked++
+			}
+		default:
+			if slices.Contains(policy.BlockSeverities, f.Severity) {
+				blocked++
+			}
+		}
+	}
+	// 部分工具离线也不能抹去另一工具已证实的风险。
+	if blocked > 0 {
+		g.Unknown = false
+		g.OK = false
+		g.Detail = fmt.Sprintf("%d 项风险触发阻断策略", blocked)
+	} else if scan.Status == "completed" {
+		g.OK = true
+		g.Unknown = false
+		g.Detail = "无未豁免的阻断项"
 	}
 	return g
 }

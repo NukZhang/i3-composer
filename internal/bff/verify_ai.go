@@ -914,6 +914,23 @@ func buildVerifyAIEvidencePack(v *store.View, commit string, checks ...domain.Ch
 		fmt.Fprintf(&b, "【双库迁移与种子隔离】%s\n", raw)
 	}
 	fmt.Fprintf(&b, "【单元信息】ID=%s 名称=%s 类型=%s\n", v.PBC, v.Name, v.Kind)
+	if ev := v.ContractDaprByCommit[commit]; ev != nil {
+		data, _ := json.Marshal(ev)
+		fmt.Fprintf(&b, "【OpenAPI 与 Dapr】%s\n", truncateRunes(string(data), 1600))
+	}
+	if scan := v.SecurityScansByCommit[commit]; scan != nil {
+		fmt.Fprintf(&b, "【安全扫描】%s %v\n", scan.Status, scan.Counts)
+		n := 0
+		for _, f := range scan.Findings {
+			if f.Tool == "trivy-secret" || f.Severity == "CRITICAL" || f.Severity == "HIGH" || f.Severity == "ERROR" {
+				fmt.Fprintf(&b, "%s %s %s %s:%d\n", f.Tool, f.ID, f.Severity, f.Target, f.Line)
+				n++
+				if n >= 20 {
+					break
+				}
+			}
+		}
+	}
 	var codeVer string
 	if len(v.Commits) > 0 {
 		h := v.Commits[0]

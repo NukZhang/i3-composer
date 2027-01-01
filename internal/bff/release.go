@@ -96,7 +96,7 @@ func (s *Server) unitGates(ctx context.Context, v *store.View, u store.Unit) []d
 		}
 		return domain.HybridGates(pbc, sv, domain.AgentGates(a))
 	default:
-		return pbcGates(v)
+		return s.pbcGates(ctx, v, u.Proj)
 	}
 }
 

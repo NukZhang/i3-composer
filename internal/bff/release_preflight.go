@@ -158,13 +158,13 @@ func (s *Server) evaluateRelease(r *http.Request, proj, env string, units []stor
 			// 辅助闸（视觉等）在原门禁契约中允许 OK 且 Unknown，不冒充必选证据。
 			addGates := func(gs []domain.Gate) {
 				for _, g := range gs {
-					if g.Unknown && g.OK && (g.Key == "visual" || g.Key == "e2e" || g.Key == "spec" || g.Key == "structure") {
+					if g.Unknown && g.OK && (g.Key == "visual" || g.Key == "e2e" || g.Key == "spec" || g.Key == "structure" || g.Key == "security" || g.Key == "contract_dapr") {
 						continue
 					}
 					candidate.Gates = append(candidate.Gates, g)
 				}
 			}
-			addGates(pbcGates(v))
+			addGates(s.pbcGates(ctx, v, proj))
 			for _, ev := range v.GateEvals {
 				if ev.Commit == h.No && ev.Tag == u.Tag {
 					addGates(ev.Gates)

@@ -64,6 +64,10 @@ const (
 	FactMaterialPreview  = "material.preview.started"
 	FactDeploySucceeded  = "deploy.succeeded"
 	FactItemCreated      = "item.created"
+
+	FactContractDaprVerified = "acceptance.contract_dapr.verified"
+	FactSecurityScanRun      = "acceptance.security.scanned"
+
 	// FactItemUpdated 用于更新尚未开始执行的工作项元信息（支持 PATCH /api/items/{id} 与 backlog.md 增量导入），
 	// 只改标题、点数、负责人、父级、类型、执行模式、前置依赖与准入输入，绝不覆盖 Run/St/Version/Tag 等交付状态。
 	FactItemUpdated = "item.updated"

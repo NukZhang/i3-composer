@@ -299,13 +299,17 @@ func TestTagRecordsGateEvaluation(t *testing.T) {
 		t.Fatalf("已打 tag 的单元回放应 200，实际 %d %v", resp.StatusCode, rv)
 	}
 	gates, _ := rv["gates"].([]any)
-	if len(gates) != 7 {
-		t.Fatalf("回放应给出打 tag 时的七条闸，实际 %v", rv["gates"])
+	if len(gates) != 9 {
+		t.Fatalf("回放应给出打 tag 时的九条闸，实际 %v", rv["gates"])
 	}
 	// 这套样例的代码制品没有文件内容：第五闸判不了，但必须出现在回放里，
 	// 不能因为「判不了」就从证据里消失。
+	unknown := map[string]bool{}
 	var specSeen, e2eSeen bool
 	for _, g := range gates {
+		if m, ok := g.(map[string]any); ok && m["unknown"] == true && m["ok"] == true {
+			unknown[fmt.Sprint(m["key"])] = true
+		}
 		if m, _ := g.(map[string]any); m["key"] == "e2e" {
 			e2eSeen = m["unknown"] == true && m["ok"] == true
 		}
@@ -315,6 +319,9 @@ func TestTagRecordsGateEvaluation(t *testing.T) {
 				t.Fatalf("没有代码内容时「符合规格」应判不了，实际 %v", m)
 			}
 		}
+	}
+	if !unknown["security"] || !unknown["contract_dapr"] {
+		t.Fatalf("未实测的联合闸与安全闸应保留判不了：%v", gates)
 	}
 	if !e2eSeen {
 		t.Fatalf("未运行浏览器验收时应保留判不了的 E2E 闸：%v", gates)

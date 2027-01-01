@@ -21,6 +21,11 @@ type View struct {
 	MigrationVerify         *MigrationVerifyResult            `json:"migrationVerify,omitempty"`
 	MigrationVerifyByCommit map[string]*MigrationVerifyResult `json:"migrationVerifyByCommit,omitempty"`
 
+	ContractDapr          *ContractDaprVerifyResult            `json:"contractDapr,omitempty"`
+	ContractDaprByCommit  map[string]*ContractDaprVerifyResult `json:"contractDaprByCommit,omitempty"`
+	SecurityScan          *SecurityScanResult                  `json:"securityScan,omitempty"`
+	SecurityScansByCommit map[string]*SecurityScanResult       `json:"securityScansByCommit,omitempty"`
+
 	PBC          string `json:"pbc"`
 	Name         string `json:"name"`
 	Kind         string `json:"kind"`              // pbc | agent | hybrid
@@ -909,6 +914,8 @@ func apply(v *View, f Fact) error {
 			return err
 		}
 		v.MigrationVerify = v.MigrationVerifyByCommit[c.No]
+		v.ContractDapr = v.ContractDaprByCommit[c.No]
+		v.SecurityScan = v.SecurityScansByCommit[c.No]
 		v.Commits = append([]domain.Commit{c.Commit}, v.Commits...) // 新的在前
 		if c.Spec != nil {
 			if v.SpecCommits == nil {
@@ -1746,6 +1753,32 @@ func apply(v *View, f Fact) error {
 			}
 			d.recount()
 		}
+
+	case FactContractDaprVerified:
+		var result ContractDaprVerifyResult
+		if err := dec(&result); err != nil {
+			return err
+		}
+		if v.ContractDaprByCommit == nil {
+			v.ContractDaprByCommit = map[string]*ContractDaprVerifyResult{}
+		}
+		if len(v.Commits) > 0 && v.Commits[0].No == result.Commit {
+			v.ContractDapr = &result
+		}
+		v.ContractDaprByCommit[result.Commit] = &result
+	case FactSecurityScanRun:
+		var result SecurityScanResult
+		if err := dec(&result); err != nil {
+			return err
+		}
+		result.Unit = v.PBC
+		if v.SecurityScansByCommit == nil {
+			v.SecurityScansByCommit = map[string]*SecurityScanResult{}
+		}
+		if len(v.Commits) > 0 && v.Commits[0].No == result.Commit {
+			v.SecurityScan = &result
+		}
+		v.SecurityScansByCommit[result.Commit] = &result
 	case FactTestRun:
 		var p struct {
 			Execution *domain.ExecutionPlan `json:"execution"`

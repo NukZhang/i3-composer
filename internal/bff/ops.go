@@ -836,6 +836,23 @@ func (s *Server) collectOpsConfigAudits(ctx context.Context, c reqCtx, pv *store
 		return records, nil
 	}
 
+	// 安全策略与权限共用 ops 账本。审计摘要不展开豁免正文。
+	opsFacts, err := s.Log.Load(ctx, store.OpsLog)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range opsFacts {
+		if f.Type != store.FactOpsSecurityPolicyUpdated {
+			continue
+		}
+		var p struct {
+			ProjectID string `json:"projectId"`
+		}
+		if json.Unmarshal(f.Payload, &p) != nil || p.ProjectID != "" && (proj != "" && p.ProjectID != proj || checkProjectAccess(pv, p.ProjectID, c, false) != nil) {
+			continue
+		}
+		records = append(records, opsAuditRecord{ID: fmt.Sprintf("%s:%d", store.OpsLog, f.Seq), Ledger: store.OpsLog, Seq: f.Seq, At: f.At, Actor: f.Actor, Type: f.Type, Category: "security", Target: "安全扫描", Summary: "更新打 Tag 安全策略", Proj: p.ProjectID})
+	}
 	// 2. integrations 账本：Git 凭据、通用连接器、MCP 令牌（仅元数据与掩码）。
 	intFacts, err := s.Log.Load(ctx, integrationsLog)
 	if err != nil {

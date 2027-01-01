@@ -298,6 +298,13 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 	if err := a.autoCommitRepo(ctx, in, v, head); err != nil {
 		return StepResult{}, err
 	}
+	// 副作用留在 Activity；老执行器没有采集能力时由门禁显示判不了。
+	var evidence []store.PendingFact
+	if collector, ok := a.D.Exec.(interface {
+		VerificationFacts(context.Context, *store.View) []store.PendingFact
+	}); ok && domain.ParseKind(a.unitOf(ctx, in.Input).Kind) == domain.KindPBC {
+		evidence = collector.VerificationFacts(ctx, v)
+	}
 	p := map[string]any{"id": in.ItemID, "version": head.No}
 	item := v.Items[in.ItemID]
 	if in.SpecStart != nil {
@@ -312,11 +319,11 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 			state.Trace[i].Result = "通过"
 		}
 		if err := a.appendSpec(ctx, in, v.Seq, "verified", state,
-			store.PendingFact{Type: store.FactItemVerified, Payload: p}); err != nil {
+			append(evidence, store.PendingFact{Type: store.FactItemVerified, Payload: p})...); err != nil {
 			return StepResult{}, err
 		}
 	} else {
-		before := []store.PendingFact{{Type: store.FactItemWaiting, Payload: map[string]any{"id": in.ItemID}}}
+		before := append(evidence, store.PendingFact{Type: store.FactItemWaiting, Payload: map[string]any{"id": in.ItemID}})
 		unit := a.unitOf(ctx, in.Input)
 		if domain.ParseKind(unit.Kind) == domain.KindAgent {
 			if err := a.defineChecks(ctx, in, unit, head.No); err != nil {

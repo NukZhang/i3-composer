@@ -72,6 +72,12 @@ func snapshotView(v *View) *viewCheckpointSnapshot {
 func (s *viewCheckpointSnapshot) restore() *View {
 	v := s.View
 	// JSON 解码会拆开同一结果的两处引用。恢复共享对象，保证尾段豁免也更新最新结果。
+	if v.ContractDapr != nil {
+		v.ContractDapr = v.ContractDaprByCommit[v.ContractDapr.Commit]
+	}
+	if v.SecurityScan != nil {
+		v.SecurityScan = v.SecurityScansByCommit[v.SecurityScan.Commit]
+	}
 	if v.VisualDiff != nil {
 		v.VisualDiff = v.VisualDiffsByCommit[v.VisualDiff.Commit]
 	}

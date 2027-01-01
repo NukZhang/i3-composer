@@ -573,3 +573,58 @@ func TestCheckpointMigrationEverySplit(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckpointContractDaprSecurityEverySplit(t *testing.T) {
+	var facts []Fact
+	add := func(typ string, payload any) { facts = append(facts, factOf(t, len(facts)+1, typ, payload)) }
+	add(FactCommitCreated, CommitCreated{Commit: domain.Commit{No: "old"}})
+	add(FactContractDaprVerified, ContractDaprVerifyResult{Commit: "old", OpenAPI: "failed", Missing: []string{"GET /old"}, Status: "not_applicable"})
+	add(FactSecurityScanRun, SecurityScanResult{Commit: "old", Status: "unknown"})
+	add(FactCommitCreated, CommitCreated{Commit: domain.Commit{No: "head"}})
+	add(FactContractDaprVerified, ContractDaprVerifyResult{Commit: "head", OpenAPI: "passed", Status: "passed", HasOutbox: true, Messages: []DaprMessageEvidence{{Topic: "meter.created", EventID: "e1", Source: "pbc-01", Type: "meter.created", SpecVersion: "1.0", OutboxDrained: true, CloudEventDigest: "sha256:fixture"}}})
+	add(FactSecurityScanRun, SecurityScanResult{Commit: "head", Status: "completed", Counts: map[string]int{"HIGH": 1}, Findings: []SecurityFinding{{Tool: "trivy-vuln", ID: "CVE-1", Severity: "HIGH"}}})
+	add(FactSecurityScanRun, SecurityScanResult{Commit: "old", Status: "completed"})
+	add(FactContractDaprVerified, ContractDaprVerifyResult{Commit: "old", OpenAPI: "unknown", Status: "unknown"})
+	for end := 1; end <= len(facts); end++ {
+		want, err := Project("fee", facts[:end])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if end == 4 && (want.ContractDapr != nil || want.SecurityScan != nil) {
+			t.Fatal("新提交继承了旧证据")
+		}
+		if end == len(facts) && (want.ContractDapr.Messages[0].EventID != "e1" || want.SecurityScan.Counts["HIGH"] != 1 || want.SecurityScan.Unit != "fee") {
+			t.Fatal("迟到证据覆盖了 HEAD")
+		}
+		for k := 0; k <= end; k++ {
+			_, snap, err := projectViewIncremental(nil, "fee", facts[:k])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var base viewCheckpointSnapshot
+			if err = json.Unmarshal(checkpointJSON(t, snap), &base); err != nil {
+				t.Fatal(err)
+			}
+			got, _, err := projectViewIncremental(&base, "fee", facts[k:end])
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertCheckpointEqual(t, want, got)
+			head := got.Commits[0].No
+			if got.ContractDapr != got.ContractDaprByCommit[head] || got.SecurityScan != got.SecurityScansByCommit[head] {
+				t.Fatalf("切分 %d/%d 后 HEAD 引用不一致", k, end)
+			}
+		}
+	}
+}
+
+func TestProjectSecurityPolicy(t *testing.T) {
+	p := domain.DefaultSecurityPolicy()
+	p.ProjectID = "heating"
+	p.RequireScanBeforeTag = true
+	global := domain.DefaultSecurityPolicy()
+	global.BlockSeverities = []string{"HIGH", "CRITICAL"}
+	facts := []Fact{factOf(t, 1, FactOpsSecurityPolicyUpdated, p), factOf(t, 2, FactOpsSecurityPolicyUpdated, global)}
+	want := map[string]domain.SecurityGatePolicy{"heating": p, "": global}
+	assertCheckpointEqual(t, want, ProjectSecurityPolicy(facts))
+}

@@ -235,6 +235,7 @@ func (s *Server) stateWithAgent(ctx context.Context, v *store.View, proj string)
 	} else {
 		for _, u := range uv.Units {
 			if u.ID == v.PBC {
+				proj = u.Proj
 				v.Kind, v.AgentID = u.Kind, u.AgentID
 				if u.Name != "" {
 					v.Name = u.Name
@@ -245,7 +246,7 @@ func (s *Server) stateWithAgent(ctx context.Context, v *store.View, proj string)
 	}
 	kind := domain.ParseKind(v.Kind)
 	if kind == domain.KindPBC {
-		sv.Gates.All = pbcGates(v)
+		sv.Gates.All = s.pbcGates(ctx, v, proj)
 		sv.StructureGates = make(map[string]domain.Gate, len(v.Commits))
 		for _, commit := range v.Commits {
 			sv.StructureGates[commit.No] = v.StructureGate(commit.No)
@@ -289,7 +290,7 @@ func (s *Server) stateWithAgent(ctx context.Context, v *store.View, proj string)
 	return sv, nil
 }
 
-func pbcGates(v *store.View) []domain.Gate {
+func (s *Server) pbcGates(ctx context.Context, v *store.View, proj string) []domain.Gate {
 	var commit string
 	if len(v.Commits) != 0 {
 		commit = v.Commits[0].No
@@ -301,7 +302,7 @@ func pbcGates(v *store.View) []domain.Gate {
 	if gate, ok := migrationGate(v); ok {
 		g = append(g, gate)
 	}
-	return g
+	return append(g, s.verificationGates(ctx, v, proj, commit)...)
 }
 
 func serviceCommitGates(v *store.View) []domain.Gate {

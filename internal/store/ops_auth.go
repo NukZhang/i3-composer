@@ -13,7 +13,8 @@ import (
 // 所有权限与成员变更全部以 append-only 事实落在独立的 ops 账本里，
 // 投影纯函数可从零确定性重放，回答「当前谁有哪些权限」以及「谁在什么时候把哪个权限给了谁」。
 const (
-	OpsLog = "ops"
+	OpsLog                       = "ops"
+	FactOpsSecurityPolicyUpdated = "ops.security.policy.updated"
 
 	// FactOpsRolePolicyUpdated 记录某个角色可用动作集合的完整快照与增删明细。
 	FactOpsRolePolicyUpdated = "ops.role.policy.updated"
