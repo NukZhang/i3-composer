@@ -22,6 +22,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/gateway"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
@@ -30,6 +31,9 @@ import (
 
 // Server 是 L4 的 HTTP 面。
 type Server struct {
+	gatewayMu          sync.Mutex
+	gatewayReconcilers map[string]gateway.Reconciler
+
 	Log  *store.Store
 	Dapr *dapr.Client
 	Sess *Sessions
@@ -245,6 +249,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("PUT /api/projects/{id}/observability/profiles/{env}", s.wrap(s.observabilityProfiles))
 	m.HandleFunc("POST /api/projects/{id}/observability/profiles/{env}/test", s.wrap(s.observabilityProfiles))
 	m.HandleFunc("GET /api/projects/{id}/observability/profiles/{env}/render", s.wrap(s.observabilityProfiles))
+	m.HandleFunc("POST /api/projects/{id}/gateway/render", s.wrap(s.gatewayRender))
+	m.HandleFunc("POST /api/projects/{id}/gateway/reconcile", s.wrap(s.gatewayReconcile))
+	m.HandleFunc("POST /api/projects/{id}/gateway/rollback", s.wrap(s.gatewayRollback))
+	m.HandleFunc("GET /api/projects/{id}/gateway/status", s.wrap(s.gatewayStatus))
 	m.HandleFunc("POST /api/projects/{id}/brd", s.wrap(s.startBRD))
 	m.HandleFunc("POST /api/projects/{id}/brd/uploads", s.wrap(s.uploadBRD))
 	m.HandleFunc("GET /api/projects/{id}/brd/versions/{version}", s.wrap(s.brdVersion))
@@ -574,8 +582,8 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 		if pbc == "" {
 			pbc = "fee" // 单 PBC 阶段的默认；多 PBC 时由前端显式带
 		}
-		// 监控账本跨项目，通用单元入口无法逐条执行项目访问检查。
-		if pbc == itemNumbersLog || pbc == store.ObservabilityLog {
+		// 监控与网关账本跨项目，通用单元入口无法逐条执行项目访问检查。
+		if pbc == itemNumbersLog || pbc == store.ObservabilityLog || pbc == gatewayLog {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "单元不存在"})
 			return
 		}

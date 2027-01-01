@@ -40,6 +40,9 @@ const FactItemNumberReserved = "item.number.reserved"
 
 // 事实类型。只增不改，命名用「点分名词」。
 const (
+	FactGatewayReconciled = "gateway.reconciled"
+	FactGatewayRolledBack = "gateway.rolledback"
+
 	FactPBCCreated       = "pbc.created"
 	FactArtifactDrafted  = "artifact.drafted"
 	FactArtifactAccepted = "artifact.accepted"

@@ -144,6 +144,7 @@ func run() error {
 	log := store.New(dc, stateSt, ledger)
 
 	srv := bff.NewServer(log, dc, bff.NewSessions([]byte(sessKey)), wfComp)
+	srv.ConfigureGatewayFromEnv()
 	if err := srv.ConfigureGitLabSIT(); err != nil {
 		return err
 	}
