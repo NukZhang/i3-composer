@@ -158,6 +158,10 @@ type ManifestPortal struct {
 }
 
 type ManifestMenu struct {
+	ID         string `json:"id,omitempty" yaml:"id,omitempty"`
+	Group      string `json:"group,omitempty" yaml:"group,omitempty"`
+	GroupOrder int    `json:"groupOrder,omitempty" yaml:"groupOrder,omitempty"`
+	MenuOrder  int    `json:"menuOrder,omitempty" yaml:"menuOrder,omitempty"`
 	Page       string `json:"page" yaml:"page"`
 	Title      string `json:"title" yaml:"title"`
 	Permission string `json:"permission,omitempty" yaml:"permission,omitempty"`

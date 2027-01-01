@@ -64,12 +64,12 @@ func TestGatewayPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := view.Batches[0]
-	if live.Remote.GatewaySyncedAt == "" || len(live.Remote.GatewayRouteIDs) != 7 || strings.Contains(rec.Body.String(), "admin-secret") {
+	if live.Remote.GatewaySyncedAt == "" || len(live.Remote.GatewayRouteIDs) != 8 || strings.Contains(rec.Body.String(), "admin-secret") {
 		t.Fatal(live.Remote)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !routes["/"] {
+	if !routes["/"] || !routes["/portal-manifest.json"] {
 		t.Fatal(routes)
 	}
 	for _, u := range h.bff.releaseBatchView(req, live, nil).Units {

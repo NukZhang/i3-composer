@@ -540,14 +540,18 @@ func targetCLI(e store.ReleaseEnvConfig, x targetSecrets, dir string) (releaseCL
 }
 
 type GatewaySyncReceipt = store.GatewaySyncReceipt
+type PortalGatewayRules struct {
+	Redirects  []domain.LegacyRedirectRule
+	DeletedIDs []string
+}
 type GatewaySyncPort interface {
-	SyncReleaseRoutes(context.Context, store.ReleaseEnvConfig, store.ReleaseBatch, map[string]domain.CapabilityManifest) (GatewaySyncReceipt, error)
+	SyncReleaseRoutes(context.Context, store.ReleaseEnvConfig, store.ReleaseBatch, map[string]domain.CapabilityManifest, PortalGatewayRules) (GatewaySyncReceipt, error)
 }
 type apisixAdmin struct{ secrets targetSecrets }
 
 var errGatewaySync = errors.New("APISIX 路由未全部同步，未签发预览地址")
 
-func (a apisixAdmin) SyncReleaseRoutes(ctx context.Context, e store.ReleaseEnvConfig, b store.ReleaseBatch, manifests map[string]domain.CapabilityManifest) (GatewaySyncReceipt, error) {
+func (a apisixAdmin) SyncReleaseRoutes(ctx context.Context, e store.ReleaseEnvConfig, b store.ReleaseBatch, manifests map[string]domain.CapabilityManifest, rules PortalGatewayRules) (GatewaySyncReceipt, error) {
 	out := GatewaySyncReceipt{UnitPublicURLs: map[string]string{}, UnitInternalURLs: map[string]string{}}
 	if a.secrets.APISIXAdminKey == "" || e.Gateway.AdminURL == "" {
 		return out, errGatewaySync
@@ -575,20 +579,36 @@ func (a apisixAdmin) SyncReleaseRoutes(ctx context.Context, e store.ReleaseEnvCo
 	}
 	out.PublicPreviewURL = base(e.PublicDomain, "/")
 	out.InternalPreviewURL = base(e.InternalBaseURL, "/")
-	put := func(uri, node, pattern, rewrite string) error {
-		id := fmt.Sprintf("i3-%x", sha256.Sum256([]byte(b.Proj+"/"+e.ID+uri)))[:35]
-		headers := []string{"X-Tenant-Id", "X-User-Id", "X-User-Roles", "X-Org-Scope", "X-Project-Id", "X-Agent-Id", "X-Ginloop-Auth-Mode", "X-Trace-Id"}
-		proxy := map[string]any{"headers": map[string]any{"remove": headers}}
-		if pattern != "" {
-			proxy["regex_uri"] = []string{pattern, rewrite}
-		}
-		body, _ := json.Marshal(map[string]any{"uri": uri, "hosts": hosts, "plugins": map[string]any{"proxy-rewrite": proxy}, "upstream": map[string]any{"type": "roundrobin", "nodes": map[string]int{node: 1}}})
+	routeID := func(key string) string { return fmt.Sprintf("i3-%x", sha256.Sum256([]byte(b.Proj+"/"+e.ID+key)))[:35] }
+	send := func(key string, route map[string]any) error {
+		id := routeID(key)
+		route["hosts"] = hosts
+		body, _ := json.Marshal(route)
 		code := targetRequest(ctx, "PUT", strings.TrimRight(e.Gateway.AdminURL, "/")+"/apisix/admin/routes/"+id, strings.NewReader(string(body)), a.secrets, true)
 		if code < 200 || code >= 300 {
 			return errGatewaySync
 		}
 		out.RouteIDs = append(out.RouteIDs, id)
 		return nil
+	}
+	put := func(uri, node, pattern, rewrite string) error {
+		headers := []string{"X-Tenant-Id", "X-User-Id", "X-User-Roles", "X-Org-Scope", "X-Project-Id", "X-Agent-Id", "X-Ginloop-Auth-Mode", "X-Trace-Id"}
+		proxy := map[string]any{"headers": map[string]any{"remove": headers}}
+		if pattern != "" {
+			proxy["regex_uri"] = []string{pattern, rewrite}
+		}
+		return send(uri, map[string]any{"uri": uri, "plugins": map[string]any{"proxy-rewrite": proxy}, "upstream": map[string]any{"type": "roundrobin", "nodes": map[string]int{node: 1}}})
+	}
+	node := os.Getenv("I3_PORTAL_BFF_NODE")
+	if node == "" {
+		node = "i3-composer:8080"
+	}
+	if !targetHost.MatchString(node) || !strings.Contains(node, ":") {
+		return out, errGatewaySync
+	}
+	routes, err := domain.ExportPortalRoutes(configuredPortalEnvironment(b.Proj, e), rules.Redirects, node)
+	if err != nil {
+		return out, errGatewaySync
 	}
 	seen := map[string]bool{}
 	for _, u := range b.Units {
@@ -643,6 +663,22 @@ func (a apisixAdmin) SyncReleaseRoutes(ctx context.Context, e store.ReleaseEnvCo
 	if err := put("/", portal, "", ""); err != nil {
 		return GatewaySyncReceipt{}, err
 	}
+	for _, route := range routes {
+		key := "/portal-manifest.json"
+		if name, ok := route["name"].(string); ok {
+			key = "/" + name
+		}
+		if err := send(key, route); err != nil {
+			return GatewaySyncReceipt{}, err
+		}
+	}
+	// 已删旧链不能留在网关。重复同步时未找到也表示已收敛。
+	for _, id := range rules.DeletedIDs {
+		code := targetRequest(ctx, "DELETE", strings.TrimRight(e.Gateway.AdminURL, "/")+"/apisix/admin/routes/"+routeID("/legacy-"+id), nil, a.secrets, true)
+		if code != http.StatusNotFound && (code < 200 || code >= 300) {
+			return GatewaySyncReceipt{}, errGatewaySync
+		}
+	}
 	return out, nil
 }
 
@@ -658,7 +694,16 @@ func (s *Server) syncGateway(ctx context.Context, e store.ReleaseEnvConfig, b st
 		}
 		port = apisixAdmin{x}
 	}
-	receipt, err := port.SyncReleaseRoutes(ctx, e, b, manifests)
+	facts, err := s.sharedLog().Load(ctx, portalLedger(configuredPortalEnvironment(b.Proj, e)))
+	if err != nil {
+		return err
+	}
+	view, err := store.ProjectPortal(facts)
+	if err != nil {
+		return err
+	}
+	rules := PortalGatewayRules{Redirects: view.Redirects, DeletedIDs: view.DeletedIDs}
+	receipt, err := port.SyncReleaseRoutes(ctx, e, b, manifests, rules)
 	if err != nil || len(receipt.RouteIDs) == 0 {
 		return errGatewaySync
 	}

@@ -446,6 +446,17 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/orch/preflight", s.wrap(s.releasePreflight))
 	m.HandleFunc("POST /api/projects/{id}/orch/release", s.wrap(s.release))
 	m.HandleFunc("POST /api/projects/{id}/orch/rollback", s.wrap(s.rollback))
+	// 门户清单、旧链接和测试上下文共用项目访问检查。
+	m.HandleFunc("GET /portal-manifest.json", s.wrap(s.portal))
+	m.HandleFunc("GET /api/portal/manifest", s.wrap(s.portal))
+	m.HandleFunc("GET /api/portal/resolve-redirect", s.wrap(s.portal))
+	m.HandleFunc("GET /api/portal/test-context/headers", s.wrap(s.portal))
+	m.HandleFunc("GET /api/projects/{id}/environments/{envID}/portal-manifest.json", s.wrap(s.portal))
+	m.HandleFunc("GET /api/projects/{id}/environments/{envID}/redirects", s.wrap(s.portal))
+	m.HandleFunc("POST /api/projects/{id}/environments/{envID}/redirects", s.wrap(s.portal))
+	m.HandleFunc("DELETE /api/projects/{id}/environments/{envID}/redirects/{ruleID}", s.wrap(s.portal))
+	m.HandleFunc("GET /api/projects/{id}/environments/{envID}/test-context", s.wrap(s.portal))
+	m.HandleFunc("PUT /api/projects/{id}/environments/{envID}/test-context", s.wrap(s.portal))
 	// 跨环境汇总与晋级（#IL2RJ0）：发布是「构建」链路的最后一环，入口仍在编排页。
 	m.HandleFunc("GET /api/projects/{id}/environments", s.wrap(s.releaseEnvAdmin))
 	m.HandleFunc("POST /api/projects/{id}/environments", s.wrap(s.releaseEnvAdmin))
@@ -611,7 +622,7 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 			pbc = "fee" // 单 PBC 阶段的默认；多 PBC 时由前端显式带
 		}
 		// 监控与网关账本跨项目，通用单元入口无法逐条执行项目访问检查。
-		if pbc == itemNumbersLog || pbc == store.ObservabilityLog || pbc == gatewayLog {
+		if pbc == itemNumbersLog || pbc == store.ObservabilityLog || pbc == gatewayLog || strings.HasPrefix(pbc, "portal:") || strings.HasPrefix(r.PathValue("id"), "portal:") {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "单元不存在"})
 			return
 		}

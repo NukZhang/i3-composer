@@ -209,6 +209,9 @@ const (
 
 	FactMeshReconciled          = "mesh.reconciled"
 	FactMeshDLQReplayed         = "mesh.dlq.replayed"
+	FactPortalRedirectUpserted  = "portal.redirect.upserted"
+	FactPortalRedirectDeleted   = "portal.redirect.deleted"
+	FactNonProdContextUpdated   = "portal.nonprod_context.updated"
 	FactCapabilityManifestSaved = "capability.manifest.saved"
 
 	// v3.2：单元只做到「可以交付」。机器跑完五步就停，人打 tag 进池；
