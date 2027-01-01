@@ -112,6 +112,8 @@ type unitRepoFileMeta struct {
 
 func classifyUnitRepoFile(p string) unitRepoFileMeta {
 	switch p {
+	case domain.SpecFeaturePath, domain.SpecManifestPath:
+		return unitRepoFileMeta{Kind: "spec", Label: "Spec Kit 同步配置"}
 	case "README.md":
 		return unitRepoFileMeta{Kind: "readme", Label: "工程索引"}
 	case "docs/brd.md":

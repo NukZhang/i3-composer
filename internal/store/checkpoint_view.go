@@ -40,6 +40,8 @@ type checkpointReview struct {
 type checkpointItem struct {
 	SpecDelivery *domain.SpecDelivery
 	Conversation *ItemConversation
+	SpecNotes    map[string]ItemNote
+	SpecBases    map[string]*ItemSpecSyncState
 }
 
 func snapshotView(v *View) *viewCheckpointSnapshot {
@@ -60,8 +62,8 @@ func snapshotView(v *View) *viewCheckpointSnapshot {
 		s.ItemReview[k] = checkpointReview{t.lastRunSeq, t.reviewSeq, t.reviewText, t.reviewAt, t.skippedSeq, t.skippedAt, t.explicitReviewSeq}
 	}
 	for k, i := range v.Items {
-		if i.SpecDelivery != nil || i.Conversation != nil {
-			s.Items[k] = checkpointItem{i.SpecDelivery, i.Conversation}
+		if i.SpecDelivery != nil || i.Conversation != nil || i.specNotes != nil || i.specBases != nil {
+			s.Items[k] = checkpointItem{SpecDelivery: i.SpecDelivery, Conversation: i.Conversation, SpecNotes: i.specNotes, SpecBases: i.specBases}
 		}
 	}
 	return s
@@ -91,6 +93,7 @@ func (s *viewCheckpointSnapshot) restore() *View {
 	for k, i := range s.Items {
 		v.Items[k].SpecDelivery = i.SpecDelivery
 		v.Items[k].Conversation = i.Conversation
+		v.Items[k].specNotes, v.Items[k].specBases = i.SpecNotes, i.SpecBases
 	}
 	return v
 }

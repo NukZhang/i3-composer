@@ -382,6 +382,27 @@ func ItemIsUnstarted(v *View, it *Item) bool {
 	return true
 }
 
+// ItemSpecSyncState 仅保存仓库指纹与同步证据，不携带访问凭据或正文。
+type ItemSpecSyncState struct {
+	ID         string `json:"id"`
+	Target     string `json:"target"`
+	Branch     string `json:"branch"`
+	RepoCommit string `json:"repoCommit"`
+	Direction  string `json:"direction"`
+	Resolve    string `json:"resolve"`
+	domain.SpecFeature
+}
+
+// 数组编码为 JSON 字符串键，快照可稳定序列化，分支或目录包含分隔符也不会串用基线。
+func specBaseKey(target, branch, dir string) string {
+	key, _ := json.Marshal([3]string{target, branch, dir})
+	return string(key)
+}
+
+func (it *Item) SpecBase(target, branch, dir string) *ItemSpecSyncState {
+	return it.specBases[specBaseKey(target, branch, dir)]
+}
+
 // ItemNote 是工作项协作对话与补充约束的事实载荷（#IL1P9Q / #IL1PGB）。
 // 人在协作抽屉里发的插话/排队消息以及系统的客观引导或真实 AI 回复都经 Store.Append 落账，
 // 刷新或切换页面不会丢失上下文。模型字段只在真实调用模型成功后写入，绝不伪造。
@@ -400,6 +421,10 @@ type ItemNote struct {
 	RequestID string   `json:"requestId,omitempty"` // 上游请求 ID
 	By        string   `json:"by,omitempty"`
 	At        string   `json:"at,omitempty"`
+
+	Source       string `json:"source,omitempty"`
+	SourceCommit string `json:"sourceCommit,omitempty"`
+	SourcePath   string `json:"sourcePath,omitempty"`
 }
 
 // Step 是执行链路的一步。
@@ -440,10 +465,14 @@ type Item struct {
 	Blocked    string   `json:"blocked,omitempty"`
 	BlockedBy  string   `json:"blockedBy,omitempty"`
 	// 最近一轮 run 的失败原因与 Dapr 终态（#53）。重跑时清空。
-	Failed       string               `json:"failed,omitempty"`
-	FailedStatus string               `json:"failedStatus,omitempty"`
-	At           string               `json:"at,omitempty"`
-	Repair       *RepairRef           `json:"repair,omitempty"`
+	Failed       string             `json:"failed,omitempty"`
+	FailedStatus string             `json:"failedStatus,omitempty"`
+	At           string             `json:"at,omitempty"`
+	Repair       *RepairRef         `json:"repair,omitempty"`
+	SpecSync     *ItemSpecSyncState `json:"specSync,omitempty"`
+	// 对话只展示最近 100 条。规格正文和各分支基线独立保留，避免切换分支或长对话丢失依据。
+	specNotes    map[string]ItemNote
+	specBases    map[string]*ItemSpecSyncState
 	SpecDelivery *domain.SpecDelivery `json:"-"`
 	Conversation *ItemConversation    `json:"-"`
 
@@ -1042,6 +1071,19 @@ func apply(v *View, f Fact) error {
 			}
 		}
 
+	case FactSpecRepoSynced:
+		var p ItemSpecSyncState
+		if err := dec(&p); err != nil {
+			return err
+		}
+		if it := v.Items[p.ID]; it != nil {
+			it.SpecSync = &p
+			if it.specBases == nil {
+				it.specBases = make(map[string]*ItemSpecSyncState)
+			}
+			it.specBases[specBaseKey(p.Target, p.Branch, p.FeatureDir)] = &p
+		}
+
 	case FactSpecDelivery:
 		var p SpecDeliveryFact
 		if err := dec(&p); err != nil {
@@ -1329,6 +1371,12 @@ func apply(v *View, f Fact) error {
 			}
 			p.At = f.At
 			p.Seq = f.Seq
+			if (p.Action == "ai_specify" || p.Action == "ai_plan" || p.Action == "repo_tasks_pull") && isSpecOutput(p) {
+				if it.specNotes == nil {
+					it.specNotes = map[string]ItemNote{}
+				}
+				it.specNotes[p.Action] = p
+			}
 			it.Notes = append(it.Notes, p)
 			// 仅保留最近 100 条在投影视图中，避免长会话撑大状态响应；完整记录仍在账本事实流。
 			if len(it.Notes) > 100 {

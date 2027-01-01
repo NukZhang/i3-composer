@@ -57,8 +57,17 @@ type checkpointEnvelope struct {
 	CreatedAt     string `json:"createdAt"`
 }
 
+// 旧单元快照没有保存对话窗口外的规格和分支基线，必须从事实链重建。
+// 只切换 view 的键和分片版本，其他投影与只读索引仍可复用。
+func checkpointVersion(kind string) int {
+	if kind == "view" {
+		return 2
+	}
+	return CheckpointSchemaVersion
+}
+
 func (s *Store) checkpointKey(kind, ledger string) string {
-	return fmt.Sprintf("%sckpt:%s:%s:v%d:latest", s.prefix, kind, ledger, CheckpointSchemaVersion)
+	return fmt.Sprintf("%sckpt:%s:%s:v%d:latest", s.prefix, kind, ledger, checkpointVersion(kind))
 }
 
 func (s *Store) partKey(e checkpointEnvelope, i int) string {
@@ -85,7 +94,7 @@ type checkpointState interface {
 
 func (s *Store) decodeCheckpoint(ctx context.Context, raw []byte, kind, ledger string, h head, dst checkpointState) (checkpointEnvelope, bool) {
 	var e checkpointEnvelope
-	if json.Unmarshal(raw, &e) != nil || e.SchemaVersion != CheckpointSchemaVersion ||
+	if json.Unmarshal(raw, &e) != nil || e.SchemaVersion != checkpointVersion(kind) ||
 		e.Kind != kind || e.Ledger != ledger || e.Codec != "gzip+json" ||
 		e.Seq <= 0 || e.Seq > h.Seq || e.Hash == "" ||
 		e.ChunkCount < 0 || (e.ChunkCount == 0) != (e.InlineB64 != "") {
@@ -168,7 +177,7 @@ func (s *Store) flushCheckpoint(ctx context.Context, cfg CheckpointConfig, key, 
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		if err == nil {
-			e := checkpointEnvelope{SchemaVersion: CheckpointSchemaVersion, Kind: kind, Ledger: ledger, Seq: h.Seq, Hash: h.Hash, Codec: "gzip+json", CreatedAt: nowRFC3339()}
+			e := checkpointEnvelope{SchemaVersion: checkpointVersion(kind), Kind: kind, Ledger: ledger, Seq: h.Seq, Hash: h.Hash, Codec: "gzip+json", CreatedAt: nowRFC3339()}
 			err = s.writeCheckpoint(ctx, key, etag, e, raw, cfg.MaxInlineBytes)
 			if err == nil {
 				s.flushIndexes(ctx, kind, ledger, h, tail, raw)

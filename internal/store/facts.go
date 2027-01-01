@@ -69,6 +69,7 @@ const (
 	FactItemDeleted = "item.deleted"
 	// FactItemNote 记录工作项的协作对话与补充约束（人机同账、按序追加、可重放）。
 	FactItemNote        = "item.note"
+	FactSpecRepoSynced  = "item.spec.repo_synced"
 	FactSpecDelivery    = "item.spec-delivery"
 	FactItemRunStarted  = "item.run.started"
 	FactItemStepDone    = "item.step.done"

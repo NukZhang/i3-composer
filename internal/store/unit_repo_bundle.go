@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"path"
@@ -296,23 +297,51 @@ func shouldExportItemSpec(it *Item) bool {
 	return run != "" && run != "idea"
 }
 
-// sanitizeSpecItemDir 将工作项 ID 规整为安全的单层目录名，杜绝路径穿越或斜杠嵌套。
-func sanitizeSpecItemDir(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
+func SpecNote(it *Item, name string) (ItemNote, bool) {
+	action := domain.SpecAction(name)
+	if n, ok := it.specNotes[action]; ok {
+		return n, true
 	}
-	s = strings.ReplaceAll(s, "\\", "-")
-	s = strings.ReplaceAll(s, "/", "-")
-	s = strings.ReplaceAll(s, "..", "-")
-	s = strings.Trim(s, ".- ")
-	if s == "" {
-		return ""
+	// 兼容直接组装的视图及 item.created 中的旧笔记。
+	for i := len(it.Notes) - 1; i >= 0; i-- {
+		n := it.Notes[i]
+		if n.Action == action && isSpecOutput(n) {
+			return n, true
+		}
 	}
-	if sanitizeRepoPath("specs/"+s+"/audit.md") != "specs/"+s+"/audit.md" {
-		return ""
+	return ItemNote{}, false
+}
+
+// 交付包与显式同步共用同一正文，仓库回流的 Markdown 不再重复套模板。
+func SpecDocuments(v *View, it *Item) map[string]string {
+	docs := map[string]string{}
+	plan, hasPlan := SpecNote(it, "plan.md")
+	for _, name := range domain.SpecNames() {
+		n, ok := SpecNote(it, name)
+		switch {
+		case ok && n.Source == "repo-pull":
+			docs[name] = n.Text
+		case name == "tasks.md":
+			if text := buildItemTasksMarkdown(v, it, plan, hasPlan); text != "" {
+				docs[name] = text
+			}
+		case ok:
+			heading := "Spec 业务规格"
+			if name == "plan.md" {
+				heading = "Plan 实施方案与任务"
+			}
+			docs[name] = buildItemAINoteMarkdown(heading, it, n)
+		case it.SpecDelivery != nil:
+			heading, text := "Spec 业务规格（结构化规格交付）", it.SpecDelivery.Docs.Spec
+			if name == "plan.md" {
+				heading, text = "Plan 实施方案（结构化规格交付）", it.SpecDelivery.Docs.Plan
+			}
+			if strings.TrimSpace(text) != "" {
+				docs[name] = buildItemSpecDeliveryMarkdown(heading, it, text)
+			}
+		}
 	}
-	return s
+	return docs
 }
 
 func appendItemSpecFiles(files map[string]string, in UnitRepoBundleInput) []string {
@@ -321,14 +350,16 @@ func appendItemSpecFiles(files map[string]string, in UnitRepoBundleInput) []stri
 		return nil
 	}
 	summary := make([]string, 0)
+	manifest := domain.SpecSyncManifest{Items: map[string]domain.SpecFeature{}}
+	active := ""
 	for _, itemID := range slices.Sorted(maps.Keys(v.Items)) {
 		it := v.Items[itemID]
 		if !shouldExportItemSpec(it) {
 			continue
 		}
-		safeID := sanitizeSpecItemDir(it.ID)
+		safeID := domain.SafeSpecID(it.ID)
 		if safeID == "" {
-			safeID = sanitizeSpecItemDir(itemID)
+			safeID = domain.SafeSpecID(itemID)
 		}
 		if safeID == "" {
 			continue
@@ -336,28 +367,28 @@ func appendItemSpecFiles(files map[string]string, in UnitRepoBundleInput) []stri
 		dir := "specs/" + safeID
 		generated := make([]string, 0, 6)
 
-		if specNote, ok := latestSpecNoteByAction(it.Notes, "ai_specify"); ok {
-			files[dir+"/spec.md"] = buildItemAINoteMarkdown("Spec 业务规格", it, specNote)
-			generated = append(generated, "`spec.md`")
-		} else if it.SpecDelivery != nil && strings.TrimSpace(it.SpecDelivery.Docs.Spec) != "" {
-			files[dir+"/spec.md"] = buildItemSpecDeliveryMarkdown("Spec 业务规格（结构化规格交付）", it, it.SpecDelivery.Docs.Spec)
-			generated = append(generated, "`spec.md`")
+		docs := SpecDocuments(v, it)
+		feature := domain.SpecFeature{FeatureDir: dir, Files: map[string]domain.SpecFileBase{}}
+		for _, name := range domain.SpecNames() {
+			if body, ok := docs[name]; ok {
+				n, _ := SpecNote(it, name)
+				if name == "tasks.md" && n.Seq == 0 {
+					n, _ = SpecNote(it, "plan.md")
+				}
+				files[dir+"/"+name] = domain.AttachSpecSyncHeader(body, it.ID, n.Seq)
+				feature.Files[name] = domain.SpecFileBase{BaseSHA256: domain.SpecSHA(body), PlatformNoteSeq: n.Seq, RepoCommitSHA: n.SourceCommit, SyncedAt: n.At}
+				generated = append(generated, "`"+name+"`")
+			}
+		}
+		if len(docs) > 0 {
+			manifest.Items[itemID] = feature
+			if active == "" {
+				active = dir
+			}
 		}
 		if hasItemClarifyEvidence(it) {
 			files[dir+"/clarify.md"] = buildItemClarifyMarkdown(it)
 			generated = append(generated, "`clarify.md`")
-		}
-		planNote, hasPlanNote := latestSpecNoteByAction(it.Notes, "ai_plan")
-		if hasPlanNote {
-			files[dir+"/plan.md"] = buildItemAINoteMarkdown("Plan 实施方案与任务", it, planNote)
-			generated = append(generated, "`plan.md`")
-		} else if it.SpecDelivery != nil && strings.TrimSpace(it.SpecDelivery.Docs.Plan) != "" {
-			files[dir+"/plan.md"] = buildItemSpecDeliveryMarkdown("Plan 实施方案（结构化规格交付）", it, it.SpecDelivery.Docs.Plan)
-			generated = append(generated, "`plan.md`")
-		}
-		if tasksMD := buildItemTasksMarkdown(v, it, planNote, hasPlanNote); tasksMD != "" {
-			files[dir+"/tasks.md"] = tasksMD
-			generated = append(generated, "`tasks.md`")
 		}
 		if reviewNote, ok := latestAINoteByAction(it.Notes, "ai_review"); ok {
 			files[dir+"/review.md"] = buildItemAINoteMarkdown("AI 代码评审报告", it, reviewNote)
@@ -382,6 +413,12 @@ func appendItemSpecFiles(files map[string]string, in UnitRepoBundleInput) []stri
 		}
 		summary = append(summary, fmt.Sprintf("- `%s/`（%s：%s）", dir, label, strings.Join(generated, "、")))
 	}
+	if active != "" {
+		data, _ := json.MarshalIndent(manifest, "", "  ")
+		files[domain.SpecManifestPath] = string(data)
+		data, _ = json.Marshal(map[string]string{"feature_directory": active})
+		files[domain.SpecFeaturePath] = string(data)
+	}
 	return summary
 }
 
@@ -395,16 +432,9 @@ func latestAINoteByAction(notes []ItemNote, action string) (ItemNote, bool) {
 	return ItemNote{}, false
 }
 
-// latestSpecNoteByAction 查找最新的规格/方案产出记录：同时兼容大模型生成（kind=ai）
-// 与无模型/降级时的确定性结构化模板产出（kind=system），排除人工触发消息（kind=user）。
-func latestSpecNoteByAction(notes []ItemNote, action string) (ItemNote, bool) {
-	for i := len(notes) - 1; i >= 0; i-- {
-		n := notes[i]
-		if (n.Kind == "ai" || n.Kind == "system") && n.Action == action && strings.TrimSpace(n.Text) != "" {
-			return n, true
-		}
-	}
-	return ItemNote{}, false
+// 人工触发消息不是规格正文，只有带来源的仓库回流例外。
+func isSpecOutput(n ItemNote) bool {
+	return (n.Kind == "ai" || n.Kind == "system" || n.Source == "repo-pull") && strings.TrimSpace(n.Text) != ""
 }
 
 func isClarifyDecisionNote(n ItemNote) bool {

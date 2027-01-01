@@ -453,3 +453,43 @@ func TestCheckpointEverySevenFacts(t *testing.T) {
 		}
 	}
 }
+
+func TestSpecSyncCheckpointEverySplit(t *testing.T) {
+	var fs []Fact
+	add := func(typ string, p any) { fs = append(fs, factOf(t, len(fs)+1, typ, p)) }
+	add(FactItemCreated, Item{ID: "i", Kind: "Story"})
+	syncRepo := func(branch, sha, name string) {
+		add(FactItemNote, ItemNote{ID: "i", Kind: "user", Action: domain.SpecAction(name), Text: "正文 " + sha, Source: "repo-pull", SourceCommit: sha, SourcePath: "specs/i/" + name})
+		add(FactSpecRepoSynced, ItemSpecSyncState{ID: "i", Target: "repo", Branch: branch, RepoCommit: sha, Direction: "pull", Resolve: "repo", SpecFeature: domain.SpecFeature{FeatureDir: "specs/i", Files: map[string]domain.SpecFileBase{name: {BaseSHA256: domain.SpecSHA("正文 " + sha), PlatformNoteSeq: len(fs), RepoCommitSHA: sha}}}})
+	}
+	syncRepo("main", "a", "spec.md")
+	syncRepo("review", "b", "plan.md")
+	for range 101 {
+		add(FactItemNote, ItemNote{ID: "i", Kind: "user", Text: "讨论"})
+	}
+	syncRepo("main", "c", "tasks.md")
+	want, err := Project("fee", fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := 0; k <= len(fs); k++ {
+		_, snap, err := projectViewIncremental(nil, "fee", fs[:k])
+		if err != nil {
+			t.Fatal(k, err)
+		}
+		var restored viewCheckpointSnapshot
+		if err = json.Unmarshal(checkpointJSON(t, snap), &restored); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := projectViewIncremental(&restored, "fee", fs[k:])
+		if err != nil {
+			t.Fatal(k, err)
+		}
+		it := got.Items["i"]
+		base := it.SpecBase("repo", "review", "specs/i")
+		if base == nil || base.RepoCommit != "b" || SpecDocuments(got, it)["spec.md"] != "正文 a" {
+			t.Fatalf("切分点 %d 丢失分支基线或窗口外规格", k)
+		}
+		assertCheckpointEqual(t, want, got)
+	}
+}

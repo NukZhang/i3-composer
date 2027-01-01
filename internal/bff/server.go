@@ -361,6 +361,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/design/runs/{runID}/diff", s.wrap(s.designRunDiff))
 	m.HandleFunc("POST /api/projects/{id}/design/runs/{runID}/cancel", s.wrap(s.cancelDesignRun))
 
+	m.HandleFunc("GET /api/units/{id}/items/{itemID}/spec-sync", s.wrap(s.getItemSpecSync))
+	m.HandleFunc("POST /api/units/{id}/items/{itemID}/spec-sync", s.wrap(s.syncItemSpec))
 	m.HandleFunc("GET /api/units/{id}/review", s.wrap(s.unitReview))
 	m.HandleFunc("POST /api/units/{id}/review", s.wrap(s.openUnitReview))
 	// 交付单元级默认 GitLab 仓库状态、工程文件只读视图与工程文件+源码同步（#IL1RJC / #IL1SA1）。
