@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/xml"
@@ -15,6 +16,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/builder"
 	"github.com/zhangkun/i3-composer/internal/codegen"
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/logsafe"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
 
@@ -133,6 +135,16 @@ func copyDirRecursive(src, dst string) error {
 	})
 }
 
+// Flyway 失败和 Surefire 诊断可能携带连接参数，先脱敏再截断或落账。
+func javaDiagnostics(output string) string {
+	for _, key := range []string{"PBC_PG_TEST_JDBC_URL", "PBC_JDBC_URL", "DM_JDBC_URL", "SPRING_DATASOURCE_URL", "DM_PASSWORD"} {
+		if value := os.Getenv(key); value != "" {
+			output = strings.ReplaceAll(output, value, "[REDACTED]")
+		}
+	}
+	return logsafe.Text(output)
+}
+
 func runMaven(ctx context.Context, backendDir string, args ...string) (string, error) {
 	mvnBin, err := exec.LookPath("mvn")
 	if err != nil {
@@ -147,7 +159,7 @@ func runMaven(ctx context.Context, backendDir string, args ...string) (string, e
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	err = cmd.Run()
-	return out.String(), err
+	return javaDiagnostics(out.String()), err
 }
 
 type surefireTestSuite struct {
@@ -301,7 +313,7 @@ func (p *Pipeline) testJavaVue(ctx context.Context, files map[string]string) (wf
 	combinedOut := trimTail(output, 8000)
 	if runErr != nil || len(failures) > 0 {
 		if diag := extractSurefireDiagnostics(reportsDir, output); diag != "" {
-			combinedOut = diag + "\n" + trimTail(output, 6000)
+			combinedOut = javaDiagnostics(diag) + "\n" + trimTail(output, 6000)
 		}
 	}
 	out := wf.TestOut{
@@ -430,6 +442,26 @@ func setOrReplaceEnv(envList []string, key, val string) []string {
 	return out
 }
 
+func pgManifest(path string) bool {
+	b, err := os.ReadFile(path)
+	return err == nil && bytes.Contains(b, []byte("provider: postgresql16"))
+}
+
+// 发布时源目录已被回收，优先读取构建时随 JAR 固化的清单。
+func pgJar(path string) bool {
+	jar, err := zip.OpenReader(path)
+	if err == nil {
+		defer jar.Close()
+		f, err := jar.Open("BOOT-INF/classes/pbc.yaml")
+		if err == nil {
+			defer f.Close()
+			b, err := io.ReadAll(io.LimitReader(f, 64<<10))
+			return err == nil && bytes.Contains(b, []byte("provider: postgresql16"))
+		}
+	}
+	return pgManifest(filepath.Join(filepath.Dir(path), "pbc.yaml"))
+}
+
 // buildJavaJarCommand 为 Java Spring Boot 3 可执行 JAR 构造带持久化数据目录与隔离 JDBC URL 的启动命令（#IL29WL）。
 // 复用 p.specDataDir(pbc, env) 按（账本前缀, 单元, 环境）隔离数据目录，彻底脱离 /tmp 并避免多环境 H2 文件锁冲突；
 // 若外部已显式提供 DM_JDBC_URL 或 SPRING_DATASOURCE_URL，则尊重外部数据库配置不强行覆盖。
@@ -458,8 +490,15 @@ func (p *Pipeline) buildJavaJarCommand(javaBin, jarPath, pbc, env string, baseEn
 	cmdEnv = setOrReplaceEnv(cmdEnv, "I3_DATA_DIR", dataDir)
 	cmdEnv = setOrReplaceEnv(cmdEnv, "I3_UNIT_ID", pbc)
 
-	if envValue(baseEnv, "DM_JDBC_URL") == "" && envValue(baseEnv, "SPRING_DATASOURCE_URL") == "" {
+	if url := envValue(baseEnv, "PBC_JDBC_URL"); url != "" && envValue(baseEnv, "SPRING_DATASOURCE_URL") == "" {
+		cmdEnv = setOrReplaceEnv(cmdEnv, "SPRING_DATASOURCE_URL", url)
+	} else if envValue(baseEnv, "DM_JDBC_URL") == "" && envValue(baseEnv, "SPRING_DATASOURCE_URL") == "" {
 		h2URL := "jdbc:h2:file:" + filepath.ToSlash(filepath.Join(h2Dir, "app")) + ";MODE=Oracle;DATABASE_TO_UPPER=false;AUTO_SERVER=FALSE"
+		if pgJar(jarPath) {
+			h2URL = "jdbc:h2:mem:pbc;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"
+		}
+		cmdEnv = setOrReplaceEnv(cmdEnv, "SPRING_DATASOURCE_DRIVER_CLASS_NAME", "org.h2.Driver")
+		cmdEnv = setOrReplaceEnv(cmdEnv, "SPRING_FLYWAY_LOCATIONS", "classpath:db/migration/common")
 		cmdEnv = setOrReplaceEnv(cmdEnv, "DM_JDBC_URL", h2URL)
 		cmdEnv = setOrReplaceEnv(cmdEnv, "SPRING_DATASOURCE_URL", h2URL)
 	}

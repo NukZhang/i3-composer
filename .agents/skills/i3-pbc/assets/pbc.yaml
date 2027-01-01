@@ -7,8 +7,10 @@ metadata:
 architecture:
   frontend: vue3-typescript
   backend: spring-boot-3-java21
-  persistence: {provider: mysql8, access: jdbc, migration: flyway}
+  persistence: {provider: @@persistenceProvider@@, access: jdbc, migration: flyway}
   runtime: dapr
+security:
+  contextSdk: ginloop-security-v1
 modules: ["@@module@@"]
 capabilities:
   detailCache: {api: state, required: false}

@@ -94,7 +94,7 @@ func incrementPBC(ctx context.Context, in wf.GenerationInput, src codegen.JavaLi
 		if !filepath.IsLocal(path) || filepath.ToSlash(filepath.Clean(path)) != path || strings.Contains(path, "\\") {
 			return nil, fmt.Errorf("增量路径非法")
 		}
-		if _, ok := base[path]; ok && strings.HasPrefix(path, "database/migrations/common/") {
+		if _, ok := base[path]; ok && strings.HasPrefix(path, "database/migrations/") {
 			return nil, fmt.Errorf("禁止覆盖历史 SQL")
 		}
 		files[path] = b

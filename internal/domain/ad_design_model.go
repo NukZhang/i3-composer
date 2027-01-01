@@ -413,6 +413,7 @@ type ADColumn struct {
 
 // ADIndex 是一个索引。Columns 里写的是列名（与 ADColumn.Name 同口径）。
 type ADIndex struct {
+	Where   string   `json:"where,omitempty"`
 	ID      string   `json:"id,omitempty"`
 	Name    string   `json:"name,omitempty"`
 	Columns []string `json:"columns,omitempty"`
@@ -422,9 +423,12 @@ type ADIndex struct {
 
 // ADConstraint 是一条约束（外键、唯一、检查）。
 type ADConstraint struct {
-	ID   string `json:"id,omitempty"`
-	Name string `json:"name,omitempty"`
-	Kind string `json:"kind,omitempty"`
+	Expression string   `json:"expression,omitempty"`
+	Where      string   `json:"where,omitempty"`
+	Range      []string `json:"range,omitempty"`
+	ID         string   `json:"id,omitempty"`
+	Name       string   `json:"name,omitempty"`
+	Kind       string   `json:"kind,omitempty"`
 	// Columns / RefTable / RefColumns / Cardinality 是外键关系的可维护形状（Gitee #IL4IG5）：
 	// 源列、目标表、目标列与基数。缺字段时页面只按表结构证据推导，推不出就标「待补」。
 	Columns     []string `json:"columns,omitempty"`

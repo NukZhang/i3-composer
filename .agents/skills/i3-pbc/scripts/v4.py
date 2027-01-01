@@ -25,7 +25,7 @@ def extend(root,out,spec,data):
     dump(out/'.specify/integrations/codex.manifest.json',dict(integration='codex',version='0.12.3.dev0',
         files={str(f.relative_to(out)):hashlib.sha256(f.read_bytes()).hexdigest() for f in skills}))
     catalog=dict(apiVersion='i3/v1',kind='IntegrationCatalog',pbc=spec['slug'],
-        infrastructure=['mysql8','dapr.state.cache']+(['dapr.pubsub.events'] if spec['writers'] else []),
+        infrastructure=[data['persistenceProvider'],'dapr.state.cache']+(['dapr.pubsub.events'] if spec['writers'] else []),
         dependencies=[])
     bindings={}
     feature='001-'+data['module']
@@ -33,12 +33,12 @@ def extend(root,out,spec,data):
         feature='002-project-approval'
         source=root/'extensions/approval'
         shutil.copytree(source,out,dirs_exist_ok=True,ignore=shutil.ignore_patterns('__pycache__','.DS_Store'))
-        approval(out,catalog,bindings)
+        approval(out,catalog,bindings,data['dbVendor'])
     dump(out/'.specify/feature.json',{'feature_directory':'specs/'+feature})
     dump(out/'integrations.yaml',catalog)
     dump(out/'deploy/bindings/local/integrations.yaml',dict(environment='local',bindings=bindings))
 
-def approval(out,catalog,bindings):
+def approval(out,catalog,bindings,vendor):
     src='backend/src/main/java/pbc/'
     catalog['dependencies'].append(dict(id='approval',name='企业立项审批（示例协议）',owner='项目团队',
         capability='project-approval',direction='bidirectional',protocol='rest-webhook',required=True,
@@ -50,13 +50,13 @@ def approval(out,catalog,bindings):
         verification='tests/contracts/approval.py',status='implemented',
         idempotency='requestId',failure='保留 SENDING，同号重试，冲突终态人工核查'))
     bindings['approval']=dict(provider='mock',endpoint='http://oa:8090',credentialRef='OA_TOKEN',timeoutMs=5000)
-    change(out/'compose.yaml','services:\n  mysql:', '''services:\n  oa:
+    change(out/'compose.yaml','services:\n  '+vendor+':', '''services:\n  oa:
     image: python:3.13-slim
     command: [python, -B, /mock.py]
     volumes: ["./tests/mocks/oa.py:/mock.py:ro"]
     environment:
       OA_TOKEN: ${OA_TOKEN:?set OA_TOKEN}
-  mysql:''')
+  '''+vendor+':')
     change(out/'compose.yaml','      ADDR:', '''      OA_ENABLED: "true"
       OA_URL: http://oa:8090
       OA_TOKEN: ${OA_TOKEN:?set OA_TOKEN}

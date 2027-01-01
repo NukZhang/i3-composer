@@ -22,7 +22,7 @@ def require(ok, msg):
 def versions(files):
     found = set()
     for name in files:
-        match = PATTERN.fullmatch(name)
+        match = PATTERN.fullmatch(Path(name).name)
         require(match, '迁移文件名不合法 '+name)
         n = int(match[1])
         require(n > 0 and n not in found, '迁移版本冲突 '+name)
@@ -30,18 +30,55 @@ def versions(files):
     return found
 
 
+VENDOR = '@@dbVendor@@'
+
+
+def guard_pg16_ddl(sql, gist=False):
+    # 先去注释再按迁移版本和语句顺序检查，后置扩展不能替前面的约束兜底。
+    sql = re.sub(r'/\*.*?\*/|--[^\n]*', ' ', sql, flags=re.S)
+    for statement in sql.split(';'):
+        normalized = ' '.join(statement.replace('"', '').split())
+        text = normalized.lower()
+        require(not re.search(r'\b(drop table|truncate)\b', text), '禁止 DROP TABLE / TRUNCATE')
+        for table in re.finditer(r"\bcreate table (?:if not exists )?(?:\w+\.)?biz_\w+\s*\(", text):
+            require(re.match(r"\s*tenant_id varchar\s*\(64\) not null default '(?-i:default)'\s*[,)]",
+                             normalized[table.end():], re.I), '业务表首列必须是 tenant_id')
+        if re.fullmatch(r'create extension (?:if not exists )?btree_gist', text):
+            gist = True
+        if re.search(r'\bexclude using gist\b', text):
+            require(gist, '排斥约束前需声明 btree_gist')
+        if 'create unique index' in text and re.search(r'\bwhere\b', text):
+            require(re.split(r'\bwhere\b', text)[-1].strip(' ()'), 'WHERE 谓词为空')
+        for check in re.finditer(r'\bcheck\b', text):
+            expr = text[check.end():].strip()
+            require(re.match(r'\(\s*[^\s)]', expr) and ')' in expr and
+                    text.count('(') == text.count(')') and not re.search(r'\bcheck\s*\([ ()]*\)|(?:[=<>!]|\band|\bor)\s*\)', text),
+                    '非法 CHECK 约束')
+    return gist
+
+
 def snapshot():
-    result = {}
-    for file in sorted(DIR.iterdir()):
-        require(file.is_file() and not file.is_symlink(), '主迁移目录只接受普通 SQL 文件')
-        raw = file.read_bytes()
-        sql = re.sub(r'(?m)^\s*--.*$', '',raw.decode('utf8')).strip()
-        require(sql, '空迁移 '+file.name)
-        require(not re.search(r'(?i)\b(pbc_seed|pbc_demo|fixture_only|demo_user|case[0-9]+)\b',sql),
-                '疑似联调数据 '+file.name)
-        result[file.name] = hashlib.sha256(raw).hexdigest()
+    result, scripts = {}, {}
+    for directory in (DIR, DIR.parent/VENDOR):
+        require(not directory.is_symlink(), '禁止迁移目录链接')
+        if directory != DIR and not directory.exists():
+            continue
+        for file in sorted(directory.iterdir()):
+            require(file.is_file() and not file.is_symlink(), '主迁移目录只接受普通 SQL 文件')
+            raw = file.read_bytes()
+            sql = re.sub(r'(?m)^\s*--.*$', '',raw.decode('utf8')).strip()
+            require(sql, '空迁移 '+file.name)
+            require(not re.search(r'(?i)\b(pbc_seed|pbc_demo|fixture_only|demo_user|case[0-9]+)\b',sql),
+                    '疑似联调数据 '+file.name)
+            key = file.name if directory == DIR else VENDOR+'/'+file.name
+            result[key] = hashlib.sha256(raw).hexdigest()
+            scripts[key] = sql
     require(result, '没有可用迁移')
     versions(result)
+    if VENDOR == 'postgresql':
+        gist = False
+        for name in sorted(scripts, key=lambda k: int(PATTERN.fullmatch(Path(k).name)[1])):
+            gist = guard_pg16_ddl(scripts[name], gist)
     return result
 
 
@@ -53,7 +90,7 @@ def compare(old, new):
 
 
 def artifact(path, files):
-    prefix = 'BOOT-INF/classes/db/migration/common/'
+    prefix = 'BOOT-INF/classes/db/migration/'
     with zipfile.ZipFile(path) as jar:
         actual = {}
         for name in jar.namelist():
@@ -62,7 +99,11 @@ def artifact(path, files):
             require(not re.search(r'(?i)(^|/)(demo|fixtures?|prototype|tests?|performance|pbc\.json|local-fixtures\.py|seed\.sql|data\.sql)(/|$)',name),
                     '禁止打包测试资源 '+name)
             if name.startswith(prefix):
-                actual[name[len(prefix):]] = hashlib.sha256(jar.read(name)).hexdigest()
+                key = name[len(prefix):]
+                require(key.startswith(('common/', VENDOR+'/')), '未批准的 SQL '+name)
+                key = key.removeprefix('common/')
+                require(key not in actual, '重复迁移 '+key)
+                actual[key] = hashlib.sha256(jar.read(name)).hexdigest()
             elif name.startswith('BOOT-INF/classes/'):
                 require(not name.lower().endswith('.sql'), '未批准的 SQL '+name)
                 if name.startswith('BOOT-INF/classes/static/'):
@@ -73,11 +114,14 @@ def artifact(path, files):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('action',choices=['new','check','record'])
+    cli.add_argument('action',choices=['new','check','record','artifact'])
     cli.add_argument('description',nargs='?')
     cli.add_argument('--base',help='集成分支的可信提交或 ref')
     cli.add_argument('--jar',type=Path)
     args=cli.parse_args()
+    if args.action == 'artifact':
+        args.jar = args.jar or (Path(args.description) if args.description else None)
+        require(args.jar, '提供 JAR 路径')
     files=snapshot()
     old=json.loads(LOCK.read_text())
     compare(old,files)

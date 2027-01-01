@@ -156,6 +156,8 @@ RUN test -r "$I3_NODE_TOOLCHAIN/package.json" \
     && test -d "$I3_JAVA_M2/org/springframework/boot" \
     && test -d "$I3_JAVA_M2/com/h2database/h2" \
     && test -d "$I3_JAVA_M2/com/mysql/mysql-connector-j" \
+    && test -d "$I3_JAVA_M2/org/flywaydb/flyway-database-postgresql" \
+    && test -d "$I3_JAVA_M2/org/springframework/boot/spring-boot-starter-actuator" \
     && test -d "$I3_JAVA_M2/org/postgresql/postgresql" \
     && test -d "$I3_JAVA_M2/org/xerial/sqlite-jdbc" \
     && test -d "$I3_JAVA_M2/org/springframework/boot/spring-boot-starter-data-redis"

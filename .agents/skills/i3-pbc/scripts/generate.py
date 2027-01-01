@@ -1,5 +1,7 @@
 """从受限的业务数据契约生成一个独立 PBC，不执行输入中的代码。"""
 import argparse
+import runpy
+import database
 from artifacts import emit
 from v4 import extend
 from prototype import archive
@@ -30,7 +32,7 @@ def label(x):
 
 
 def context(spec):
-    require(set(spec) - {"summary","scopes","ranges","unique"} == set("story title entity slug fields roles writers fixtures cases".split()),
+    require(set(spec) - database.OPTIONS - {"database","summary","scopes","ranges","unique"} == set("story title entity slug fields roles writers fixtures cases".split()),
             "缺少输入或存在未支持的业务规则，请核对契约并单独实现扩展")
     entity, slug = spec["entity"], spec["slug"]
     require(re.fullmatch('[A-Z][a-zA-Z0-9]{1,40}', entity) and entity not in
@@ -76,7 +78,7 @@ def context(spec):
             if n in ranges:
                 require(ranges[n][0]<=v<=ranges[n][1],"样例超出业务范围")
         rows[key] = dict(id=key, **dict(zip(names, values)))
-        seed.append(f'db.update("INSERT INTO {table} (id, scope_key, {dbnames}) VALUES (?, ?, {marks})", '
+        seed.append(f'db.update("INSERT INTO {table} (tenant_id, id, scope_key, {dbnames}) VALUES (\'default\', ?, ?, {marks})", '
                     + ", ".join(map(literal, [key, scope]+values)) + ");")
     require(rows, "请提供脱敏测试数据")
     if 'scope' in roles.values():
@@ -131,7 +133,7 @@ def context(spec):
             return '@NotBlank @Size(max=200) '
         return '@NotNull ' + (f'@Min({ranges[n][0]}L) @Max({ranges[n][1]}L) ' if n in ranges else '')
     columns_ui = [dict(key=n,label=t,type=k,bounds=ranges.get(n)) for n,t,k in fields]
-    return dict(summary=summary or '',ui=literal(columns_ui),module=entity.lower(),story=spec['story'],firstRole=spec['cases'][0][1],firstScope=spec['cases'][0][2],
+    return dict(**database.settings(spec), summary=summary or '',ui=literal(columns_ui),module=entity.lower(),story=spec['story'],firstRole=spec['cases'][0][1],firstScope=spec['cases'][0][2],
         sorts='\n      '.join(f'case "{n}" -> "b.{c}";' for n,c in zip(names,cols)),
         search=', '.join('b.'+c for c in cols),
         sumSql=f'COALESCE(SUM(b.f_{summary.lower()}),0)' if summary else '0',
@@ -164,6 +166,8 @@ def generate(spec, out, prototype=None, *, v5=False):
     try:
         base = ROOT / "assets"
         for f in sorted(base.rglob('*')):
+            if f.name == 'PostgresMigrationTest.java' and data['dbVendor'] != 'postgresql':
+                continue
             if v5 and 'jdbc' in f.parts:
                 continue
             if not f.is_file() or f.name == '.DS_Store':
@@ -179,6 +183,8 @@ def generate(spec, out, prototype=None, *, v5=False):
                           f.read_text(encoding='utf8'), flags=re.S)
             text = re.sub(r'@@write@@\n(.*?)@@end@@\n',lambda m: m[1] if spec['writers'] else '',
                           text, flags=re.S)
+            text = re.sub(r'@@(mysql|postgresql)@@\n(.*?)@@enddb@@\n',
+                          lambda m: m[2] if m[1] == data['dbVendor'] else '', text, flags=re.S)
             text = re.sub(r'@@(\w+)@@',lambda m:data[m[1]],text)
             require('@@' not in text, '残留未解析模板标记')
             dst.parent.mkdir(parents=True,exist_ok=True)
@@ -198,13 +204,17 @@ def generate(spec, out, prototype=None, *, v5=False):
         if v5:
             from mybatis import install
             install(ROOT, out, spec, data)
+        pg = data['dbVendor'] == 'postgresql'
+        if pg:
+            migration = out/'database/migrations/postgresql/V004__pg_constraints.sql'
+            migration.parent.mkdir()
+            migration.write_text(database.constraints(spec, data['table'], data['names'].split(', ')))
         if spec.get("unique"):
             # 旧项目保留前三版迁移。唯一性由数据库保证，应用层不做有竞态的先查后写。
             column = "f_" + spec["unique"].lower()
-            migration = out/"database/migrations/common/V004__unique_key.sql"
+            migration = out/"database/migrations/common"/("V005__unique_key.sql" if pg else "V004__unique_key.sql")
             migration.write_text(f"CREATE UNIQUE INDEX uq_{column} ON {data['table']} ({column});\n",encoding="utf8")
-        digests = {file.name:hashlib.sha256(file.read_bytes()).hexdigest()
-                   for file in sorted((out/'database/migrations/common').glob('*.sql'))}
+        digests = runpy.run_path(str(out/'scripts/migrations.py'))['snapshot']()
         (out/'database/migrations.lock.json').write_text(json.dumps(digests,indent=2,sort_keys=True)+'\n')
         (out/'pbc.json').write_text(json.dumps(spec,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
     except BaseException:

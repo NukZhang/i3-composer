@@ -1,6 +1,6 @@
 ---
 name: i3-pbc
-description: 根据 PBC 的 Story、架构设计、原型和验收要求生成或扩展 Vue 3 + Java 21 / Spring Boot 3 业务工程，使用 MySQL 8、Dapr Redis 缓存与 Redis Streams。适用于新 PBC 脚手架、业务代码生成和跨层验收，包含模块化读写、分页、汇总、Flyway 和 OpenAPI，支持独立生成及 Composer 直通流水线。
+description: 根据 PBC 的 Story、架构设计、原型和验收要求生成或扩展 Vue 3 + Java 21 / Spring Boot 3 业务工程，使用 MySQL 8 或 PostgreSQL 16+、Dapr Redis 缓存与 Redis Streams。适用于新 PBC 脚手架、业务代码生成和跨层验收，包含模块化读写、分页、汇总、Flyway 和 OpenAPI，支持独立生成及 Composer 直通流水线。
 ---
 
 # 从业务故事生成 PBC
@@ -39,7 +39,7 @@ python3 "$SKILL_DIR/scripts/generate.py" "$CONTRACT" "$OUTPUT"
 python3 "$SKILL_DIR/scripts/generate.py" "$SKILL_DIR/examples/project-management.json" ./project-management --prototype "$SKILL_DIR/examples/project-prototype"
 ```
 
-脚本仅需 Python 3.9+ 标准库。先从 pbc.yaml 查看生成工程，再按 [输入契约](references/contract.md) 检查 pbc.json。后端模块按 controller、service、repository（按工程使用 mybatis 或 jdbc）、domain、dto、mapper、api 和可选 event 分层，前端按同名模块分离视图、组件、组合函数和 API。按需生成写服务、Outbox 和消息组件。本地启动时 Flyway 执行 database/migrations/common，下发客户环境先由独立作业升级。按 [迁移约定](assets/database/README.md) 检查清单和隔离。检查生成的表、SQL 条件、会话授权、API、Vue、事件和测试是否逐项对应本次 Story。按输入原型补齐布局与交互，页面以真实接口响应为准。复杂需求按 [扩展说明](references/contract.md) 修改，避免向共享模板写入某个 PBC 的业务常量。
+脚本仅需 Python 3.9+ 标准库。先从 pbc.yaml 查看生成工程，再按 [输入契约](references/contract.md) 检查 pbc.json。后端模块按 controller、service、repository（按工程使用 mybatis 或 jdbc）、domain、dto、mapper、api 和可选 event 分层，前端按同名模块分离视图、组件、组合函数和 API。按需生成写服务、Outbox 和消息组件。本地启动时 Flyway 按版本执行 database/migrations/common 与所选方言目录，下发客户环境先由独立作业升级。按 [迁移约定](assets/database/README.md) 检查清单和隔离。检查生成的表、SQL 条件、会话授权、API、Vue、事件和测试是否逐项对应本次 Story。按输入原型补齐布局与交互，页面以真实接口响应为准。复杂需求按 [扩展说明](references/contract.md) 修改，避免向共享模板写入某个 PBC 的业务常量。
 
 ## 工程维护
 

@@ -41,6 +41,116 @@ func pbcInput(src codegen.JavaListSources, fence string) ([]byte, error) {
 	return selected, nil
 }
 
+// 只采纳当前单元及当前业务表的声明，表达式由生成器按列名白名单解析。
+func v4SpecFromInput(in wf.GenerationInput, table string, raw []byte) ([]byte, error) {
+	var spec map[string]any
+	if err := json.Unmarshal(raw, &spec); err != nil || spec == nil {
+		return nil, fmt.Errorf("PBC 契约必须是对象")
+	}
+	isPG := func(kind string) bool {
+		switch strings.ToLower(strings.TrimSpace(kind)) {
+		case "postgres", "postgresql", "pg16", "postgresql16", "postgresql 16":
+			return true
+		}
+		return false
+	}
+	pg := isPG(in.Unit.Profile)
+	ad := in.ADContract
+	if ad != nil {
+		for _, ds := range ad.Datastores {
+			if (ds.OwnerPBCID == "" || ds.OwnerPBCID == in.Unit.ID) && (isPG(ds.Kind) || isPG(ds.Name)) {
+				pg = true
+			}
+		}
+	}
+	vendor, _ := spec["database"].(string)
+	if !pg && !isPG(vendor) {
+		return raw, nil
+	}
+	if vendor != "" && !isPG(vendor) {
+		return nil, fmt.Errorf("PBC 数据库与已确认的 PostgreSQL 设计冲突")
+	}
+	spec["database"] = "postgresql"
+	if ad == nil {
+		return json.Marshal(spec)
+	}
+	add := func(key string, item map[string]any) error {
+		items, ok := spec[key].([]any)
+		if !ok && spec[key] != nil {
+			return fmt.Errorf("PBC %s 需要数组", key)
+		}
+		for _, v := range items {
+			old, _ := v.(map[string]any)
+			if old["name"] == item["name"] {
+				a, _ := json.Marshal(old)
+				b, _ := json.Marshal(item)
+				if string(a) != string(b) {
+					return fmt.Errorf("PBC %s 与 AD 约束冲突", key)
+				}
+				return nil
+			}
+		}
+		spec[key] = append(items, item)
+		return nil
+	}
+	for _, t := range ad.Tables {
+		if t.Name != table || (t.PBCID != "" && t.PBCID != in.Unit.ID) {
+			continue
+		}
+		// 仅补齐约束需要的存储列，不改变 API 字段和现有列类型。
+		extra, _ := spec["pgColumns"].(map[string]any)
+		if extra == nil {
+			extra = map[string]any{}
+		}
+		for _, col := range t.Columns {
+			if col.Name == "tenant_id" || col.Name == "id" || col.Name == "scope_key" || col.Name == "created_at" || strings.HasPrefix(col.Name, "f_") {
+				continue
+			}
+			typ := strings.ToLower(col.Type)
+			switch typ {
+			case "timestamp with time zone":
+				typ = "timestamptz"
+			case "timestamptz", "varchar(64)", "integer":
+			default:
+				continue
+			}
+			if old, ok := extra[col.Name]; ok && old != typ {
+				return nil, fmt.Errorf("PBC 列 %s 与 AD 类型冲突", col.Name)
+			}
+			extra[col.Name] = typ
+		}
+		if len(extra) > 0 {
+			spec["pgColumns"] = extra
+		}
+		for _, idx := range t.Indexes {
+			if idx.Unique && idx.Where != "" {
+				if err := add("partialUniqueIndexes", map[string]any{"name": idx.Name, "columns": idx.Columns, "where": idx.Where}); err != nil {
+					return nil, err
+				}
+			}
+		}
+		for _, c := range t.Constraints {
+			switch strings.ToLower(c.Kind) {
+			case "check":
+				if c.Expression != "" {
+					if err := add("checkConstraints", map[string]any{"name": c.Name, "expression": c.Expression}); err != nil {
+						return nil, err
+					}
+				}
+			case "exclude", "exclusion":
+				item := map[string]any{"name": c.Name, "columns": c.Columns, "range": c.Range}
+				if c.Where != "" {
+					item["where"] = c.Where
+				}
+				if err := add("exclusionConstraints", item); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return json.Marshal(spec)
+}
+
 func generatePBC(ctx context.Context, in wf.GenerationInput, src codegen.JavaListSources, raw []byte, v5 bool) (map[string]string, error) {
 	var spec struct {
 		Story, Entity, Slug, Title string
@@ -88,6 +198,11 @@ func generatePBC(ctx context.Context, in wf.GenerationInput, src codegen.JavaLis
 		if len(field) != 3 || !strings.Contains(src.PRD, field[1]) || !strings.Contains(src.Prototype, field[1]) {
 			return nil, fmt.Errorf("PBC 列名与冻结 PRD 或原型不符，请核对 %v", field)
 		}
+	}
+	var err error
+	raw, err = v4SpecFromInput(in, table, raw)
+	if err != nil {
+		return nil, err
 	}
 	base := in.Story.BaseCode
 	if len(base) > 0 {
@@ -185,7 +300,7 @@ func generatePBC(ctx context.Context, in wf.GenerationInput, src codegen.JavaLis
 			continue
 		}
 		body, ok := files[name]
-		if !ok || strings.HasPrefix(name, "database/migrations/common/") && old != body {
+		if !ok || strings.HasPrefix(name, "database/migrations/") && old != body {
 			return nil, fmt.Errorf("V4 拒绝删除旧文件或修改历史迁移 %s", name)
 		}
 	}
@@ -211,6 +326,11 @@ func verifyV4Jar(ctx context.Context, dir, jar string) error {
 	if err != nil {
 		return err
 	}
+	vendor := "mysql"
+	if pgManifest(filepath.Join(dir, "pbc.yaml")) {
+		vendor = "postgresql"
+	}
+	script = []byte(strings.ReplaceAll(string(script), "@@dbVendor@@", vendor))
 	check, err := os.MkdirTemp(dir, ".verify-")
 	if err != nil {
 		return err

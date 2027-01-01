@@ -28,7 +28,7 @@ class Jdbc@@entity@@QueryRepository implements @@entity@@QueryRepository {
       args.add(scope);
     }
     if (!q.isEmpty()) {
-      from += " AND LOCATE(LOWER(?), LOWER(CONCAT_WS(' ', b.id, @@search@@, s.display_name))) > 0";
+      from += " AND POSITION(LOWER(?) IN LOWER(CONCAT_WS(' ', b.id, @@search@@, s.display_name))) > 0";
       args.add(q);
     }
     var totals = db.queryForObject("SELECT COUNT(*), @@sumSql@@" + from,

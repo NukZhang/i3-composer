@@ -45,6 +45,9 @@ def emit(spec, out):
     page = response(ref('Page'))
     page['headers'] = {'X-Can-Create':{'schema':{'type':'boolean'}}}
     paths = {
+        **{path: {'get':dict(responses={'200':dict(description='当前请求身份与追踪信息'),
+                                        '403':dict(description='未登录')})}
+           for path in ('/api/security/context','/api/session')},
         '/api/i3-session/login':{'post':dict(security=[], requestBody=dict(required=True,content={
             'application/json':{'schema':ref('Login')}}),responses={'204':dict(description='建立会话'),**forbidden})},
         '/api/i3-session/logout':{'post':dict(responses={'204':dict(description='结束会话')})},

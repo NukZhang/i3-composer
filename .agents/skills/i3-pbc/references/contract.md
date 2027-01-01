@@ -32,3 +32,29 @@ V4 可选 integrationProfile 仅支持 project-approval，仅用于可写的 Pro
 ### 可选唯一字段
 
 有 writers 的工程可声明一个文本字段，如 `"unique": "code"`。生成器追加 V004 唯一约束，重复新增返回 HTTP 409，事务不产生第二条业务记录和事件。升级前先按目标库排序规则对该字段执行 GROUP BY 和 HAVING COUNT(*) > 1 检查。遇到重复值先由业务确认修正方案，禁止自动删行或改写已执行的 Flyway 文件。
+
+## PostgreSQL 16+
+
+省略 `database` 时使用 MySQL 8。以下片段可合入包含文本字段 `name` 的单模块契约。约束使用生成后的物理列名，普通业务字段为 `f_` 加小写字段名。可选 `pgColumns` 只扩展可空存储列，支持 `timestamptz`、`varchar(64)`、`integer`，不会把审批字段自动开放给客户端。
+
+```json
+{
+  "database": "postgresql",
+  "pgExtensions": ["btree_gist"],
+  "pgColumns": {
+    "deleted_at": "timestamptz", "device_id": "varchar(64)",
+    "start_at": "timestamptz", "end_at": "timestamptz",
+    "approver_id": "varchar(64)", "submitter_id": "varchar(64)",
+    "executor_id": "varchar(64)", "verifier_id": "varchar(64)"
+  },
+  "partialUniqueIndexes": [{"name":"uq_active","columns":["f_name"],"where":"deleted_at IS NULL"}],
+  "exclusionConstraints": [{"name":"excl_window","columns":["device_id"],"range":["start_at","end_at"]}],
+  "checkConstraints": [{"name":"chk_roles","expression":"(approver_id IS NULL OR approver_id <> submitter_id) AND (verifier_id IS NULL OR verifier_id <> executor_id)"}]
+}
+```
+
+索引与排斥约束自动加上 tenant_id。排斥时间窗按左闭右开计算，可附加 where。表达式仅支持已声明列与列、整数或简单字符串的比较、IS NULL、IS NOT NULL、AND、OR 和括号。旧 unique 字段仍表示无条件唯一。PG 默认启用 btree_gist，无排斥约束时可用空数组关闭。迁移需使用具备相应扩展权限的账号。
+
+离线测试用 H2 执行 common。设置 PBC_PG_TEST_JDBC_URL 指向独立 PostgreSQL 16+ 测试库，凭据通过 DM_USERNAME、DM_PASSWORD 注入，执行 mvn -o test 时另建临时 schema 验证 Flyway。Story 可在 backend/src/test/resources/pg-constraints.sql 提供触发反例，失败时抛出异常。运行服务用 PBC_JDBC_URL。
+
+ginloop-security-v1 默认只认会话。仅在隔离网段且网关覆盖客户端同名头时开启 GINLOOP_TRUST_GATEWAY_HEADERS。GET /api/security/context 返回身份、完整角色列表和追踪信息，原单角色业务使用第一项，需提供用户及组织范围。tenant_id 仅预留，尚无租户数据隔离。

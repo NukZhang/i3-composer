@@ -6,7 +6,7 @@
 
 | 依赖 | 应用契约 | 环境提供 |
 |---|---|---|
-| 业务库 | Spring JDBC + MySQL 8，DM_JDBC_URL、DM_USERNAME、DM_PASSWORD | Secret `@@slug@@-db` 的 url、username、password；独立 schema 与账号，按客户 CA 配置 TLS 和主机名验证 |
+| 业务库 | Spring JDBC + @@persistenceProvider@@，DM_JDBC_URL、DM_USERNAME、DM_PASSWORD | Secret `@@slug@@-db` 的 url、username、password；独立 schema 与账号，按客户 CA 配置 TLS 和主机名验证 |
 | 缓存 | DAPR_STATE_STORE=`@@slug@@-cache` | Secret `@@slug@@-cache-connection` 的 host、username、password；host 为主机名和端口，默认 TLS |
 @@write@@
 | 消息 | DAPR_PUBSUB_NAME=`@@slug@@-events`，主题 `@@slug@@.created` | Secret `@@slug@@-events-connection` 的 host、username、password；使用支持 Streams 的持久实例，独立于可淘汰的缓存 |
@@ -20,7 +20,7 @@ Dapr scopes 只控制组件加载。相同 app-id 指向共享 Redis 时仍可�
 
 ## 迁移演练
 
-- 先备份并在隔离目标恢复 MySQL，核对表结构、字符集、排序、行数、账号范围和业务抽样。更换数据库引擎时单独适配驱动、SQL、迁移和事务测试。禁止将首次建表脚本直接重放到存量库。
+- 先备份并在隔离目标恢复 @@persistenceProvider@@，核对表结构、字符集、排序、行数、账号范围和业务抽样。更换数据库引擎时单独适配驱动、SQL、迁移和事务测试。禁止将首次建表脚本直接重放到存量库。
 - 在切换窗口冻结源端写入，完成最终增量同步。目标缓存从空实例启动，避免历史权限和数据残留。验证跨客户同名账号、同范围 ID 互不可见，缓存故障能回源，TTL 符合契约。
 @@write@@
 - 停写后先排空旧 outbox，核对旧消息积压和消费进度，再同步最终快照。无法排空时先制定积压迁移与重放方案。任一时刻只保留一端派发，目标验证期间可设 PBC_DISPATCH=false。确认消费端按 data.eventId 去重，再开放写入。更换消息组件时实测重试、顺序、重复、死信和恢复。

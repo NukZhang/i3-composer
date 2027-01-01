@@ -12,6 +12,7 @@ import javax.crypto.spec.PBEKeySpec;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -68,16 +69,30 @@ public class SessionController {
     }
   }
 
+  @GetMapping({"/api/security/context", "/api/session"})
+  SecurityContext context() {
+    SecurityContext context = SecurityContextHolder.current();
+    if (context == null || context.userId().isBlank()) throw forbidden();
+    return context;
+  }
+
   public Principal principal(HttpServletRequest request) {
+    SecurityContext context = context();
+    // 既有业务只接受单一活动角色，缺失范围时不能把受限角色提升为全量访问。
+    if (context.roles().isEmpty() || context.orgScope().isBlank()) throw forbidden();
+    return new Principal(context.roles().getFirst(), context.orgScope());
+  }
+
+  SecurityContext sessionContext(HttpServletRequest request, String tenant, String trace) {
     HttpSession session = request.getSession(false);
-    if (session == null || !(session.getAttribute(SUBJECT) instanceof String username)) {
-      throw forbidden();
+    if (session != null && session.getAttribute(SUBJECT) instanceof String username) {
+      Account account = account(username);
+      if (account != null) {
+        Principal user = account.principal();
+        return new SecurityContext(tenant, username, List.of(user.role()), user.scope(), "", "", trace, "session");
+      }
     }
-    Account account = account(username);
-    if (account == null) {
-      throw forbidden();
-    }
-    return account.principal();
+    return new SecurityContext(tenant, "", List.of(), "", "", "", trace, "session");
   }
 
   private Account account(String username) {

@@ -16,7 +16,7 @@ docker compose up -d
 curl --retry 25 --retry-all-errors --retry-delay 1 -fsS "$BASE/healthz"
 ```
 
-演示时将 PBC_DATA_MODE 改成 demo 后从头启动，勿复用验收库。Compose 中的 MySQL 使用 Flyway 自动建表，业务库初始为空。测试使用 H2 和模拟 Dapr，真实组件由下一步验证。
+演示时将 PBC_DATA_MODE 改成 demo 后从头启动，勿复用验收库。Compose 中的 @@persistenceProvider@@ 使用 Flyway 自动建表，业务库初始为空。测试使用 H2 和模拟 Dapr，真实组件由下一步验证。
 
 ## 2. 显式导入样例
 
@@ -41,7 +41,12 @@ node tests/e2e/verify.cjs
 docker compose exec -T redis redis-cli --scan
 @@write@@
 # 等待派发后核对新增 ID 与事件 data.id，并确认待发数归零。
+@@postgresql@@
+docker compose exec -T postgresql psql -U pbc -d pbc -c "SELECT id,created_at FROM @@table@@; SELECT COUNT(*) FROM pbc_outbox"
+@@enddb@@
+@@mysql@@
 docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-character-set=utf8mb4 -upbc pbc -e "SELECT id,created_at FROM @@table@@; SELECT COUNT(*) FROM pbc_outbox"'
+@@enddb@@
 docker compose exec -T redis redis-cli XRANGE @@slug@@.created - +
 @@end@@
 ```

@@ -376,7 +376,7 @@ func UpgradeLegacyPBCYAML(data []byte) (CapabilityManifest, error) {
 		Metadata     struct{ ID, Name, Version string }
 		Capabilities struct{ Messaging struct{ Topic string } }
 	}
-	text := strings.NewReplacer("@@write@@", "", "@@end@@", "", "@@slug@@", "pbc-example", "@@title@@", "PBC").Replace(string(data))
+	text := strings.NewReplacer("@@write@@", "", "@@end@@", "", "@@slug@@", "pbc-example", "@@title@@", "PBC", "@@persistenceProvider@@", "mysql8").Replace(string(data))
 	d := yaml.NewDecoder(strings.NewReader(text))
 	if d.Decode(&legacy) != nil || d.Decode(&yaml.Node{}) != io.EOF || legacy.APIVersion != "i3/v1" || legacy.Kind != "PBC" {
 		return CapabilityManifest{}, errors.New("旧 PBC 清单格式错误")

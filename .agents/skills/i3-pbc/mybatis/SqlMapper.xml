@@ -13,14 +13,14 @@
   <sql id="filtered">
     <include refid="visible"/>
     <if test="q != null and q.length() > 0">
-      AND LOCATE(LOWER(#{q}), LOWER(CONCAT_WS(' ', b.id, @@search@@, s.display_name))) > 0
+      AND POSITION(LOWER(#{q}) IN LOWER(CONCAT_WS(' ', b.id, @@search@@, s.display_name))) > 0
     </if>
   </sql>
   <select id="totals" resultType="@@pkg@@.@@entity@@SqlMapper$Totals">
     SELECT COUNT(*), @@sumSql@@ <include refid="filtered"/>
   </select>
   <sql id="columns">
-    b.id, @@search@@, COALESCE(s.display_name,CAST(b.scope_key AS CHAR(64))) AS scope_label
+    b.id, @@search@@, COALESCE(s.display_name,b.scope_key) AS scope_label
   </sql>
   <select id="page" resultMap="row">
     SELECT <include refid="columns"/> <include refid="filtered"/>

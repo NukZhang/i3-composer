@@ -14,7 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 import pbc.infrastructure.dapr.Dapr;
 
 @SpringBootTest(properties={
-    "spring.datasource.url=jdbc:h2:mem:cases;MODE=MySQL;DATABASE_TO_UPPER=false",
+    "spring.datasource.url=@@testURL@@",
+    "spring.datasource.driver-class-name=org.h2.Driver", "spring.flyway.locations=classpath:db/migration/common",
+    "ginloop.security.trust-gateway-headers=false",
     "spring.datasource.username=sa","spring.datasource.password=","pbc.dispatch=false"})
 @AutoConfigureMockMvc
 @Transactional

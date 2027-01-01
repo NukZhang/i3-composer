@@ -395,6 +395,7 @@ var adContractObjects = map[string]adContractObjectDoc{
 			adField("name", "string", true, "索引名"),
 			adField("columns", "string[]", true, "列名数组（写表里的列名，不是列 ID）"),
 			adField("unique", "boolean", false, "可选，是否唯一索引"),
+			adField("where", "string", false, "部分唯一索引谓词"),
 		},
 	},
 	"constraint": {
@@ -402,7 +403,10 @@ var adContractObjects = map[string]adContractObjectDoc{
 		Fields: []adContractFieldDoc{
 			adField("id", "string", true, "稳定 ID，前缀 `CONS`，如 `CONS-001`"),
 			adField("name", "string", false, "可选，约束名"),
-			adField("kind", "string", false, "可选，约束类型：`primary` | `unique` | `foreign_key` | `check`（同 PBC 关联表必须用 `foreign_key` 表达 ER 关系）"),
+			adField("expression", "string", false, "检查约束表达式"),
+			adField("where", "string", false, "排斥约束谓词"),
+			adField("range", "string[]", false, "排斥时间区间的起止列"),
+			adField("kind", "string", false, "可选，约束类型：`primary` | `unique` | `foreign_key` | `check` | `exclude`（同 PBC 关联表必须用 `foreign_key` 表达 ER 关系）"),
 			adField("columns", "string[]", false, "约束涉及的源列名数组；`foreign_key` 必填，如 `[\"device_id\"]`"),
 			adField("refTable", "string", false, "外键引用的目标表名或表 ID；`foreign_key` 必填，如 `device`"),
 			adField("refColumns", "string[]", false, "外键引用的目标列名数组；`foreign_key` 必填，如 `[\"id\"]`"),

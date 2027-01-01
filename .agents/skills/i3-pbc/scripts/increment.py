@@ -23,6 +23,12 @@ def digest(body):
     return hashlib.sha256(body.encode()).hexdigest()
 
 
+def migration_hashes(base, vendor):
+    root = 'database/migrations/'
+    return {path.removeprefix(root).removeprefix('common/'): digest(body)
+            for path, body in base.items() if path.startswith((MIG, root+vendor+'/'))}
+
+
 def apply(base, op):
     spec = json.loads(base['pbc.json'])
     data = context({k: v for k, v in spec.items() if k != 'integrationProfile'})
@@ -47,7 +53,7 @@ def apply(base, op):
         require(list(index)[-1] == story, '仅支持最近一次文本编辑的校验整改')
         folder = f"specs/{int(story.split('-')[1]):03d}-{name}/"
         require(folder+'amendment.json' not in base, '该整改已执行')
-        require(json.loads(base[LOCK]) == {k[len(MIG):]:digest(b) for k,b in base.items() if k.startswith(MIG)},
+        require(json.loads(base[LOCK]) == migration_hashes(base, data["dbVendor"]),
                 '迁移清单不匹配')
         initial.update(amend(base, op, index[story], folder, data))
         initial[INDEX] = base[INDEX]
@@ -59,7 +65,7 @@ def apply(base, op):
                 '只能升级当前 Story 的原始契约')
         plan = json.loads(base[folder+'plan.json'])
         require(folder+'values-upgrade.json' not in base, '已经升级过当前契约')
-        require(json.loads(base[LOCK]) == {k[len(MIG):]:digest(b) for k,b in base.items() if k.startswith(MIG)},
+        require(json.loads(base[LOCK]) == migration_hashes(base, data["dbVendor"]),
                 '迁移清单不匹配')
         updated = base.copy()
         paths = strengthen(updated,op,data)
@@ -118,7 +124,7 @@ def apply(base, op):
     require(re.fullmatch('[0-9]{14}', version), '使用冻结的 UTC 迁移版本')
     datetime.datetime.strptime(version, '%Y%m%d%H%M%S')
     lock = json.loads(base[LOCK])
-    require(lock and lock == {k[len(MIG):]: digest(b) for k,b in base.items() if k.startswith(MIG)}, '迁移清单不匹配')
+    require(lock and lock == migration_hashes(base, data["dbVendor"]), '迁移清单不匹配')
     migrations = []
     if not index:
         migrations.append('ALTER TABLE pbc_outbox ADD COLUMN event_type VARCHAR(120) NULL;')
@@ -149,6 +155,7 @@ def apply(base, op):
     if child:
         sql_type = 'INT' if kind == 'amount' else 'VARCHAR(200)'
         migrations.append(f'''CREATE TABLE {table} (
+  tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
   id VARCHAR(36) PRIMARY KEY,
   parent_id VARCHAR(36) NOT NULL,
   entry_value {sql_type} NOT NULL,
@@ -165,7 +172,7 @@ CREATE INDEX idx_{name}_parent ON {table}(parent_id);''')
         select = f'SELECT {column} FROM {table} WHERE id=#{{id}} AND {column} IS NOT NULL'
         sql = f'UPDATE {table} SET {column}=#{{value}} WHERE id=#{{id}}'
     if migrations:
-        require(int(version)>max(int(k[1:].split('__')[0]) for k in lock), '迁移版本落后或冲突')
+        require(int(version)>max(int(k.split("/")[-1][1:].split('__')[0]) for k in lock), '迁移版本落后或冲突')
         filename = f"V{version}__{story.replace('-','_')}_{name}.sql"
         body = '\n'.join(migrations)+'\n'
         add(MIG+filename, body)

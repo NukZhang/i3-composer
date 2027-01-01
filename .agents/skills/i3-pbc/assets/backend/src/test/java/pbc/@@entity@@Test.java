@@ -21,7 +21,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.client.RestClientException;
 
 @SpringBootTest(properties={
-    "spring.datasource.url=jdbc:h2:mem:cases;MODE=MySQL;DATABASE_TO_UPPER=false",
+    "spring.datasource.url=@@testURL@@",
+    "spring.datasource.driver-class-name=org.h2.Driver", "spring.flyway.locations=classpath:db/migration/common",
+    "ginloop.security.trust-gateway-headers=false",
     "spring.datasource.username=sa","spring.datasource.password=",
     "pbc.dispatch=false"})
 @AutoConfigureMockMvc
@@ -44,12 +46,25 @@ class @@entity@@Test {
 
   MockHttpSession login(String role, String scope) throws Exception {
     db.update("DELETE FROM pbc_principal");
-    db.update("INSERT INTO pbc_principal VALUES (?, ?, ?, ?)", "case", HASH, role, scope);
+    db.update("INSERT INTO pbc_principal (login_name,password_hash,role_code,scope_key) VALUES (?, ?, ?, ?)", "case", HASH, role, scope);
     var result = http.perform(post("/api/i3-session/login").contentType("application/json")
         .content("""
           {"username":"case","password":"fixture-only"}
           """)).andExpect(status().isNoContent()).andReturn();
     return (MockHttpSession) result.getRequest().getSession(false);
+  }
+
+  @Test void ignoresForgedGatewayHeaders() throws Exception {
+    http.perform(get("/api/security/context").session(login("@@firstRole@@","east"))
+        .header("X-User-Id","fake").header("X-Tenant-Id","fake").header("X-User-Roles","fake")
+        .header("X-Org-Scope","fake").header("X-Trace-Id","fake")
+        .header("X-Project-Id","fake").header("X-Agent-Id","fake"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.source").value("session"))
+        .andExpect(jsonPath("$.tenantId").value("default")).andExpect(jsonPath("$.userId").value("case"))
+        .andExpect(jsonPath("$.roles[0]").value("@@firstRole@@")).andExpect(jsonPath("$.orgScope").value("east"))
+        .andExpect(jsonPath("$.projectId").isEmpty()).andExpect(jsonPath("$.agentId").isEmpty())
+        .andExpect(header().string("X-Trace-Id", org.hamcrest.Matchers.not("fake")));
+    assertNull(pbc.infrastructure.security.SecurityContextHolder.current());
   }
 
   @Test void rejectsForgedRole() throws Exception {

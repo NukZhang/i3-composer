@@ -21,8 +21,13 @@ host=subprocess.check_output(['docker','context','inspect','--format','{{.Endpoi
 if not host.startswith('unix://'):
     raise SystemExit('拒绝远程 Docker')
 root=Path(__file__).resolve().parents[1]
-cmd=['docker','compose','-f',str(root/'compose.yaml'),'-p',project,'exec','-T','mysql','sh','-ec',
+cmd=['docker','compose','-f',str(root/'compose.yaml'),'-p',project,'exec','-T','@@dbVendor@@','sh','-ec',
+@@postgresql@@
+     'export PGPASSWORD="$PBC_SEED_PASSWORD"; exec psql -h 127.0.0.1 -At -v ON_ERROR_STOP=1 -U pbc_seed pbc']
+@@enddb@@
+@@mysql@@
      'export MYSQL_PWD="$PBC_SEED_PASSWORD"; exec mysql -N --protocol=socket -upbc_seed pbc']
+@@enddb@@
 def execute(sql):
     return subprocess.run(cmd,input=sql,text=True,check=True,stdout=subprocess.PIPE).stdout.strip()
 if execute('SELECT kind FROM local_guard.environment;')!=mode:
@@ -34,18 +39,20 @@ sql = ['START TRANSACTION;']
 
 
 def value(v):
+    if '@@dbVendor@@' == 'postgresql' and isinstance(v, str):
+        return "convert_from(decode('" + v.encode().hex() + "','hex'),'UTF8')"
     return str(v) if type(v) is int else "X'" + v.encode().hex() + "'"
 
 
 for key, name in spec.get('scopes', {}).items():
-    sql.append("INSERT INTO pbc_scope VALUES (" + value(key) + "," + value(name) + ");")
+    sql.append("INSERT INTO pbc_scope (scope_key,display_name) VALUES (" + value(key) + "," + value(name) + ");")
 for i, (_, role, scope, _) in enumerate(spec['cases']):
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac('sha256', password.encode(), salt, 600000)
     row = ['case'+str(i+1), salt.hex()+':'+digest.hex(), role, scope]
-    sql.append("INSERT INTO pbc_principal VALUES (" + ','.join(map(value,row)) + ");")
+    sql.append("INSERT INTO pbc_principal (login_name,password_hash,role_code,scope_key) VALUES (" + ','.join(map(value,row)) + ");")
 for row in spec['fixtures']:
-    sql.append("INSERT INTO " + table + " (id,scope_key,@@names@@) VALUES (" + ','.join(map(value,row)) + ");")
+    sql.append("INSERT INTO " + table + " (tenant_id,id,scope_key,@@names@@) VALUES ('default'," + ','.join(map(value,row)) + ");")
 sql.append('COMMIT;')
 execute('\n'.join(sql))
 print(password)

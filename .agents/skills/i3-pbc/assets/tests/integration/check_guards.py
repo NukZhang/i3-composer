@@ -46,6 +46,24 @@ class GuardTests(unittest.TestCase):
         self.migration('record')
         self.migration('check')
 
+@@postgresql@@
+    def test_pg_guards(self):
+        vendor = self.dir.parent/'postgresql'
+        for ddl, error in [
+            ('CREATE TABLE biz_bad (id INT);', 'tenant_id'),
+            ('DROP /* blocked */ TABLE biz_bad;', '禁止'),
+            ('TRUNCATE TABLE biz_bad;', '禁止'),
+            ('CREATE UNIQUE INDEX bad ON biz_bad(id) WHERE ;', 'WHERE'),
+            ('ALTER TABLE biz_bad ADD CHECK ();', 'CHECK'),
+        ]:
+            with self.subTest(ddl=ddl):
+                (vendor/'V009__invalid.sql').write_text(ddl)
+                self.migration('record',fail=error)
+        (vendor/'V009__invalid.sql').unlink()
+        (vendor/'V002__collision.sql').write_text('SELECT 1;')
+        self.migration('check',fail='版本冲突')
+
+@@enddb@@
     def test_illegal_artifact(self):
         with zipfile.ZipFile(self.copy/'bad.jar','w') as f:
             f.writestr('BOOT-INF/classes/demo/seed.sql','SELECT 1;')
