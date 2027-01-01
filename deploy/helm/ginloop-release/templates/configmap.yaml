@@ -1,0 +1,13 @@
+{{- if not .Values.migrationOnly }}
+{{- range .Values.units }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .daprAppId }}
+data:
+  {{- range $name, $value := .env }}
+  {{ $name }}: {{ $value | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}

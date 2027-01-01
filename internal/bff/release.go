@@ -651,6 +651,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	gitLabTarget := s.gitLabSIT.includes(in.Env, locked)
 	sshTarget := s.sshTarget(in.Env)
 	sshMatched := sshTarget != nil && sshTarget.includes(in.Env, locked)
+	in.DeployMode = jointMode(in.Env, in.DeployMode)
 	switch in.DeployMode {
 	case "compose", "helm":
 		if canaryPlan != nil {
@@ -659,14 +660,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		if err := s.lockReleaseImages(r, proj, in.Env, locked); err != nil {
 			return err
 		}
-		// 本阶段只交付锁定清单。没有执行器完成事实，不能把镜像推送当作上线。
-		batch := store.ReleaseBatch{Proj: proj, Env: in.Env, Mode: in.Mode, By: string(c.Role), At: stampNow(), Status: "pending", Units: locked, Remote: imageRemote(in.Env, in.DeployMode, locked)}
-		if err := s.recordReleaseBatch(r.Context(), &batch); err != nil {
-			return err
-		}
-		s.publish("releases", "release.batch.created", map[string]any{"id": batch.ID, "proj": proj})
-		writeJSON(w, http.StatusAccepted, s.releaseBatchView(r, batch, byID))
-		return nil
+		return s.executeJoint(w, r, store.ReleaseBatch{Proj: proj, Env: in.Env, Mode: in.Mode, By: string(c.Role), Units: locked}, in.DeployMode, byID)
 	case "ssh":
 		if !sshMatched {
 			return fmt.Errorf("%w：未匹配 SSH 目标", errBadRequest)
@@ -958,8 +952,11 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	}
 	proj := r.PathValue("id")
 	var in struct {
-		ID   string `json:"id"`
-		Note string `json:"note"`
+		RestoreSnapshot bool              `json:"restoreSnapshot"`
+		SnapshotRefs    map[string]string `json:"snapshotRefs"`
+		SnapshotRef     string            `json:"snapshotRef"`
+		ID              string            `json:"id"`
+		Note            string            `json:"note"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
@@ -976,6 +973,14 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	}
 	if b == nil {
 		return fmt.Errorf("%w：批次 %s 不存在", errNotFound, in.ID)
+	}
+	if b.Remote.Joint() {
+		if b.Env == "生产" {
+			if err := s.requireProdRelease(r.Context(), c, proj); err != nil {
+				return err
+			}
+		}
+		return s.rollbackJoint(w, r, string(c.Role), *b, in.RestoreSnapshot, in.SnapshotRefs, in.SnapshotRef)
 	}
 	if b.Remote != nil {
 		if b.Remote.Provider == "ssh" {
@@ -1089,6 +1094,22 @@ func (s *Server) recordReleaseBatch(ctx context.Context, batch *store.ReleaseBat
 	view, err := s.loadReleases(ctx)
 	if err != nil {
 		return err
+	}
+	if batch.Remote.Joint() {
+		for _, prior := range view.Batches {
+			if prior.Proj != batch.Proj || prior.Env != batch.Env || !prior.Remote.Joint() {
+				continue
+			}
+			if prior.Status == "pending" {
+				return fmt.Errorf("%w：已有待处理联合发布批次", errBadRequest)
+			}
+			if prior.Status == "active" {
+				if prior.Remote.DeployMode != batch.Remote.DeployMode {
+					return fmt.Errorf("%w：目标环境已有不同部署模式", errBadRequest)
+				}
+				batch.Remote.PreviousBatch = prior.ID
+			}
+		}
 	}
 	batch.ID = s.nextBatchID(ctx, batch.Proj)
 	_, err = rel.Append(ctx, releasesLog, store.FactReleaseBatch, batch.By, *batch, store.AppendCondition{AfterSeq: view.Seq})

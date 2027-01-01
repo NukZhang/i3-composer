@@ -216,8 +216,10 @@ const (
 	// 读取侧向 Dapr 对账后补落——它同样是发生过的事实，只是晚一步记账。
 	FactItemRunFailed = "item.run.failed"
 	// 批次是发布的单位：一个批次锁多个 tag 与 digest，只能整批回滚。
-	FactReleaseBatch    = "release.batch.created"
-	FactReleaseRollback = "release.batch.rolledback"
+	FactReleaseMigrationChecked = "release.batch.migration_checked"
+	FactReleaseSnapshotCreated  = "release.batch.snapshot_created"
+	FactReleaseBatch            = "release.batch.created"
+	FactReleaseRollback         = "release.batch.rolledback"
 	// v3.3：批次的中间态与失败态（#41）。账本只追加：部署成功的事实已经落下之后
 	// 才发现整批没成，不能删，只能再落一条「它被撤销了」，读出来才是最终真相。
 	FactReleaseProgress  = "release.batch.progress" // 批次里第 i 个单元已部署（带 batch / url）

@@ -1,0 +1,9 @@
+releaseBatchId: ""
+environment: ""
+sharedMiddleware: {}
+units: []
+migrationOnly: false
+resources:
+  limits:
+    cpu: "1"
+    memory: 1Gi

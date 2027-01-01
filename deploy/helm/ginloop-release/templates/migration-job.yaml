@@ -1,0 +1,41 @@
+{{- range .Values.units }}
+{{- if .hasMigrations }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .daprAppId }}-sql
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-1"
+    helm.sh/hook-delete-policy: before-hook-creation
+data: {{ toYaml .sql | nindent 2 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .daprAppId }}-db
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: {{ .deployOrder | quote }}
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      volumes:
+        - name: sql
+          configMap: {name: {{ .daprAppId }}-sql}
+      containers:
+        - name: flyway
+          image: flyway/flyway:10.22.0
+          args: ["migrate"]
+          volumeMounts: [{name: sql, mountPath: /flyway/sql}]
+          envFrom:
+            - secretRef: {name: {{ .daprAppId }}-db}
+          env:
+            - {name: FLYWAY_URL, value: {{ .env.PBC_JDBC_URL | quote }}}
+            - {name: FLYWAY_SCHEMAS, value: {{ .dbSchema | quote }}}
+{{- end }}
+{{- end }}

@@ -34,6 +34,8 @@ func TestReleasePreflightThreePBCs(t *testing.T) {
 	for _, scenario := range []string{"ssh", "compose", "helm", "cycle", "conflict", "orphan", "missing", "mutable", "draft", "drift", "gate"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := newHarness(t)
+			t.Setenv("I3_JOINT_SIT_ROOT", "../..")
+			h.bff.jointRunner = &jointTestCLI{}
 			p, err := pipeline.New(h.st, t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -155,7 +157,7 @@ northSouth:
 						t.Fatal(u)
 					}
 				}
-			} else if resp.StatusCode != 202 || batch.Status != "pending" {
+			} else if resp.StatusCode != 201 || batch.Status != "active" || batch.Remote.RenderedManifestDigest == "" {
 				t.Fatal(resp.StatusCode, out)
 			}
 			for i, u := range batch.Units {

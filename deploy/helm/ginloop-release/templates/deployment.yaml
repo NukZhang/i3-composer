@@ -1,0 +1,31 @@
+{{- if not .Values.migrationOnly }}
+{{- range .Values.units }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .daprAppId }}
+spec:
+  selector:
+    matchLabels: {app: {{ .daprAppId | quote }}}
+  template:
+    metadata:
+      labels: {app: {{ .daprAppId | quote }}}
+      annotations:
+        dapr.io/enabled: "true"
+        dapr.io/app-id: {{ .daprAppId | quote }}
+        dapr.io/app-port: {{ .port | quote }}
+        ginloop.io/commit: {{ .commit | quote }}
+    spec:
+      containers:
+        - name: pbc
+          image: {{ .image | quote }}
+          ports: [{containerPort: {{ .port }}}]
+          readinessProbe:
+            httpGet: {path: {{ .health | quote }}, port: {{ .port }}}
+          resources: {{ toYaml $.Values.resources | nindent 12 }}
+          envFrom:
+            - configMapRef: {name: {{ .daprAppId }}}
+            - secretRef: {name: {{ .daprAppId }}-db, optional: true}
+{{- end }}
+{{- end }}

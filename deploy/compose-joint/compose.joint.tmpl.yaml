@@ -1,0 +1,27 @@
+services:
+{{- range .Units }}
+  {{ .ID }}:
+    image: {{ quote .Image }}
+    networks: [shared]
+    ports: ["127.0.0.1::{{ .Port }}"]
+    environment:
+      DM_USERNAME: ${FLYWAY_USER:-pbc}
+      DM_PASSWORD: ${FLYWAY_PASSWORD:-}
+    {{- range $key, $value := .Env }}
+      {{ $key }}: {{ quote $value }}
+    {{- end }}
+  {{ .ID }}-daprd:
+    image: daprio/daprd:1.19.0
+    network_mode: service:{{ .ID }}
+    depends_on: [{{ .ID }}]
+    command: ["./daprd", "--app-id", {{ quote .AppID }}, "--app-port", "{{ .Port }}", "--placement-host-address", "dapr-placement:50005", "--scheduler-host-address", "dapr-scheduler:50006", "--resources-path", "/components"]
+    volumes:
+      - type: bind
+        source: {{ quote $.Middleware.Components }}
+        target: /components
+        read_only: true
+{{- end }}
+networks:
+  shared:
+    external: true
+    name: {{ quote .Middleware.Network }}

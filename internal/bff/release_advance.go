@@ -23,10 +23,11 @@ import (
 // 否则「晋级」就成了绕过生产闸门的后门。
 
 type advanceInput struct {
-	From  string   `json:"from"`
-	To    string   `json:"to"`
-	Units []string `json:"units"`
-	Note  string   `json:"note"`
+	DeployMode string   `json:"deployMode"`
+	From       string   `json:"from"`
+	To         string   `json:"to"`
+	Units      []string `json:"units"`
+	Note       string   `json:"note"`
 }
 
 func (s *Server) advance(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -162,6 +163,20 @@ func (s *Server) advance(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		}
 	}
 
+	mode := jointMode(in.To, in.DeployMode)
+	if mode == "" && src.Remote.Joint() {
+		mode = src.Remote.DeployMode
+	}
+	if mode == "helm" || mode == "compose" {
+		if !src.Remote.Joint() || len(locked) != len(src.Units) {
+			return fmt.Errorf("%w：联合晋级需要完整锁定镜像批次", errBadRequest)
+		}
+		locked, _ = lockFromBatch(*src, nil)
+		return s.executeJoint(w, r, store.ReleaseBatch{Proj: proj, Env: in.To, Mode: "full", By: string(c.Role), Units: locked, SourceBatch: src.ID}, mode, byID)
+	}
+	if mode != "" {
+		return fmt.Errorf("%w：未知晋级部署模式", errBadRequest)
+	}
 	if t := s.sshTarget(in.To); t != nil && t.includes(in.To, locked) {
 		view, err := s.executeSSHSITRelease(r, c, proj, in.To, "full", locked, builtBy, byID, src.ID)
 		if err != nil {
@@ -231,6 +246,7 @@ func advanceUnit(u store.ReleaseUnit) store.ReleaseUnit {
 		ID: u.ID, Name: u.Name, Kind: u.Kind, AgentID: u.AgentID,
 		Tag: u.Tag, Commit: u.Commit, Digest: u.Digest,
 		Binary: u.Binary, Execution: u.Execution, GitReview: u.GitReview,
+		ImageRef: u.ImageRef, ImageDigest: u.ImageDigest, ManifestDigest: u.ManifestDigest, DeployOrder: u.DeployOrder,
 	}
 }
 

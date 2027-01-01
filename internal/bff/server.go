@@ -21,6 +21,7 @@ import (
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/deployer"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/gateway"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
@@ -88,6 +89,8 @@ type Server struct {
 	testRuntimeMu         sync.Mutex
 	prototypeSnapshotMu   sync.Mutex
 	releaseMu             sync.Mutex
+	jointMu               sync.Mutex
+	jointRunner           deployer.CommandRunner
 	sshSITMu              sync.Mutex
 	strictTestReleases    bool
 	gitLabSIT             *gitLabSITTarget

@@ -53,43 +53,64 @@ type ReleaseGitReview struct {
 	CheckedAt string `json:"checkedAt"`
 }
 
+type ReleaseMigrationReceipt struct {
+	BindingDigest           string   `json:"bindingDigest,omitempty"`
+	Checked                 []string `json:"checked,omitempty"`
+	RequiresSnapshotRestore bool     `json:"requiresSnapshotRestore,omitempty"`
+	DestructiveUnits        []string `json:"destructiveUnits,omitempty"`
+}
+
 // RemoteRelease 保存可恢复的远端 SIT 发布证据（支持 GitLab CI 与直连 SSH 两种通道）。
 type RemoteRelease struct {
-	EnvID               string            `json:"envId,omitempty"`
-	DeployMode          string            `json:"deployMode,omitempty"`
-	UnitImages          map[string]string `json:"unitImages,omitempty"`
-	UnitURLs            map[string]string `json:"unitUrls,omitempty"`
-	UnitDigests         map[string]string `json:"unitDigests,omitempty"`
-	UnitStatuses        map[string]string `json:"unitStatuses,omitempty"`
-	Provider            string            `json:"provider,omitempty"` // "" / "gitlab" = GitLab SIT；"ssh" = 直连 SSH Docker SIT
-	ProjectID           int64             `json:"projectId,omitempty"`
-	Ref                 string            `json:"ref"`
-	PublicURL           string            `json:"publicUrl"`
-	CommitSHA           string            `json:"commitSha,omitempty"`
-	PipelineID          int64             `json:"pipelineId,omitempty"`
-	PipelineURL         string            `json:"pipelineUrl,omitempty"`
-	ImageDigest         string            `json:"imageDigest,omitempty"`
-	RollbackOf          string            `json:"rollbackOf,omitempty"`
-	RollbackImage       string            `json:"rollbackImage,omitempty"`
-	RollbackSource      string            `json:"rollbackSource,omitempty"`
-	VerificationPending bool              `json:"verificationPending,omitempty"`
+	HelmRelease            string                   `json:"helmRelease,omitempty"`
+	HelmRevision           int                      `json:"helmRevision,omitempty"`
+	ComposeProject         string                   `json:"composeProject,omitempty"`
+	RenderedManifestDigest string                   `json:"renderedManifestDigest,omitempty"`
+	MigrationReceipt       *ReleaseMigrationReceipt `json:"migrationReceipt,omitempty"`
+	SnapshotRefs           map[string]string        `json:"snapshotRefs,omitempty"`
+	PreviousBatch          string                   `json:"previousBatch,omitempty"`
+	EnvID                  string                   `json:"envId,omitempty"`
+	DeployMode             string                   `json:"deployMode,omitempty"`
+	UnitImages             map[string]string        `json:"unitImages,omitempty"`
+	UnitURLs               map[string]string        `json:"unitUrls,omitempty"`
+	UnitDigests            map[string]string        `json:"unitDigests,omitempty"`
+	UnitStatuses           map[string]string        `json:"unitStatuses,omitempty"`
+	Provider               string                   `json:"provider,omitempty"` // "" / "gitlab" = GitLab SIT；"ssh" = 直连 SSH Docker SIT
+	ProjectID              int64                    `json:"projectId,omitempty"`
+	Ref                    string                   `json:"ref"`
+	PublicURL              string                   `json:"publicUrl"`
+	CommitSHA              string                   `json:"commitSha,omitempty"`
+	PipelineID             int64                    `json:"pipelineId,omitempty"`
+	PipelineURL            string                   `json:"pipelineUrl,omitempty"`
+	ImageDigest            string                   `json:"imageDigest,omitempty"`
+	RollbackOf             string                   `json:"rollbackOf,omitempty"`
+	RollbackImage          string                   `json:"rollbackImage,omitempty"`
+	RollbackSource         string                   `json:"rollbackSource,omitempty"`
+	VerificationPending    bool                     `json:"verificationPending,omitempty"`
 }
 
 type RemoteReleaseUpdate struct {
-	EnvID        string            `json:"envId,omitempty"`
-	DeployMode   string            `json:"deployMode,omitempty"`
-	UnitImages   map[string]string `json:"unitImages,omitempty"`
-	UnitURLs     map[string]string `json:"unitUrls,omitempty"`
-	UnitDigests  map[string]string `json:"unitDigests,omitempty"`
-	UnitStatuses map[string]string `json:"unitStatuses,omitempty"`
-	ID           string            `json:"id"`
-	Proj         string            `json:"proj"`
-	Phase        string            `json:"phase"`
-	CommitSHA    string            `json:"commitSha,omitempty"`
-	PipelineID   int64             `json:"pipelineId,omitempty"`
-	PipelineURL  string            `json:"pipelineUrl,omitempty"`
-	ImageDigest  string            `json:"imageDigest,omitempty"`
-	Reason       string            `json:"reason,omitempty"`
+	HelmRelease            string                   `json:"helmRelease,omitempty"`
+	HelmRevision           int                      `json:"helmRevision,omitempty"`
+	ComposeProject         string                   `json:"composeProject,omitempty"`
+	RenderedManifestDigest string                   `json:"renderedManifestDigest,omitempty"`
+	MigrationReceipt       *ReleaseMigrationReceipt `json:"migrationReceipt,omitempty"`
+	SnapshotRefs           map[string]string        `json:"snapshotRefs,omitempty"`
+	PreviousBatch          string                   `json:"previousBatch,omitempty"`
+	EnvID                  string                   `json:"envId,omitempty"`
+	DeployMode             string                   `json:"deployMode,omitempty"`
+	UnitImages             map[string]string        `json:"unitImages,omitempty"`
+	UnitURLs               map[string]string        `json:"unitUrls,omitempty"`
+	UnitDigests            map[string]string        `json:"unitDigests,omitempty"`
+	UnitStatuses           map[string]string        `json:"unitStatuses,omitempty"`
+	ID                     string                   `json:"id"`
+	Proj                   string                   `json:"proj"`
+	Phase                  string                   `json:"phase"`
+	CommitSHA              string                   `json:"commitSha,omitempty"`
+	PipelineID             int64                    `json:"pipelineId,omitempty"`
+	PipelineURL            string                   `json:"pipelineUrl,omitempty"`
+	ImageDigest            string                   `json:"imageDigest,omitempty"`
+	Reason                 string                   `json:"reason,omitempty"`
 }
 
 // CanaryBatch 是分批放量里的一批：放哪些单元。
@@ -313,10 +334,13 @@ func applyReleasesFact(v *ReleasesView, f Fact) error {
 				break
 			}
 		}
-	case FactReleaseRemote:
+	case FactReleaseRemote, FactReleaseMigrationChecked, FactReleaseSnapshotCreated:
 		var update RemoteReleaseUpdate
 		if err := json.Unmarshal(f.Payload, &update); err != nil {
 			return fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		if f.Type != FactReleaseRemote {
+			update.Phase = ""
 		}
 		v.applyRemoteRelease(update)
 	case FactReleaseFailed:
@@ -332,7 +356,7 @@ func applyReleasesFact(v *ReleasesView, f Fact) error {
 			return fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
 		for i := range v.Batches {
-			if v.Batches[i].Remote == nil && v.Batches[i].ID == p.ID && (p.Proj == "" || v.Batches[i].Proj == p.Proj) {
+			if (v.Batches[i].Remote == nil || (v.Batches[i].Remote.Joint() && v.Batches[i].Status == "pending")) && v.Batches[i].ID == p.ID && (p.Proj == "" || v.Batches[i].Proj == p.Proj) {
 				v.Batches[i].Status = "failed"
 				v.Batches[i].Reason = p.Reason
 				if p.BatchIndex != nil {
@@ -368,6 +392,10 @@ func applyReleasesFact(v *ReleasesView, f Fact) error {
 	return nil
 }
 
+func (r *RemoteRelease) Joint() bool {
+	return r != nil && (r.DeployMode == "compose" || r.DeployMode == "helm")
+}
+
 func (v *ReleasesView) applyRemoteRelease(update RemoteReleaseUpdate) {
 	for i := range v.Batches {
 		batch := &v.Batches[i]
@@ -377,7 +405,18 @@ func (v *ReleasesView) applyRemoteRelease(update RemoteReleaseUpdate) {
 		}
 		// 首发直连 SSH SIT 批次没有上一可恢复镜像时，允许由 active 直接显式回滚并停止远端容器。
 		if update.Phase == "rolledback" {
-			if batch.Status == "active" && remote.Provider == "ssh" {
+			if batch.Status == "active" && remote.Joint() && remote.PreviousBatch != "" {
+				for j := range v.Batches {
+					prev := &v.Batches[j]
+					if prev.ID == remote.PreviousBatch && prev.Proj == batch.Proj && prev.Env == batch.Env && prev.Status == "superseded" && prev.Remote.Joint() && prev.Remote.DeployMode == remote.DeployMode {
+						prev.Status = "active"
+						for k := range prev.Units {
+							prev.Units[k].Status = "deployed"
+						}
+					}
+				}
+			}
+			if batch.Status == "active" && (remote.Provider == "ssh" || remote.Joint()) {
 				batch.Status = "rolledback"
 				for j := range batch.Units {
 					batch.Units[j].Status = "rolledback"
@@ -404,6 +443,19 @@ func (v *ReleasesView) applyRemoteRelease(update RemoteReleaseUpdate) {
 			for id, v := range src {
 				(*dst)[id] = v
 			}
+		}
+		merge(&remote.SnapshotRefs, update.SnapshotRefs)
+		if update.MigrationReceipt != nil {
+			remote.MigrationReceipt = update.MigrationReceipt
+		}
+		if update.HelmRevision > 0 {
+			remote.HelmRelease, remote.HelmRevision = update.HelmRelease, update.HelmRevision
+		}
+		if update.ComposeProject != "" {
+			remote.ComposeProject = update.ComposeProject
+		}
+		if update.RenderedManifestDigest != "" {
+			remote.RenderedManifestDigest = update.RenderedManifestDigest
 		}
 		merge(&remote.UnitURLs, update.UnitURLs)
 		merge(&remote.UnitImages, update.UnitImages)
@@ -459,7 +511,7 @@ func (v *ReleasesView) applyRemoteRelease(update RemoteReleaseUpdate) {
 					continue
 				}
 				for _, u := range prior.Units {
-					if !ids[u.ID] {
+					if !ids[u.ID] && !(remote.Joint() && remote.PreviousBatch == prior.ID) {
 						continue
 					}
 					prior.Status = "superseded"

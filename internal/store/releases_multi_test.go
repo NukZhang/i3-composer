@@ -134,3 +134,39 @@ func TestCheckpointMultiRemoteEverySplit(t *testing.T) {
 		assertCheckpointEqual(t, want, got)
 	}
 }
+
+func TestProjectReleasesJointEvidence(t *testing.T) {
+	var facts []Fact
+	add := func(kind string, p any) { facts = append(facts, releaseFact(t, kind, p)) }
+	for _, id := range []string{"first", "second"} {
+		remote := &RemoteRelease{DeployMode: "helm"}
+		if id == "second" {
+			remote.PreviousBatch = "first"
+		}
+		add(FactReleaseBatch, ReleaseBatch{ID: id, Proj: "p", Env: "SIT", Remote: remote, Status: "pending", Units: []ReleaseUnit{{ID: id}}})
+		u := RemoteReleaseUpdate{ID: id, Proj: "p"}
+		u.SnapshotRefs = map[string]string{id: "snap"}
+		add(FactReleaseSnapshotCreated, u)
+		u.SnapshotRefs = nil
+		u.MigrationReceipt = &ReleaseMigrationReceipt{Checked: []string{id}, RequiresSnapshotRestore: true}
+		add(FactReleaseMigrationChecked, u)
+		u.MigrationReceipt = nil
+		u.Phase = "deployed"
+		u.HelmRevision = 7
+		u.HelmRelease = "ginloop-p-sit"
+		add(FactReleaseRemote, u)
+	}
+	add(FactReleaseRemote, RemoteReleaseUpdate{ID: "second", Proj: "p", Phase: "rolledback"})
+	view, e := ProjectReleases(facts)
+	if e != nil {
+		t.Fatal(e)
+	}
+	again, e := ProjectReleases(facts)
+	if e != nil || !reflect.DeepEqual(view, again) {
+		t.Fatal("重放结果不一致")
+	}
+	r := view.Batches[0].Remote
+	if view.Batches[0].Status != "rolledback" || view.Batches[1].Status != "active" || r.HelmRevision != 7 || r.SnapshotRefs["second"] != "snap" || !r.MigrationReceipt.RequiresSnapshotRestore {
+		t.Fatal(view)
+	}
+}

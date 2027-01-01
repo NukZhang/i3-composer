@@ -1,0 +1,12 @@
+{{- if not .Values.migrationOnly }}
+{{- range .Values.units }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .daprAppId }}
+spec:
+  selector: {app: {{ .daprAppId | quote }}}
+  ports: [{port: {{ .port }}, targetPort: {{ .port }}}]
+{{- end }}
+{{- end }}
