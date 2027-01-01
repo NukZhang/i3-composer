@@ -264,10 +264,10 @@ func EvidenceGates(ev CommitEvidence) []Gate {
 	return []Gate{diff, commands, worktree, tests}
 }
 
-// acDecl 是一条 AT 正文里声明的验收标准。
+// acDecl 是一条 AT 正文里声明的验收标准（兼容 AC-xx 与 AT-xx 编号，#IL7LQF）。
 var (
-	acDeclRe = regexp.MustCompile(`(?m)^###\s*(AC-\d+)\s+(.+)$`)
-	acTestRe = regexp.MustCompile(`//\s*\w+：\s*(AC-\d+)`)
+	acDeclRe = regexp.MustCompile(`(?m)^###\s*((?:AC|AT)-\d+)\s+(.+)$`)
+	acTestRe = regexp.MustCompile(`//\s*\w+：\s*((?:AC|AT)-\d+)`)
 )
 
 // specGate 是第五闸「符合规格」（#95）。

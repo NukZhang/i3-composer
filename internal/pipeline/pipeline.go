@@ -521,8 +521,17 @@ func testDeliveryGo(ctx context.Context, runID string, files map[string]string, 
 	}
 	out.Pass, out.Total = len(out.Passed), len(out.Passed)+len(out.Failures)
 	out.Output = deliveryGoTestOutput(&log)
-	onlyHealthTest := out.Total == 1 && out.Pass == 1 && out.Passed[0] == codegen.ScaffoldHealthTest
-	if onlyHealthTest || codegen.IsScaffoldRuntime(files["main.go"]) {
+	hasBusinessTest := false
+	for _, name := range out.Passed {
+		if name != codegen.ScaffoldHealthTest {
+			hasBusinessTest = true
+			break
+		}
+	}
+	onlyHealthTest := !hasBusinessTest
+	// 纯脚手架或仅在 /healthz 做技术改动但无任何业务实现时，仍保持 TestScopeScaffold；
+	// 已具备真实业务路由/业务包且运行通过了非脚手架业务单测时，不再因残留 i3ScaffoldHealthScope 常量误标为脚手架（#IL7LQF）。
+	if onlyHealthTest || (codegen.IsScaffoldRuntime(files["main.go"]) && !codegen.HasBusinessImplementation(files)) {
 		out.Scope = domain.TestScopeScaffold
 	}
 	if ctx.Err() != nil {

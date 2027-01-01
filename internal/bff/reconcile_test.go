@@ -1,7 +1,10 @@
 package bff
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -100,4 +103,29 @@ func mustLoad(t *testing.T, st *store.Store) []store.Fact {
 		t.Fatal(err)
 	}
 	return facts
+}
+
+func TestReconcileIgnoresClientCanceledContextWarn(t *testing.T) {
+	ds := sidecarWithWorkflow(t, map[string]string{})
+	st := store.New(dapr.New(ds.URL), "fake")
+	b := NewServer(st, dapr.New(ds.URL), NewSessions([]byte("test-key")), "dapr")
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	v := &store.View{
+		PBC: "fee",
+		Items: map[string]*store.Item{
+			"US-01": {ID: "US-01", Run: "running"},
+		},
+	}
+	if b.reconcileRuns(ctx, "fee", v) {
+		t.Fatal("已取消上下文不应修改状态")
+	}
+	if strings.Contains(buf.String(), "对账 workflow 终态失败") {
+		t.Fatalf("客户端取消请求不应输出 WARN 噪音，实际日志：%s", buf.String())
+	}
 }

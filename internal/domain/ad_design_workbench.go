@@ -194,6 +194,8 @@ type ADDesignAT struct {
 type ADDesignActions struct {
 	// CanEdit：有写权限即可编辑。没有结构时同样可编辑（编辑按正文预填起稿）。
 	CanEdit bool `json:"canEdit"`
+	// CanConfirm：有写权限、存在未确认结构且确认闸无阻断，可整份确认结构化契约（#IL7LQF）。
+	CanConfirm bool `json:"canConfirm"`
 	// CanConfirmObjects：这份契约里有可被单独确认的对象（带稳定 ID 的对象）。
 	CanConfirmObjects bool `json:"canConfirmObjects"`
 	// CanRevokeConfirm：当前契约里有确认的事（整份确认或对象级确认）。
@@ -216,12 +218,21 @@ type ADDesignActions struct {
 func ADDesignActionsFor(view ADDesignWorkbenchView, writable bool) ADDesignActions {
 	a := ADDesignActions{Reason: map[string]string{}}
 	if !writable {
-		for _, k := range []string{"edit", "authorize", "transition", "revoke", "revokeConfirm", "confirmObjects"} {
+		for _, k := range []string{"edit", "confirm", "authorize", "transition", "revoke", "revokeConfirm", "confirmObjects"} {
 			a.Reason[k] = "当前会话没有确认 PO / AD 的权限"
 		}
 		return a
 	}
 	a.CanEdit = true
+	if view.Design == nil {
+		a.Reason["confirm"] = "当前没有可确认的结构化契约"
+	} else if view.Confirmed {
+		a.Reason["confirm"] = "这一版结构已确认，可直接授权或继续编辑"
+	} else if blocking := GateBlockingIssues(ADGateConfirm, view.Validation.Issues); len(blocking) > 0 {
+		a.Reason["confirm"] = fmt.Sprintf("确认闸有 %d 处阻断：%s", len(blocking), blocking[0].Text)
+	} else {
+		a.CanConfirm = true
+	}
 	a.CanConfirmObjects = adHasIdentifiedObjects(view.Design)
 	a.CanRevokeConfirm = view.Confirmed || adHasConfirmedObjects(view.Design)
 	if !view.Confirmed {

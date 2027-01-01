@@ -9,6 +9,10 @@ import EnvDataBoundaryNotice from '../components/EnvDataBoundaryNotice.vue';
 import BacklogImportModal from '../components/BacklogImportModal.vue';
 import BacklogItemEditModal from '../components/BacklogItemEditModal.vue';
 import BacklogItemDeleteModal from '../components/BacklogItemDeleteModal.vue';
+import BacklogInputs from '../components/BacklogInputs.vue';
+import BacklogGenerations from '../components/BacklogGenerations.vue';
+import BacklogEdits from '../components/BacklogEdits.vue';
+import BacklogCoverage from '../components/BacklogCoverage.vue';
 import BacklogStories from '../components/BacklogStories.vue';
 import BacklogTests from '../components/BacklogTests.vue';
 import BacklogRunPlan from '../components/BacklogRunPlan.vue';
@@ -54,6 +58,43 @@ const code = computed(() => (S.state?.pbc === S.pbcId && latest(versions.value, 
 const gates = computed(() => (S.state && S.state.gates) || { all: [] });
 const svc = computed(() => (S.state && S.state.svcVerify) || { pass: 0, total: 0, fails: [] });
 const reportState = computed(() => S.state?.pbc === S.pbcId ? S.state : null);
+const testApp = computed(() => reportState.value?.testApp || null);
+const previewStarting = ref(false);
+const previewStopping = ref(false);
+const previewError = ref('');
+const canOperatePreview = computed(() => (S.acts || []).some((a) => a === 'build' || a === 'acceptAT' || a === 'backlog'));
+
+async function startGenericPreview() {
+  if (!testApp.value?.startUrl || previewStarting.value) return;
+  previewStarting.value = true;
+  previewError.value = '';
+  try {
+    await api.startPBCTest(testApp.value.startUrl);
+    toast('测试预览实例已启动', 'ok');
+    await refresh();
+  } catch (e) {
+    previewError.value = e?.message || '启动预览实例失败';
+    toast(previewError.value, 'err');
+  } finally {
+    previewStarting.value = false;
+  }
+}
+
+async function stopGenericPreview() {
+  if (!testApp.value?.stopUrl || previewStopping.value) return;
+  previewStopping.value = true;
+  previewError.value = '';
+  try {
+    await api.stopPBCTest(testApp.value.stopUrl);
+    toast('测试预览实例已停止', 'ok');
+    await refresh();
+  } catch (e) {
+    previewError.value = e?.message || '停止预览实例失败';
+    toast(previewError.value, 'err');
+  } finally {
+    previewStopping.value = false;
+  }
+}
 const test = computed(() => reportState.value?.test || null);
 const builds = computed(() => reportState.value?.builds || {});
 const head = computed(() => reportState.value?.commits?.[0] || null);
@@ -381,6 +422,7 @@ const docReadiness = computed(() => {
     { key: 'ad', label: 'AD 架构', version: latestV('ad'), ready: !!latestV('ad'), view: 'plan', art: 'ad' },
     { key: 'prd', label: 'PRD', version: latestV('prd'), ready: !!latestV('prd'), view: 'plan', art: 'prd' },
     { key: 'at', label: 'AT 验收', version: latestV('at'), ready: !!latestV('at'), view: 'plan', art: 'at' },
+    { key: 'proto', label: '原型', version: latestV('proto'), ready: !!latestV('proto'), view: 'proto' },
     { key: 'backlog', label: 'Backlog', version: latestV('backlog'), ready: !!latestV('backlog'), view: 'build' },
   ];
 });
@@ -428,8 +470,8 @@ function storyReadiness(s) {
   return { text: '可开干', tone: 't-ok', title: '准入条件已满足，点查看即可发起执行或 AI Spec Kit 推演' };
 }
 function openDocTarget(doc) {
-  if (doc.view === 'brd') {
-    S.view = 'brd';
+  if (doc.view === 'brd' || doc.view === 'proto') {
+    S.view = doc.view;
     return;
   }
   if (doc.view === 'plan') {
@@ -1280,12 +1322,34 @@ const acMap = computed(() => {
       </div>
     </div>
 
+    <!-- 前置输入锁定与 AI Backlog 智能生成引擎（#IL7LQF）：打通 5 类输入锁定 → Dapr Workflow 智能生成 → 覆盖率 → 草稿编辑确认与物化 -->
+    <BacklogInputs
+      v-if="S.projId && S.pbcId"
+      :key="S.projId + ':' + S.pbcId + ':inputs'"
+      :project-id="S.projId"
+      :unit-id="S.pbcId"
+    >
+      <template #default="{ snapshot, snapshots }">
+        <BacklogGenerations
+          :key="S.projId + ':' + S.pbcId + ':generations'"
+          :project-id="S.projId"
+          :unit-id="S.pbcId"
+          :snapshot="snapshot"
+          :snapshots="snapshots"
+        />
+      </template>
+    </BacklogInputs>
+
     <!-- 清单（Gitee #IL2RJ9）：每次生成一行，点一行进入该版明细 -->
     <div class="card" data-testid="backlog-list" aria-label="Backlog 清单">
       <div class="ch">
         <span v-html="icon('list')" /><h3>Backlog 清单</h3>
         <span class="spacer" />
-        <span class="small muted">{{ bkRows.length }} 版 · {{ bkCurrentText }}</span>
+        <span class="small muted">
+          <template v-if="bkRows.length">{{ bkRows.length }} 版 · {{ bkCurrentText }}</template>
+          <template v-else-if="bkCur">已手动导入 Backlog {{ bkCur.v }}（{{ items.length }} 条工作项） · 暂无 AI 生成版本</template>
+          <template v-else>0 版 · {{ bkCurrentText }}</template>
+        </span>
         <label class="small row" style="gap: 4px; margin-left: 8px">
           <input v-model="bkOnlyCurrent" type="checkbox" data-testid="backlog-only-current" />
           只看当前
@@ -1300,10 +1364,17 @@ const acMap = computed(() => {
       </div>
       <p v-if="bkListError" class="small t-err" role="alert">{{ bkListError }}</p>
       <p v-else-if="!bkList" class="small muted" role="status">正在读取 Backlog 清单…</p>
+      <div v-else-if="!bkRows.length && bkCur" class="bk-imported-summary" data-testid="backlog-imported-only" role="status">
+        <div class="row wrap" style="gap: 8px; align-items: center">
+          <span class="tag t-ok" style="font-size: 9.5px">已导入 {{ bkCur.v }}</span>
+          <strong class="small">{{ bkCur.file || 'backlog.md' }}</strong>
+          <span class="small muted">已投影 {{ items.length }} 条工作项（见下方「工作项」与「Backlog 文档」）；尚未触发 AI 生成版本，可在上方锁定输入快照并生成草稿。</span>
+        </div>
+      </div>
       <div v-else-if="!bkRows.length" class="bk-empty-drop"
         @dragover.prevent="dropActive = true" @dragleave="dropActive = false" @drop="onBacklogDrop" @click="openBacklogImport()">
-        <div class="bk-empty-title">还没有生成过 Backlog 版本</div>
-        <div class="small muted">先锁定输入快照并生成草稿，或直接导入本地 backlog.md；生成之后这里会一行一版列出来。</div>
+        <div class="bk-empty-title">还没有生成过 AI Backlog 版本</div>
+        <div class="small muted">可在上方「Backlog 前置检查」锁定 5 类输入快照并点击「生成 Backlog 草稿」，或直接导入本地 backlog.md。</div>
       </div>
       <div v-else class="bk-table-scroll">
         <table class="tb backlog-list-tb" aria-label="Backlog 版本清单">
@@ -1406,6 +1477,11 @@ const acMap = computed(() => {
             {{ bkDraft.stories?.length || 0 }} Story · {{ bkDraft.tasks?.length || 0 }} Task · {{ bkDraft.tests?.length || 0 }} 用例
             · {{ bkDetail.confirmedCurrent ? '已确认当前草稿' : (bkDetail.confirmed ? '确认后又有修订' : '未确认') }}
           </p>
+          <BacklogCoverage :key="bkDetail.id + ':detail-coverage'"
+            :project-id="S.projId" :unit-id="S.pbcId" :generation-id="bkDetail.id" />
+          <BacklogEdits v-if="bkDetail.id === bkRows[0]?.id || bkDetail.current" :key="bkDetail.id + ':detail-edits'"
+            :project-id="S.projId" :unit-id="S.pbcId" :generation-id="bkDetail.id" :draft="bkDraft"
+            :input-freshness="bkDetail.current ? 'current' : 'historical'" />
           <BacklogStories v-if="bkDraft.stories?.length" :key="bkDetail.id + ':stories'"
             :project-id="S.projId" :unit-id="S.pbcId" :generation-id="bkDetail.id"
             :snapshot-seq="bkDetail.snapshotSeq" :draft="bkDraft" />
@@ -1742,7 +1818,64 @@ const acMap = computed(() => {
       </div>
     </div>
     <MaterialRuntime v-if="material" />
-    <div v-else class="card empty">通用示例未配置可操作的业务预览。</div>
+    <div v-else class="card pbc-preview-card" data-testid="pbc-preview-card">
+      <div class="ch">
+        <span v-html="icon('cloud')" /><h3>业务预览实例（test）</h3>
+        <span class="spacer" />
+        <span
+          class="tag"
+          :class="!reportState ? 't-gray' : testApp?.url ? 't-ok' : testApp?.startUrl ? 't-info' : 't-warn'"
+          data-testid="pbc-preview-status"
+        >
+          <template v-if="!reportState">加载中</template>
+          <template v-else-if="testApp?.url">运行中</template>
+          <template v-else-if="testApp?.startUrl">待启动</template>
+          <template v-else>暂不可启动</template>
+        </span>
+      </div>
+      <p v-if="!reportState" class="small muted" role="status">正在读取当前单元预览运行状态…</p>
+      <template v-else>
+        <div class="row wrap" style="gap: 8px; align-items: center; margin-bottom: 8px">
+          <a
+            v-if="testApp?.url"
+            class="btn small primary"
+            :href="testApp.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="pbc-preview-open"
+          >打开预览页面 ↗</a>
+          <button
+            v-if="testApp?.startUrl && !testApp?.url"
+            type="button"
+            class="btn small primary"
+            :disabled="previewStarting || !canOperatePreview"
+            :title="canOperatePreview ? '启动本单元最新构建的本地测试预览实例' : '当前角色无启动预览权限'"
+            data-testid="pbc-preview-start"
+            @click="startGenericPreview"
+          >{{ previewStarting ? '正在启动预览…' : '启动预览' }}</button>
+          <button
+            v-if="testApp?.stopUrl"
+            type="button"
+            class="btn small danger"
+            :disabled="previewStopping || !canOperatePreview"
+            data-testid="pbc-preview-stop"
+            @click="stopGenericPreview"
+          >{{ previewStopping ? '正在停止…' : '停止预览' }}</button>
+          <button type="button" class="btn small" @click="refresh()">刷新状态</button>
+          <button type="button" class="btn small" @click="S.view = 'verify'">去验证页</button>
+        </div>
+        <p v-if="previewError" class="small t-err" role="alert" data-testid="pbc-preview-error">{{ previewError }}</p>
+        <dl v-if="testApp?.commit || testApp?.origin || testApp?.startedAt" class="pbc-preview-meta small">
+          <template v-if="testApp?.commit"><dt>待验提交</dt><dd class="mono">{{ testApp.commit }}</dd></template>
+          <template v-if="testApp?.digest"><dt>制品摘要</dt><dd class="mono">{{ testApp.digest }}</dd></template>
+          <template v-if="testApp?.origin"><dt>隔离预览域</dt><dd class="mono">{{ testApp.origin }}</dd></template>
+          <template v-if="testApp?.startedAt"><dt>启动时间</dt><dd class="mono">{{ testApp.startedAt }}</dd></template>
+        </dl>
+        <p v-if="testApp?.reason && !testApp?.url" class="small muted" data-testid="pbc-preview-reason">
+          {{ testApp.reason }}
+        </p>
+      </template>
+    </div>
   </template>
 
   <!-- 源码与流水线（Code-First 布局 #IL1R18：顶部 1 行工具栏 → 首屏直达源码 IDE → 辅助信息折叠收在下方） -->
@@ -2039,4 +2172,9 @@ const acMap = computed(() => {
 .diff-l.add .sign { color:var(--ok-tx); }
 .diff-l.del { background: color-mix(in srgb, var(--err) 10%, transparent); }
 .diff-l.del .sign { color:var(--err-2); }
+.bk-imported-summary { padding: 10px 12px; border: 1px solid var(--line-e); border-radius: 6px; background: var(--bg-inset); }
+.pbc-preview-card { display: flex; flex-direction: column; gap: 4px; }
+.pbc-preview-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 4px 0; }
+.pbc-preview-meta dt { color: var(--tx-11); }
+.pbc-preview-meta dd { margin: 0; overflow-wrap: anywhere; }
 </style>

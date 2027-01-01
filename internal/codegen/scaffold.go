@@ -17,9 +17,77 @@ const scaffoldHealthScope = "i3ScaffoldHealthScope"
 var scaffoldDeclaration = regexp.MustCompile(`(?m)^[ \t]*const[ \t]+` + scaffoldHealthScope +
 	`[ \t]*=[ \t]*"scaffold"[ \t]*(?://[^\n]*)?\r?$`)
 
+var (
+	httpRouteDeclRe  = regexp.MustCompile(`Handle(?:Func)?\(\s*"([^"]+)"`)
+	goTestFuncDeclRe = regexp.MustCompile(`(?m)^func\s+(Test\w+)\s*\(`)
+)
+
 // IsScaffoldRuntime 读取由生成服务声明的脚手架范围。健康检查的小改动不应改变业务结论。
 func IsScaffoldRuntime(main string) bool {
 	return scaffoldDeclaration.MatchString(main)
+}
+
+// HasBusinessImplementation 判定 Go 工程是否已超出纯健康检查脚手架范围（#IL7LQF）：
+// 存在除 main.go 之外的非测试 .go 业务源码文件，或 main.go 注册了除 /healthz 之外的 HTTP 路由。
+// 仅在 /healthz 响应加字段而不引入业务文件与业务路由时仍返回 false，保证脚手架守卫不被绕过。
+func HasBusinessImplementation(files map[string]string) bool {
+	for path := range files {
+		clean := strings.TrimPrefix(strings.TrimSpace(path), "./")
+		if strings.HasSuffix(clean, ".go") && !strings.HasSuffix(clean, "_test.go") && clean != "main.go" {
+			return true
+		}
+	}
+	mainSrc := files["main.go"]
+	for _, m := range httpRouteDeclRe.FindAllStringSubmatch(mainSrc, -1) {
+		route := strings.TrimSpace(m[1])
+		if route != "" && route != "/healthz" {
+			return true
+		}
+	}
+	return false
+}
+
+// HasBusinessGoTest 判定源码树中是否存在除 TestScaffoldHealthz 之外的 Go 单元测试函数。
+func HasBusinessGoTest(files map[string]string) bool {
+	for path, body := range files {
+		if !strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		for _, m := range goTestFuncDeclRe.FindAllStringSubmatch(body, -1) {
+			if m[1] != ScaffoldHealthTest {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// PromoteScaffoldRuntimeToBusiness 当 AI 整改已在 Go 工程中补齐真实业务实现与业务单测，
+// 但保留了脚手架默认常量 i3ScaffoldHealthScope = "scaffold" 时，将其提升为 "business"
+// 并同步更新对应健康检查测试断言，避免真实业务构建仍被标为脚手架（#IL7LQF）。
+func PromoteScaffoldRuntimeToBusiness(files map[string]string) bool {
+	if len(files) == 0 || !IsScaffoldRuntime(files["main.go"]) {
+		return false
+	}
+	if !HasBusinessImplementation(files) || !HasBusinessGoTest(files) {
+		return false
+	}
+	updatedMain := scaffoldDeclaration.ReplaceAllString(files["main.go"], `const `+scaffoldHealthScope+` = "business"`)
+	if updatedMain == files["main.go"] {
+		return false
+	}
+	files["main.go"] = updatedMain
+	for path, body := range files {
+		if !strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		if strings.Contains(body, ScaffoldHealthTest) {
+			next := strings.ReplaceAll(body, `body["scope"] != "scaffold"`, `body["scope"] != "business"`)
+			next = strings.ReplaceAll(next, `body["scope"] == "scaffold"`, `body["scope"] == "business"`)
+			files[path] = next
+		}
+	}
+	return true
 }
 
 func (s Spec) scaffoldCriteria() (criteria []Acceptance, unparsed []string) {

@@ -578,3 +578,80 @@ func TestPBCRuntimeFixture(t *testing.T) {
 	})
 	t.Fatal(http.Serve(listener, mux))
 }
+
+func TestStopPBCTestRuntime(t *testing.T) {
+	h := newHarness(t)
+	b := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr")
+	pipe, err := pipeline.New(h.st, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Pipe = pipe
+	t.Cleanup(pipe.StopAll)
+	handler := b.Handler()
+	registerUnit(t, h.st, "catalog")
+	const commit = "1.0.1"
+	const digest = "sha256:catalog-binary"
+	for _, ev := range []struct {
+		typ string
+		pl  any
+	}{
+		{store.FactCommitCreated, store.CommitCreated{Commit: domain.Commit{No: commit}, Checks: []domain.Check{{ID: "AT-01", ST: "todo"}}}},
+		{store.FactTestRun, store.TestResult{Commit: commit, Pass: 2, Total: 2}},
+		{store.FactBuildSucceeded, map[string]any{"commit": commit, "digest": digest, "binary": true}},
+	} {
+		if _, err := h.st.Append(t.Context(), "catalog", ev.typ, "test", ev.pl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestPBCRuntimeFixture$")
+	cmd.Env = append(os.Environ(), "I3_RUNTIME_FIXTURE=1", "I3_RUNTIME_FIXTURE_ROOT=true")
+	inst, err := pipe.Dep.DeployCommand(t.Context(), "catalog", "test", commit, digest, cmd, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), "catalog", store.FactDeploySucceeded, "test", map[string]any{
+		"commit": commit, "url": inst.URL, "runtimeId": inst.RuntimeID, "env": "test", "status": "success",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	readApp := func() map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8188/api/state?pbc=catalog", nil)
+		handler.ServeHTTP(rec, req)
+		var out map[string]any
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("state %d: %s", rec.Code, rec.Body.String())
+		}
+		return out["testApp"].(map[string]any)
+	}
+	before := readApp()
+	stopURL, _ := before["stopUrl"].(string)
+	if stopURL == "" || before["url"] == nil {
+		t.Fatalf("运行中测试实例应返回 url 与 stopUrl，实际：%v", before)
+	}
+
+	// 未签名请求停止必须被拒
+	anonRec := httptest.NewRecorder()
+	handler.ServeHTTP(anonRec, httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8188"+stopURL, nil))
+	if anonRec.Code != http.StatusForbidden {
+		t.Fatalf("未签名停止应返回 403，实际 %d", anonRec.Code)
+	}
+
+	// 已签名停止成功，状态回落为待启动（startUrl 非空、url 为空）
+	signed := httptest.NewRecorder()
+	b.Sess.Issue(signed, RoleDA)
+	stopReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8188"+stopURL, nil)
+	stopReq.AddCookie(signed.Result().Cookies()[0])
+	stopRec := httptest.NewRecorder()
+	handler.ServeHTTP(stopRec, stopReq)
+	if stopRec.Code != http.StatusOK {
+		t.Fatalf("停止测试实例失败 %d: %s", stopRec.Code, stopRec.Body.String())
+	}
+	after := readApp()
+	if after["url"] != nil || after["startUrl"] == nil {
+		t.Fatalf("停止后应返回待启动 startUrl 且不再返回 url，实际：%v", after)
+	}
+}

@@ -471,6 +471,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("PUT /api/projects/{id}/units/{unit}/blueprint", s.wrap(s.updateBlueprintUnitMeta))
 	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/health", s.wrap(s.releaseUnitHealth))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/test/start", s.wrap(s.startPBCTest))
+	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/test/stop", s.wrap(s.stopPBCTest))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/test/open", s.wrap(s.openPBCTest))
 	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/open", s.wrap(s.openPBCRelease))
 	m.HandleFunc("POST /api/projects/{id}/orch/preflight", s.wrap(s.releasePreflight))
