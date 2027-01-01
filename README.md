@@ -278,12 +278,10 @@ docs/                     术语表、ADR、白皮书、执行说明、前端接
 | 文档 | 内容 |
 |---|---|
 | [i3-pbc V5 代码模板 Skill 套件研发使用手册](docs/I3_PBC_V5_GUIDE.md) | 覆盖 `.agents/skills/i3-pbc*` 8 个 Skill 目录结构、生成工程完整结构、从零建项、多 Story 增量开发、ArchUnit 守卫与跨层验收 |
-| [PBC V4 新建项目操作手册](docs/pbc-v4/README.md) | V4 历史版本入口：技能安装、生成工程、Spec Kit 增量开发、联调与验收（新项目推荐阅读上方 V5 研发手册） |
 | [术语表](docs/glossary.md) | Ginloop（原锦程）、智能应用工厂、交付单元、Agent、蓝图（Blueprint）、Backlog、Verify 等词的口径与代码对应物 |
 | [ADR-0001 产品命名](docs/adr/0001-product-name-jincheng.md) | 历史命名决策记录、对标 ServiceNow 的边界、代码标识为什么保持不变 |
 | [白皮书](docs/whitepaper.md) | 为什么做、怎么建模、架构、边界与路线图 |
 | [执行链说明](docs/EXECUTION.md) | 哪些是真的、哪些没接、怎么核对 |
-| [前端接线](docs/SPEC-frontend-wiring.md) / [FRONTEND](docs/FRONTEND.md) | 前后端契约与排障 |
 | [SuperAgent 会话试点](docs/AGENT-SESSIONS.md) | 受信网关、单项目授权与本机隔离验证 |
 | [MCP 接入](docs/MCP.md) | WorkBuddy 在客户机上出站连到 Ginloop：协议、14 个工具、令牌鉴权与幂等 |
 | [WorkBuddy 快速开始指南](docs/WORKBUDDY_QUICKSTART.md) | 3 分钟完成 WorkBuddy × Ginloop 接入配置与 5 个官方 Skill 实战例子 |

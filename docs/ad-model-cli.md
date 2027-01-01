@@ -36,7 +36,7 @@ claude -p --output-format json --no-session-persistence \
 - 先看启动日志的「平台员工模型后端」行，确认 `backend=cli` 与实际模型名。
 - 确认本机 `claude` 可执行且已认证；`I3_AGENT_CLI` 显式配置但路径错误会在启动时直接失败。
 - 模型调用失败时，运行记录 / 阶段失败诊断里会带 stderr 尾部；需要完整复现时可用同一组参数手动执行上面的命令。
-- 主流程验证可用 `python3`/`curl` 调 `POST /api/projects/{id}/design/runs` 并轮询运行记录；详见 [selftest-model-cli 自测报告](selftest-model-cli/自测报告.md)。
+- 主流程验证可用 `python3`/`curl` 调 `POST /api/projects/{id}/design/runs` 并轮询运行记录；详见 [selftest-model-cli 自测报告](selftest-model-cli/自测报告.md)（历史截图与原始 JSON 抓包已从 Git 仓库瘦身清理，保留文字报告结论）。
 
 ## 当前不支持
 

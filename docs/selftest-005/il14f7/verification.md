@@ -1,3 +1,5 @@
+> **归档瘦身说明**：本目录中的历史二进制截图、原始日志与 JSON 抓包已从 Git 仓库瘦身清理，仅保留文字验收结论（原文件路径已改为纯代码文本标注；`docs/selftest-v32/` 中由 README 与 Skill 引用的核心素材完整保留）。
+
 # IL14F7 工作项共享编号验证
 
 Issue 同步、手工建单和验收修复按 `LEDGER_PREFIX` 共用一本编号账。编号通过单账本的 `AppendOp` 与游标条件分配，单元账本随后追加工作项。编号起点包括已登记、已作废和当前目标单元的旧编号。历史事实照常重放，已编号的工作项不用改号。
@@ -10,7 +12,7 @@ go test -race ./internal/bff -run '^(TestIL14F7IssueSyncIDs|TestIssueSync.*|Test
 
 25 轮通过。用例覆盖双 BFF 同一来源并发、跨单元并发、手工建单与验收修复竞争、仓库换绑后两仓库的同号 Issue、来源读失败，以及预留编号后单元写入失败再重试。手工与修复保持 `US-99` 上限，同步可继续使用 `US-100`。现存作废单元的编号仍参与分配。
 
-用两个 Dapr 1.19.0 sidecar 连接同一个隔离 Redis，分别接两份真实 BFF Handler 和 Store。五轮均用独立账本前缀，每轮并发发起 18 个请求，核对到 16 条唯一 `item.created`。每轮四个 Issue 同步请求中，两次创建，两次返回既有编号。 [最后一轮回执与事实](multi-bff.json)
+用两个 Dapr 1.19.0 sidecar 连接同一个隔离 Redis，分别接两份真实 BFF Handler 和 Store。五轮均用独立账本前缀，每轮并发发起 18 个请求，核对到 16 条唯一 `item.created`。每轮四个 Issue 同步请求中，两次创建，两次返回既有编号。 最后一轮回执与事实（`multi-bff.json`）
 
 ## 读写兼容与升级
 
@@ -32,4 +34,4 @@ go test -race ./internal/bff -run '^(TestIL14F7IssueSyncIDs|TestIssueSync.*|Test
 | `acceptance_full.cjs` | 22/22 |
 | `acceptance_v26.cjs` | 80/80 |
 
-仓库专项验证了页面上的同步回执与账本中的 Issue 创建、关闭和重试记录。 [仓库需求池截图](repo-sync.png) · [同轮回执与事实](repo-sync.json)
+仓库专项验证了页面上的同步回执与账本中的 Issue 创建、关闭和重试记录。 仓库需求池截图（`repo-sync.png`） · 同轮回执与事实（`repo-sync.json`）

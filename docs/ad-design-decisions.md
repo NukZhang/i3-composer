@@ -82,7 +82,7 @@ examples/gincode-profile.json 最小 GinCode 范围摘要示例
 （`docs/ad-design-model-v2.schema.json` 的 `decisions` 与 `decisionOption` 定义）。
 `adDesignSchemaVersion` 不变（仍是 2）：旧契约没有这一块，重放字节不变。
 
-一条决策的字段见 [references/decisions.md](../../.agents/skills/pbc-ddd-architect/references/decisions.md)。
+一条决策的字段见 [references/decisions.md](../.agents/skills/pbc-ddd-architect/references/decisions.md)。
 要点：
 
 - `id`：`ADR-001`，序号按块内顺序（`ADPrefixDecision = "ADR"`，已纳入 `AssignADStableIDs`）；
@@ -183,7 +183,7 @@ examples/gincode-profile.json 最小 GinCode 范围摘要示例
 
 ### 页面
 
-`web/src/components/ADDesignPanel.vue` 新增页内 tab「决策记录」（第 8 个，不加菜单）：
+原 `web/src/components/ADDesignPanel.vue`（已作为 0 源码引用旧组件清理，现役界面已由 `PBCADPanel.vue` 等新 AD 工作台组件取代；后端接口与 `web/src/adDesign.js` 纯函数保留）曾提供页内 tab「决策记录」（第 8 个，不加菜单）：
 
 - 四类覆盖：已记录 / 有缺口 / 判不了三态，缺口列对象、判不了写原因；
 - 设计变化 → AT 复核：变化的决策、受影响对象、需复核的场景；

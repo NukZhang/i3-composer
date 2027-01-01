@@ -1,3 +1,5 @@
+> **归档瘦身说明**：本目录中的历史二进制截图、原始日志与 JSON 抓包已从 Git 仓库瘦身清理，仅保留文字验收结论（原文件路径已改为纯代码文本标注；`docs/selftest-v32/` 中由 README 与 Skill 引用的核心素材完整保留）。
+
 # IL1O5P Gitee 只读接入技术复审自测
 
 本页保留上一轮证据。当前修订见 [凭据修订与浏览器验收](rotation-and-binding.md)。本轮历史基线为 Gitee main `ed5c03f0fe039e191f8124b3fd3ad640716f1af1`，包含 !74。归档前受测 Git 树为 `62d388fd4851549b7c4a25c125217d5559103147`。
@@ -19,7 +21,7 @@
 | SIT | 开启严格测试发布 | 0 | 0 |
 | UAT | 开启严格测试发布 | 0 | 0 |
 
-四个场景均保留夹具的 `tag.created`。截图与事实来自同次专项，项目、提交和 digest 均为合成值。[生产发布被拦截](gitee-production-blocked.png) · [接口回执和事实摘录](release-gate-facts.json)
+四个场景均保留夹具的 `tag.created`。截图与事实来自同次专项，项目、提交和 digest 均为合成值。生产发布被拦截（`gitee-production-blocked.png`） · 接口回执和事实摘录（`release-gate-facts.json`）
 
 ## 工程验证与浏览器回归
 

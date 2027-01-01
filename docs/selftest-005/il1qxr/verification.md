@@ -1,3 +1,5 @@
+> **归档瘦身说明**：本目录中的历史二进制截图、原始日志与 JSON 抓包已从 Git 仓库瘦身清理，仅保留文字验收结论（原文件路径已改为纯代码文本标注；`docs/selftest-v32/` 中由 README 与 Skill 引用的核心素材完整保留）。
+
 # IL1QXR Gitee 手动交付评审验收
 
 启动时核对 Gitee `main` 为 `a927da77d4630f678e8ca874c0f80060b270f36e`，!83 已合并，合并树与验收提交树均为 `80cc323f6f257ff22ce95350472b02c661a835fd`。初版在 !84 的 `f44c86d` 上验收。专用仓库真实验收基于 !85 的 `2691dcff0ab768793de6c7379f82d18419356c3e`。最终本地复验基于包含 !86、!87 和 !88 的 `420932b6d1ced6188a9fb867093241a89a505cb4`，主干树为 `8a75e4f411b94a9be3a133ff517e5d7e87ec39f4`。重放后的被测提交 `d8041602ad9ae9e6a4acc08ea89b9f6cf6902050` 与真实验收后的 `5c05991` 补丁一致。 [工单](https://gitee.com/tombegin/i3-composer/issues/IL1QXR) [前置 PR](https://gitee.com/tombegin/i3-composer/pulls/83) [!88](https://gitee.com/tombegin/i3-composer/pulls/88)
@@ -17,11 +19,11 @@
 | 状态和门禁 | 开放、关闭、重新开放、合并和未知状态按实际详情投影。开放且缺 `mergeable` 时显示「可合并性判不了」。生产评审门禁对照活动项目最新有效回执、PR 合并详情和固定 SHA 下的交付文件。产生新回执时旧 PR 返回 Unknown，归档项目的合并 PR 也无法放行。合并后清理源分支仍可用相符的固定 SHA 作证。 |
 | 投影兼容 | Gitee 状态事实按项目、仓库 ID、tag 和 PR 编号归并。旧 GitLab 评审与 Gitee PR 编号相同的情况下，两条记录分别重放。 |
 
-[接口及发布门禁事实](gitee-review-facts.json) · [浏览器同轮事实](browser-facts.json) · [PR 开放截图](gitee-pr-open.png) · [源提交变化截图](gitee-pr-source-changed.png)
+接口及发布门禁事实（`gitee-review-facts.json`） · 浏览器同轮事实（`browser-facts.json`） · PR 开放截图（`gitee-pr-open.png`） · 源提交变化截图（`gitee-pr-source-changed.png`）
 
 !88 基线上的候选通过 `go vet ./...`、`go test ./... -count=1`、`npm --prefix web ci` 和 `npm --prefix web run build`。BFF、SCM、凭据、账本和 Workflow 专项竞态检查通过，使用 `I3_GITEE_REVIEW_EVIDENCE`、`NODE_PATH` 和 `CHROMIUM_PATH` 保存本轮浏览器证据。定向回归包括 !86 新增的仓库工程文件只读入口、GitLab 默认托管和同步、GitLab 发起失败后的回查与失败记录、AutoPR 交付分支、签名 Gitee 提交回执，以及原发布门禁。
 
-单键领取转换另外通过隔离的 Dapr 1.19.0 与 Redis 验证。初始领取、由原所有者标记拒绝和新所有者重新领取均返回 204。旧 ETag 返回 500 事务冲突，状态保留新所有者。 [Dapr CAS 回执](dapr-cas.json)
+单键领取转换另外通过隔离的 Dapr 1.19.0 与 Redis 验证。初始领取、由原所有者标记拒绝和新所有者重新领取均返回 204。旧 ETag 返回 500 事务冲突，状态保留新所有者。 Dapr CAS 回执（`dapr-cas.json`）
 
 ## !84 共用路径
 
@@ -51,7 +53,7 @@
 | full | 22/22 | 22/22 |
 | v26 | 80/80 | 80/80 |
 
-两边五套均以 0 退出，行为闸通过。最终提交在被测代码上更新本轮验收证据。净差异包括 Gitee 交付评审的授权、创建、回读、事实投影、发布门禁、工作台入口及专项验收。构建目录树、全局样式、GitLab 工程文件路由和通用五套脚本均取自这版主干。 [五套退出码、断言与被测树](browser-gate.json)
+两边五套均以 0 退出，行为闸通过。最终提交在被测代码上更新本轮验收证据。净差异包括 Gitee 交付评审的授权、创建、回读、事实投影、发布门禁、工作台入口及专项验收。构建目录树、全局样式、GitLab 工程文件路由和通用五套脚本均取自这版主干。 五套退出码、断言与被测树（`browser-gate.json`）
 
 ## 真实 Gitee 验收范围
 
@@ -59,8 +61,8 @@
 
 获授权的验收仓库为 `tombegin/i3-composer-gitee-acceptance`（ID `52063615`）。本地独立应用 `18259`、Dapr `18260/18261` 使用单独 Redis，两轮各有独立账本和专用源、目标分支。
 
-旧令牌验收中，签名入口实际提交并回读 `76f9faf4f003d8fb6dcd72ffd2484fb2ec66ff92`，准备状态返回 200 `ready`。唯一的创建 POST 被平台明确拒绝，BFF 返回 403，Dapr 标记为已拒绝，评审事实为零。 [真实拒绝现场与清理证据](gitee-real-denied.json)
+旧令牌验收中，签名入口实际提交并回读 `76f9faf4f003d8fb6dcd72ffd2484fb2ec66ff92`，准备状态返回 200 `ready`。唯一的创建 POST 被平台明确拒绝，BFF 返回 403，Dapr 标记为已拒绝，评审事实为零。 真实拒绝现场与清理证据（`gitee-real-denied.json`）
 
-具 PR 权限的专用短期令牌验收使用 !85 上的修订应用。签名入口提交并回读 `7d52e13a30c58834c8d3bbaa291133d1abae5311` 后，创建请求返回 201，Gitee 详情显示 !1 开放、源 SHA 相符、`close_related_issue=0`。重复请求返回同一个 !1。实际关闭后，签名 GET 返回 200 和 `closed`。源分支产生了更晚的合规回执 `e1ebdbbcd7c37a46b0e154ac215fa8a9132a10b1`，旧 tag 的 GET 返回 `unknown`，POST 返回 409。账本保留一条登记、一条关闭回读，以及原 tag。 [验收 PR !1](https://gitee.com/tombegin/i3-composer-gitee-acceptance/pulls/1) [真实创建、复用、关闭与冲突证据](gitee-real-positive.json)
+具 PR 权限的专用短期令牌验收使用 !85 上的修订应用。签名入口提交并回读 `7d52e13a30c58834c8d3bbaa291133d1abae5311` 后，创建请求返回 201，Gitee 详情显示 !1 开放、源 SHA 相符、`close_related_issue=0`。重复请求返回同一个 !1。实际关闭后，签名 GET 返回 200 和 `closed`。源分支产生了更晚的合规回执 `e1ebdbbcd7c37a46b0e154ac215fa8a9132a10b1`，旧 tag 的 GET 返回 `unknown`，POST 返回 409。账本保留一条登记、一条关闭回读，以及原 tag。 [验收 PR !1](https://gitee.com/tombegin/i3-composer-gitee-acceptance/pulls/1) 真实创建、复用、关闭与冲突证据（`gitee-real-positive.json`）
 
 两轮验收结束后，各自的两个临时引用已按精确旧头删除，默认分支 `master` 一直为 `45071498b019885a01f0bec32f8bd423f6b5d62c`，开放 PR 均为零。正向的 !1 已关闭。合并证据由本地夹具及已有公开 PR 的只读核对覆盖。
