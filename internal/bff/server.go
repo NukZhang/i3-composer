@@ -87,6 +87,8 @@ type Server struct {
 	strictTestReleases    bool
 	gitLabSIT             *gitLabSITTarget
 	giteeWrite            *giteeWriteTarget
+	webhookDispatcher     func(context.Context, store.GitWebhookConfig, scm.WebhookEvent) webhookDispatchResult
+	webhookSlots          chan struct{}
 	defaultGitLab         *scm.DefaultGitLab
 	sshTargets            map[string]*sshSITTarget
 	unitRegistryMu        sync.Mutex
@@ -123,7 +125,7 @@ type Server struct {
 }
 
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {
-	return &Server{Log: log, Dapr: d, Sess: sess, Comp: comp,
+	return &Server{webhookSlots: make(chan struct{}, 64), Log: log, Dapr: d, Sess: sess, Comp: comp,
 		Exec: &agentexec.Exec{}, agentInvokeDigest: agentInvokeVerifier(os.Getenv("I3_AGENT_INVOKE_TOKEN_SHA256")),
 		strictTestReleases: os.Getenv("I3_RELEASE_TEST_REQUIRE_GIT_REVIEW") == "1",
 		subs:               map[chan string]struct{}{}, activeWorkers: map[string]bool{},
@@ -271,6 +273,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/integrations/git-credentials", s.wrap(s.saveGitCredential))
 	m.HandleFunc("DELETE /api/integrations/git-credentials/{id}", s.wrap(s.revokeGitCredential))
 	m.HandleFunc("POST /api/integrations/git-credentials/{id}/test", s.wrap(s.testGitCredential))
+	m.HandleFunc("GET /api/integrations/git-webhooks", s.wrap(s.listGitWebhooks))
+	m.HandleFunc("POST /api/integrations/git-webhooks", s.wrap(s.saveGitWebhook))
+	m.HandleFunc("DELETE /api/integrations/git-webhooks/{id}", s.wrap(s.revokeGitWebhook))
+	// 平台回调只通过签名认证，不读取工作台会话。
+	m.HandleFunc("POST /api/webhooks/git/{provider}/{hookId}", s.handleGitWebhook)
+
 	// 通用连接器（Gitee #IL2RJ7）：登记只落元数据与凭据引用，凭据复用 gitcred 的加密存储。
 	// 登记/编辑/停用/测试是平台配置（SA），读列表给 PA；从连接器拉 BRD 挂在项目路径下。
 	m.HandleFunc("GET /api/integrations/connectors", s.wrap(s.connectorRead))
@@ -823,7 +831,7 @@ func (s *Server) load(r *http.Request, pbc string) (*store.View, error) {
 // 它不携带账本内容：订阅者收到后重新 GET 全量投影。
 func (s *Server) NotifyChange(pbc string) {
 	// 公开工作台事件无需知道受限审计账本何时追加；影子账本只服务对照读取。
-	if pbc == agentInvocationsLog || pbc == uploadSecurityLedger || pbc == itemNumbersLog ||
+	if strings.HasPrefix(pbc, "webhooks:") || pbc == agentInvocationsLog || pbc == uploadSecurityLedger || pbc == itemNumbersLog ||
 		store.IsPrivateAgentLedger(pbc) || store.IsShadowLedger(pbc) {
 		return
 	}

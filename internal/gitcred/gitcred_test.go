@@ -158,3 +158,18 @@ func TestTestConnection(t *testing.T) {
 		t.Fatal("404 should fail")
 	}
 }
+
+func TestWebhookSecret(t *testing.T) {
+	if _, err := NormalizeProvider(ProviderWebhookSecret); err == nil {
+		t.Fatal("不能用于 Git 访问")
+	}
+	s, f := testStore(t)
+	const token = "webhook-test-plaintext"
+	if err := s.Save(t.Context(), "wh_test", ProviderWebhookSecret, "", token); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := s.Load(t.Context(), "wh_test")
+	if err != nil || rec.Token != token || rec.Provider != ProviderWebhookSecret || strings.Contains(string(f.data["gitcred-wh_test"]), token) {
+		t.Fatal("密文往返失败", err)
+	}
+}

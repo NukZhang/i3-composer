@@ -155,6 +155,10 @@ const (
 
 	// Git 访问凭据的元数据（#230）。账本只存 id / 提供方 / 掩码 / 操作人 / 时间，
 	// 永不落明文 token；密文由 internal/gitcred 加密后进状态存储。
+	FactWebhookConfigured = "git.webhook.configured"
+	FactWebhookRevoked    = "git.webhook.revoked"
+	FactWebhookReceived   = "git.webhook.received"
+
 	FactGitCredentialAdded   = "git.credential.added"
 	FactGitCredentialRotated = "git.credential.rotated"
 	FactGitCredentialRevoked = "git.credential.revoked"
