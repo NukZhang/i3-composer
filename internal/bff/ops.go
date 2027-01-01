@@ -177,6 +177,8 @@ type opsITSMPlaceholder struct {
 }
 
 type projectOpsView struct {
+	ObservabilitySummary *opsObservabilitySummary `json:"observabilitySummary,omitempty"`
+
 	Proj            string                 `json:"proj"`
 	ProjectName     string                 `json:"projectName"`
 	ProjectArchived bool                   `json:"projectArchived"`
@@ -450,6 +452,8 @@ func (s *Server) projectOps(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	}
 
 	out := projectOpsView{
+		ObservabilitySummary: s.opsHealth(r, proj),
+
 		Proj:            proj,
 		ProjectName:     projObj.Name,
 		ProjectArchived: projObj.Archived,

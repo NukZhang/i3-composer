@@ -475,6 +475,7 @@ func run() error {
 	}
 	defer waitSessionQueue()
 	go srv.RunGitLabSIT(ctx)
+	go srv.RunObservabilityAlerts(ctx)
 	<-ctx.Done()
 	slog.Info("收尾中…")
 	// 部署起的进程归我们收：不停掉的话，进程会在机器上赖着不走。

@@ -23,6 +23,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/deployer"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/gateway"
+	"github.com/zhangkun/i3-composer/internal/observability"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
@@ -33,6 +34,8 @@ import (
 type Server struct {
 	obsSyncMu          sync.Mutex
 	obsDashboardMu     sync.Mutex
+	alertEngineMu      sync.Mutex
+	alertTimers        map[int]observability.Timer
 	gatewayMu          sync.Mutex
 	gatewayReconcilers map[string]gateway.Reconciler
 
@@ -259,6 +262,18 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/observability/dashboards", s.wrap(s.observabilitySync))
 	m.HandleFunc("POST /api/projects/{id}/observability/dashboards/sync", s.wrap(s.observabilitySync))
 	m.HandleFunc("GET /api/projects/{id}/observability/dashboards/{key}/json", s.wrap(s.observabilitySync))
+	m.HandleFunc("GET /api/projects/{id}/observability/health", s.wrap(s.observabilityHealth))
+	m.HandleFunc("GET /api/projects/{id}/observability/logs", s.wrap(s.observabilityLogs))
+	m.HandleFunc("GET /api/projects/{id}/observability/alert-rules", s.wrap(s.observabilityAlerts))
+	m.HandleFunc("POST /api/projects/{id}/observability/alert-rules", s.wrap(s.observabilityAlerts))
+	m.HandleFunc("POST /api/projects/{id}/observability/alert-rules/seed-heating", s.wrap(s.observabilityAlerts))
+	m.HandleFunc("PUT /api/projects/{id}/observability/alert-rules/{ruleId}", s.wrap(s.observabilityAlerts))
+	m.HandleFunc("DELETE /api/projects/{id}/observability/alert-rules/{ruleId}", s.wrap(s.observabilityAlerts))
+	m.HandleFunc("GET /api/projects/{id}/observability/alert-channels", s.wrap(s.observabilityAlerts))
+	m.HandleFunc("POST /api/projects/{id}/observability/alert-channels", s.wrap(s.observabilityAlerts))
+	m.HandleFunc("POST /api/projects/{id}/observability/alert-channels/{channelId}/test", s.wrap(s.observabilityAlerts))
+	m.HandleFunc("DELETE /api/projects/{id}/observability/alert-channels/{channelId}", s.wrap(s.observabilityAlerts))
+	m.HandleFunc("GET /api/projects/{id}/observability/alerts", s.wrap(s.observabilityAlerts))
 	m.HandleFunc("GET /api/projects/{id}/observability/profiles", s.wrap(s.observabilityProfiles))
 	m.HandleFunc("PUT /api/projects/{id}/observability/profiles/{env}", s.wrap(s.observabilityProfiles))
 	m.HandleFunc("POST /api/projects/{id}/observability/profiles/{env}/test", s.wrap(s.observabilityProfiles))
