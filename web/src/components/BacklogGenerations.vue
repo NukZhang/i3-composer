@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { S, refresh } from '../store.js';
 import BacklogConflicts from './BacklogConflicts.vue';
+import BacklogCoverage from './BacklogCoverage.vue';
 import BacklogEdits from './BacklogEdits.vue';
 import BacklogOpinion, { normalizedOpinion } from './BacklogOpinion.vue';
 import BacklogRunPlan from './BacklogRunPlan.vue';
@@ -251,6 +252,9 @@ async function submit(send) {
       <p v-if="inputFreshness !== 'current'" class="small t-warn" data-testid="backlog-draft-input-status" role="status">
         {{ inputFreshness === 'changed' ? '输入已变化，请重新锁定输入、生成草稿并确认 Backlog' : '判不了，暂时无法核对锁定快照与当前输入' }}
       </p>
+      <!-- 条款与原型页码覆盖率报告（PR !331 / #IL7LQF） -->
+      <BacklogCoverage :key="selected.id + ':coverage'"
+        :project-id="projectId" :unit-id="unitId" :generation-id="selected.id" />
       <!-- 修改并确认（#160）：确认前逐项核对，确认后锁住版本与输入快照。 -->
       <BacklogEdits v-if="selected.id === generations[0]?.id" :key="selected.id + ':edits'"
         :project-id="projectId" :unit-id="unitId" :generation-id="selected.id" :draft="draft"

@@ -17,7 +17,12 @@ import { routeErEdges } from '../adErRouter.js';
 import {
   authorizationSummary,
   coverageRows,
+  evaluationDimensions,
+  evaluationReviewForm,
+  evaluationRows,
+  evaluationSummary,
   grantRows,
+  reviewSubmittable,
   sourceNote,
 } from '../adDesign.js';
 import {
@@ -77,6 +82,7 @@ const TABS = [
   { key: 'event', label: '事件清单' },
   { key: 'sequence', label: '域内时序' },
   { key: 'check', label: '设计检查' },
+  { key: 'eval', label: 'AD 评测' },
 ];
 
 const view = ref(null);
@@ -502,6 +508,129 @@ const outboundEventFlows = computed(() => {
 });
 const actions = computed(() => (view.value && view.value.actions) || {});
 const etag = computed(() => (view.value && view.value.etag) || '');
+const actionReasons = computed(() => (actions.value && actions.value.reason) || {});
+const canConfirmStructure = computed(() => {
+  if (busy.value || props.readonly || !view.value || !view.value.design) return false;
+  if (typeof actions.value.canConfirm === 'boolean') return actions.value.canConfirm;
+  return !view.value.confirmed;
+});
+const confirmReason = computed(() => {
+  if (props.readonly) return '当前处于只读视图或会话无写权限';
+  if (actionReasons.value.confirm) return actionReasons.value.confirm;
+  if (view.value && view.value.confirmed) return '这一版结构已确认，可直接授权或继续编辑';
+  return '';
+});
+const authorizeReason = computed(() => {
+  if (props.readonly) return '当前处于只读视图或会话无写权限';
+  return actionReasons.value.authorize || '';
+});
+const govPrimaryHint = computed(() => {
+  if (!view.value || props.previewSource) return '';
+  if (!view.value.confirmed) {
+    return canConfirmStructure.value
+      ? '请先点击「确认结构」锁定本版契约，确认后即可点击「授权认可」进入构建输入'
+      : (confirmReason.value || '当前不能确认结构');
+  }
+  if (!(view.value.authorization && view.value.authorization.authorized)) {
+    return actions.value.canAuthorize
+      ? '结构已确认，请点击「授权认可」将本版 AD 契约授权为代码生成输入'
+      : (authorizeReason.value || '当前不能授权');
+  }
+  if (evalView.value && evalView.value.gate && evalView.value.gate.applicable && !evalView.value.gate.passed) {
+    return '契约已授权；v2 设计构建前需在「AD 评测」页签完成独立评测通过';
+  }
+  return '';
+});
+
+// 撤销确认使用行内原因条，不依赖 window.prompt 弹窗阻塞交互（#IL7LQF）。
+const revokeConfirmOpen = ref(false);
+const revokeConfirmReason = ref('');
+
+// AD 独立评测状态（#IL7LQF）：严格区分加载态 / 错误态 / 就绪态，不闪现假空态。
+const evalView = ref(null);
+const evalLoading = ref(false);
+const evalError = ref('');
+const evalForm = ref({ rows: [] });
+const evalCaseID = ref('');
+const evalNote = ref('');
+const evalBusy = ref(false);
+let evalLoadSeq = 0;
+
+const evalBanner = computed(() => evaluationSummary(evalView.value));
+const evalDims = computed(() => evaluationDimensions(evalView.value));
+const evalRecordRows = computed(() => evaluationRows(evalView.value && evalView.value.record));
+const evalSubmit = computed(() => reviewSubmittable(evalView.value, evalForm.value));
+
+async function loadEvaluation() {
+  const seq = ++evalLoadSeq;
+  if (!props.unit || props.previewSource || !showDetailedView.value) {
+    evalView.value = null;
+    evalLoading.value = false;
+    evalError.value = '';
+    evalForm.value = { rows: [] };
+    return;
+  }
+  evalLoading.value = true;
+  evalError.value = '';
+  try {
+    const out = await api.adEvaluation(props.unit);
+    if (seq !== evalLoadSeq) return;
+    evalView.value = out;
+    evalForm.value = evaluationReviewForm(out);
+  } catch (e) {
+    if (seq !== evalLoadSeq) return;
+    evalView.value = null;
+    evalError.value = (e && e.message) || '暂时无法读取评测视图';
+    evalForm.value = { rows: [] };
+  } finally {
+    if (seq === evalLoadSeq) evalLoading.value = false;
+  }
+}
+
+function evalSetVerdict(row, verdict) {
+  row.verdict = verdict;
+}
+
+async function submitEvaluation() {
+  if (!evalView.value || evalBusy.value) return;
+  if (!evalSubmit.value.usable) {
+    toast(evalSubmit.value.reason, 'err');
+    return;
+  }
+  const caseID = (evalCaseID.value || '').trim();
+  const judgments = (evalForm.value.rows || []).map((r) => ({
+    checkId: r.checkId,
+    verdict: r.verdict,
+    reason: r.reason || '',
+    evidence: (r.evidence || '').split(/[；;\n]/).map((s) => s.trim()).filter(Boolean),
+    objects: (r.objects || '').split(/[、,，\s]/).map((s) => s.trim()).filter(Boolean),
+    blocking: !!r.blocking,
+    correction: r.correction || '',
+  }));
+  evalBusy.value = true;
+  try {
+    const out = await api.recordADEvaluation(props.unit, evalView.value.etag, caseID, (evalNote.value || '').trim(), judgments, {});
+    toast(`AD 评测已记录：${out.total != null ? out.total.toFixed(2) + ' 分' : '判不了'}${out.passed ? '（通过）' : '（未通过）'}`, out.passed ? 'ok' : 'err');
+  } catch (e) {
+    toast((e && e.message) || '提交 AD 评测失败', 'err');
+  } finally {
+    evalBusy.value = false;
+    await refresh();
+    await load();
+    await loadEvaluation();
+  }
+}
+
+function objectIDs() {
+  const d = (view.value && view.value.design) || {};
+  const out = [];
+  for (const block of ['pbcs', 'aggregates', 'tables', 'apis', 'events', 'datastores', 'middleware']) {
+    for (const o of d[block] || []) {
+      if (o && o.id) out.push(o.id);
+    }
+  }
+  return out;
+}
 const activeApiSource = computed(() => (tab.value === 'api-ew' ? ewApis.value : nsApis.value));
 const filteredApis = computed(() => filterCatalogItems(activeApiSource.value.items, apiSearch.value, 'api'));
 const filteredUnlabeledApis = computed(() => filterCatalogItems(activeApiSource.value.unlabeled, apiSearch.value, 'api'));
@@ -829,7 +958,13 @@ async function cancelPbcDetailDesign() {
   }
 }
 
-// ---------- 写操作（沿用既有授权/回退入口） ----------
+watch(() => [props.unit, showDetailedView.value, view.value && view.value.version, S.role, tab.value === 'eval'], () => {
+  if (showDetailedView.value && !props.previewSource) {
+    loadEvaluation();
+  }
+}, { immediate: true });
+
+// ---------- 写操作（结构确认 / 对象级确认 / 授权 / 撤销 / 回退，#IL7LQF） ----------
 async function withWrite(label, fn) {
   if (busy.value || props.readonly) return;
   busy.value = true;
@@ -843,8 +978,45 @@ async function withWrite(label, fn) {
   }
   await refresh();
   await load();
+  await loadEvaluation();
 }
 
+function confirmStructure() {
+  if (!view.value || !view.value.design) {
+    toast('当前没有可确认的结构化契约', 'err');
+    return Promise.resolve();
+  }
+  return withWrite('已确认结构化契约', () =>
+    api.confirmADStructure(props.unit, etag.value || view.value.version, view.value.design, '在 PBC AD 确认结构化契约'));
+}
+function confirmAllObjects() {
+  const ids = objectIDs();
+  if (!ids.length) {
+    toast('这份契约里没有带稳定 ID 的对象可点名确认', 'err');
+    return Promise.resolve();
+  }
+  return withWrite('已完成对象级确认', () =>
+    api.confirmADObjects(props.unit, etag.value, ids, '在 PBC AD 对象级确认'));
+}
+function openRevokeConfirm() {
+  revokeConfirmReason.value = '';
+  revokeConfirmOpen.value = true;
+}
+async function submitRevokeConfirm() {
+  const reason = (revokeConfirmReason.value || '').trim();
+  if (!reason) {
+    toast('请填写撤销确认的原因', 'err');
+    return;
+  }
+  await withWrite('已撤销确认', () =>
+    api.revokeADConfirm(props.unit, etag.value, [], reason, '在 PBC AD 撤销确认'));
+  revokeConfirmOpen.value = false;
+  revokeConfirmReason.value = '';
+}
+function transitionToStrict() {
+  return withWrite('已转严格口径（需显式授权）', () =>
+    api.transitionADAuthorization(props.unit, etag.value, '在 PBC AD 转严格口径'));
+}
 function authorizeContract() {
   return withWrite('已授权', () => api.authorizeAD(props.unit, etag.value, view.value ? view.value.version : '', [], '在 PBC AD 授权'));
 }
@@ -1853,6 +2025,84 @@ function onErResize() { nextTick(computeErEdges); }
         <span class="small muted">契约级授权 · 未授权契约不进代码生成上下文</span>
       </div>
 
+      <!-- AD 治理操作条（#IL7LQF）：打通结构确认 / 对象级确认 / 契约授权 / AD 评测，禁用态透出服务端原因 -->
+      <div v-if="!previewSource" class="arch-gov-bar" data-testid="ad-pbc-governance">
+        <div class="arch-gov-actions">
+          <button
+            type="button"
+            class="btn small primary"
+            :disabled="!canConfirmStructure"
+            :title="confirmReason || '确认本版 AD 结构化契约并生成已确认版本'"
+            data-testid="ad-structure-confirm"
+            @click="confirmStructure"
+          >{{ busy ? '处理中…' : '确认结构' }}</button>
+          <button
+            type="button"
+            class="btn small primary"
+            :disabled="busy || readonly || !actions.canAuthorize"
+            :title="authorizeReason || '将已确认的 AD 契约授权为代码生成与构建输入'"
+            data-testid="ad-pbc-authorize"
+            @click="authorizeContract"
+          >授权认可</button>
+          <button
+            type="button"
+            class="btn small"
+            :disabled="busy || readonly || !actions.canRevokeAuthorization"
+            :title="actionReasons.revoke || '撤销当前有效授权'"
+            data-testid="ad-pbc-revoke"
+            @click="revokeAuthorization"
+          >撤销授权</button>
+          <button
+            type="button"
+            class="btn small"
+            :disabled="busy || readonly || !actions.canConfirmObjects"
+            :title="actionReasons.confirmObjects || '对当前契约中带稳定 ID 的对象落对象级确认'"
+            data-testid="ad-confirm-objects"
+            @click="confirmAllObjects"
+          >对象级确认</button>
+          <button
+            type="button"
+            class="btn small"
+            :disabled="busy || readonly || !actions.canRevokeConfirm"
+            :title="actionReasons.revokeConfirm || '撤销整份确认或对象级确认'"
+            data-testid="ad-revoke-confirm"
+            @click="openRevokeConfirm"
+          >撤销确认</button>
+          <button
+            v-if="actions.canTransitionToStrict"
+            type="button"
+            class="btn small"
+            :disabled="busy || readonly"
+            title="从迁移口径切换为严格授权口径"
+            data-testid="ad-transition-strict"
+            @click="transitionToStrict"
+          >转严格口径</button>
+          <button
+            type="button"
+            class="btn small"
+            data-testid="ad-open-eval"
+            @click="openTab('eval')"
+          >
+            AD 评测
+            <span v-if="evalView && !evalLoading" class="tag" :class="evalBanner.tone" style="margin-left: 4px; font-size: 9px">{{ evalBanner.state }}</span>
+          </button>
+        </div>
+        <div v-if="govPrimaryHint" class="small muted arch-gov-reason" data-testid="ad-pbc-gov-reason">
+          {{ govPrimaryHint }}
+        </div>
+        <div v-if="revokeConfirmOpen" class="arch-revoke-bar" data-testid="ad-revoke-confirm-bar">
+          <input
+            v-model="revokeConfirmReason"
+            type="text"
+            class="arch-input"
+            placeholder="填写撤销确认原因（必填）"
+            data-testid="ad-revoke-confirm-reason"
+          />
+          <button type="button" class="btn tiny danger" :disabled="busy || !revokeConfirmReason.trim()" data-testid="ad-revoke-confirm-submit" @click="submitRevokeConfirm">确认撤销</button>
+          <button type="button" class="btn tiny" :disabled="busy" @click="revokeConfirmOpen = false">取消</button>
+        </div>
+      </div>
+
       <div v-if="groups.length > 1" class="row wrap" style="gap: 6px; margin-bottom: 6px">
         <button
           v-for="g in groups"
@@ -2772,8 +3022,34 @@ function onErResize() { nextTick(computeErEdges); }
                   {{ view.authorization && view.authorization.authorized ? '已授权' : '未授权' }}
                 </span>
                 <span class="spacer" style="flex: 1" />
-                <button type="button" class="btn tiny primary" :disabled="busy || readonly || !actions.canAuthorize" data-testid="ad-contract-authorize" @click="authorizeContract">授权认可</button>
-                <button type="button" class="btn tiny" :disabled="busy || readonly || !actions.canRevokeAuthorization" data-testid="ad-contract-revoke" @click="revokeAuthorization">撤销授权</button>
+                <button
+                  v-if="!view.confirmed"
+                  type="button"
+                  class="btn tiny primary"
+                  :disabled="!canConfirmStructure"
+                  :title="confirmReason || '先确认本版 AD 结构化契约'"
+                  data-testid="ad-contract-confirm"
+                  @click="confirmStructure"
+                >确认结构</button>
+                <button
+                  type="button"
+                  class="btn tiny primary"
+                  :disabled="busy || readonly || !actions.canAuthorize"
+                  :title="authorizeReason || '将已确认契约授权为代码生成输入'"
+                  data-testid="ad-contract-authorize"
+                  @click="authorizeContract"
+                >授权认可</button>
+                <button
+                  type="button"
+                  class="btn tiny"
+                  :disabled="busy || readonly || !actions.canRevokeAuthorization"
+                  :title="actionReasons.revoke || '撤销当前有效授权'"
+                  data-testid="ad-contract-revoke"
+                  @click="revokeAuthorization"
+                >撤销授权</button>
+              </div>
+              <div v-if="authorizeReason && !actions.canAuthorize" class="small muted" style="margin-top: 4px" data-testid="ad-contract-auth-reason">
+                {{ authorizeReason }}
               </div>
               <div class="small muted" style="margin-top: 4px">
                 未授权契约不进入代码生成上下文；编辑后自动撤销当前授权并生成新草稿版本。
@@ -3037,6 +3313,108 @@ function onErResize() { nextTick(computeErEdges); }
           <span class="small" style="flex: 1">{{ c.text }}</span>
           <span class="small muted" v-if="c.targetKind">修改 ↗</span>
         </button>
+      </section>
+
+      <!-- 9. AD 评测（#IL7LQF）：复用服务端独立评测与八维评分，严格使用 .arch-* 类名前缀避免 EasyList 误隐藏 -->
+      <section v-else-if="tab === 'eval'" class="ad-sec arch-eval-sec" data-testid="ad-sec-eval">
+        <div v-if="evalLoading && !evalView" class="small muted" role="status" data-testid="ad-evaluation-loading">
+          正在加载 AD 评测视图…
+        </div>
+        <div v-else-if="evalError" class="small" style="color: var(--warn-2)" data-testid="ad-evaluation-error">
+          判不了：{{ evalError }}
+        </div>
+        <template v-else-if="evalView">
+          <div class="arch-box" data-testid="ad-evaluation-banner">
+            <div class="arch-box-h">
+              独立评测
+              <span class="tag" :class="evalBanner.tone" style="margin-left: 6px">{{ evalBanner.state }}</span>
+              <span v-if="evalBanner.total != null" class="mono" style="margin-left: 6px" data-testid="ad-evaluation-total">
+                {{ evalBanner.total.toFixed(2) }} 分
+              </span>
+            </div>
+            <div class="small muted" data-testid="ad-evaluation-detail">{{ evalBanner.detail }}</div>
+            <div v-if="evalBanner.stale.length" class="small" style="color: var(--warn-2); margin-top: 4px" data-testid="ad-evaluation-stale">
+              失效：{{ evalBanner.stale.map((s) => s.code + (s.detail ? '（' + s.detail + '）' : '')).join('；') }}
+              — 失效记录不能用于构建，请按当前版本重评。
+            </div>
+            <div v-if="evalView.record" class="small muted" style="margin-top: 4px">
+              记录 {{ evalView.record.id }} · 评审 {{ evalView.record.reviewer.name }}（{{ evalView.record.reviewer.seat }}）· {{ evalView.record.at }}
+            </div>
+          </div>
+
+          <div class="arch-box" style="margin-top: 8px" data-testid="ad-evaluation-dimensions">
+            <div class="arch-box-h">八维得分（{{ evalDims.text }}）</div>
+            <div v-if="!evalDims.known" class="small muted">{{ evalDims.text }}</div>
+            <div v-for="d in evalDims.rows" :key="'evdim-' + d.key" class="arch-eval-dim" :data-testid="'ad-evaluation-dim-' + d.key">
+              <span class="small" style="width: 88px">{{ d.label }}</span>
+              <span class="arch-bar"><span class="arch-bar-fill" :class="d.excluded ? 's-gray' : d.score >= d.weight ? 's-ok' : 's-warn'" :style="{ width: (d.ratio * 100).toFixed(1) + '%' }" /></span>
+              <span class="mono small" style="width: 92px; text-align: right">
+                {{ d.excluded ? '判不了' : d.score.toFixed(2) + ' / ' + d.weight }}
+              </span>
+              <span class="small muted" style="width: 120px">通过 {{ d.passed }} / 有效 {{ d.effective }}</span>
+            </div>
+          </div>
+
+          <div v-if="evalRecordRows.known" class="arch-box" style="margin-top: 8px" data-testid="ad-evaluation-items">
+            <div class="arch-box-h">逐项结论（{{ evalRecordRows.text }}）</div>
+            <table class="arch-table">
+              <thead>
+                <tr><th>项</th><th>判定</th><th>判据</th><th>证据</th><th>扣分</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in evalRecordRows.rows" :key="'evi-' + r.checkId" :data-testid="'ad-evaluation-item-' + r.checkId">
+                  <td class="mono">{{ r.checkId }}</td>
+                  <td><span class="tag" :class="r.tone">{{ r.verdictLabel }}</span><span v-if="r.blocking" class="tag t-err" style="margin-left: 4px">阻断</span></td>
+                  <td>{{ r.statement }}<div v-if="r.reason" class="small muted">{{ r.reason }}</div></td>
+                  <td class="small">{{ r.evidence.join('；') || '—' }}</td>
+                  <td class="mono small">{{ r.deduction.toFixed(2) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="arch-box" style="margin-top: 8px" data-testid="ad-evaluation-review">
+            <div class="arch-box-h">人工评审项（{{ evalForm.rows.length }} 项；程序项由服务端自动执行）</div>
+            <div v-if="!evalView.canReview" class="small muted" data-testid="ad-evaluation-review-blocked">
+              {{ evalView.reviewBlocked || '当前会话不能落评测记录' }}
+            </div>
+            <div class="row wrap" style="gap: 6px; margin: 6px 0">
+              <input v-model="evalCaseID" class="arch-input" placeholder="案例编号（可选）" data-testid="ad-evaluation-case" />
+              <input v-model="evalNote" class="arch-input" style="flex: 1" placeholder="评审备注（可选）" data-testid="ad-evaluation-note" />
+            </div>
+            <div v-for="(r, n) in evalForm.rows" :key="'evr-' + r.checkId" class="arch-eval-row" :class="{ 's-unjudged': r.unjudged }" :data-testid="'ad-evaluation-review-' + r.checkId">
+              <div class="row wrap" style="gap: 6px; align-items: center">
+                <span class="mono small">{{ r.checkId }}</span>
+                <span v-if="r.statement" class="small" style="flex: 1">{{ r.statement }}</span>
+                <button
+                  v-for="v in ['pass', 'fail', 'na']"
+                  :key="'evv-' + r.checkId + '-' + v"
+                  type="button"
+                  class="btn tiny"
+                  :class="{ primary: r.verdict === v }"
+                  :disabled="evalBusy || !evalView.canReview"
+                  :data-testid="'ad-eval-verdict-' + r.checkId + '-' + v"
+                  @click="evalSetVerdict(evalForm.rows[n], v)"
+                >{{ v === 'pass' ? '通过' : v === 'fail' ? '不通过' : '不适用' }}</button>
+                <span v-if="r.unjudged" class="tag t-warn" style="font-size: 9px">未核实</span>
+              </div>
+              <input v-model="r.reason" class="arch-input" style="width: 100%; margin-top: 4px" :placeholder="r.verdict === 'na' ? '不适用理由（必填）' : '判断理由（可选，不通过必填）'" />
+            </div>
+            <div class="row wrap" style="gap: 8px; margin-top: 8px; align-items: center">
+              <button
+                type="button"
+                class="btn small primary"
+                :disabled="evalBusy || !evalSubmit.usable"
+                :title="evalSubmit.usable ? '提交评审并由服务端跑完程序项与八维计分' : evalSubmit.reason"
+                data-testid="ad-evaluation-submit"
+                @click="submitEvaluation"
+              >{{ evalBusy ? '提交评测中…' : '提交评审并计分' }}</button>
+              <span class="small muted" data-testid="ad-evaluation-submit-reason">
+                {{ evalSubmit.usable ? '提交后由服务端现跑程序项并计分' : evalSubmit.reason }}
+              </span>
+            </div>
+          </div>
+        </template>
       </section>
     </template>
 
@@ -4594,5 +4972,95 @@ function onErResize() { nextTick(computeErEdges); }
   white-space: pre-wrap;
   word-break: break-word;
   tab-size: 2;
+}
+.arch-gov-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ad-line, var(--line-e));
+  border-radius: 8px;
+  background: var(--ad-wash, var(--bg-inset));
+}
+.arch-gov-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.arch-gov-reason {
+  line-height: 1.45;
+}
+.arch-revoke-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding-top: 6px;
+  border-top: 1px dashed var(--ad-line, var(--line-e));
+}
+.arch-input {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ad-line, var(--line-e));
+  background: var(--ad-paper, var(--bg-card));
+  color: var(--ad-ink, var(--tx-2));
+  font-size: 12px;
+}
+.arch-box {
+  border: 1px solid var(--ad-line, var(--line-e));
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--ad-paper, var(--bg-card));
+}
+.arch-box-h {
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 6px;
+  color: var(--ad-ink, var(--tx-2));
+}
+.arch-eval-dim {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+}
+.arch-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ad-wash, var(--bg-inset));
+  overflow: hidden;
+}
+.arch-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+.arch-bar-fill.s-ok { background: var(--ok, #2ea043); }
+.arch-bar-fill.s-warn { background: var(--warn, #d29922); }
+.arch-bar-fill.s-gray { background: var(--tx-11, #7d8590); }
+.arch-eval-row {
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ad-line, var(--line-e));
+  margin-top: 6px;
+  background: var(--ad-wash, var(--bg-inset));
+}
+.arch-eval-row.s-unjudged {
+  border-color: color-mix(in srgb, var(--warn, #d29922) 55%, var(--ad-line, var(--line-e)));
+}
+.arch-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.arch-table th,
+.arch-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ad-line, var(--line-e));
+  vertical-align: top;
 }
 </style>

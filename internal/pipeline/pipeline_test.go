@@ -290,6 +290,38 @@ func TestVisitorPass(t *testing.T) {
 			t.Fatalf("技术和业务测试同时通过：%+v, %v", result, err)
 		}
 	})
+	t.Run("AI 整改实现业务路由与单测但遗留脚手架常量时仍判为业务态且可自动提升", func(t *testing.T) {
+		reworked := maps.Clone(files)
+		reworked["internal/biz/service.go"] = "package biz\nfunc Label() string { return \"ok\" }\n"
+		reworked["main.go"] = strings.Replace(reworked["main.go"], "\treturn mux", `	mux.HandleFunc("/api/v1/items", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode("ok")
+	})
+	return mux`, 1)
+		reworked["main_test.go"] = reworked["main_test.go"] + `
+func TestBusinessItemsRoute(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/items", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("业务路由应返回 200，实际 %d", rec.Code)
+	}
+}
+`
+		result, err := testDeliveryGo(ctx, "visitor-reworked", reworked, runBacklogTestOnHost)
+		if err != nil || result.Total != 2 || result.Scope == "scaffold" {
+			t.Fatalf("具备业务路由与业务单测时不应误标 scaffold：%+v, %v", result, err)
+		}
+		if !codegen.PromoteScaffoldRuntimeToBusiness(reworked) {
+			t.Fatal("PromoteScaffoldRuntimeToBusiness 应将遗留脚手架常量提升为 business")
+		}
+		if codegen.IsScaffoldRuntime(reworked["main.go"]) {
+			t.Fatal("提升后 main.go 不应再命中 IsScaffoldRuntime")
+		}
+		promotedRes, err := testDeliveryGo(ctx, "visitor-promoted", reworked, runBacklogTestOnHost)
+		if err != nil || promotedRes.Total != 2 || promotedRes.Scope == "scaffold" {
+			t.Fatalf("提升后单测应全绿且非 scaffold：%+v, %v", promotedRes, err)
+		}
+	})
 }
 
 // 同一单元推到两个环境：两个进程必须同时活着（#19）。

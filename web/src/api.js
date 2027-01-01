@@ -202,6 +202,8 @@ export const api = {
     request(backlogCurrentURL(project, unit), postJSON({ generationId, expectedSeq })),
   backlogGeneration: (project, unit, id, signal) =>
     request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id), { signal }),
+  backlogCoverage: (project, unit, generation, signal) =>
+    request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/coverage', { signal }),
   backlogTasks: (project, unit, generation, signal) => request(backlogTasksURL(project, unit, generation), { signal }),
   backlogTests: (project, unit, generation, signal) => request(backlogTestsURL(project, unit, generation), { signal }),
   // 工作项回到生成时锁定的原文段落（#158）：版本或摘要对不上时后端判失效，不拿新正文顶替。
@@ -544,6 +546,7 @@ export const api = {
     }),
   createUnit: (body) => request('/api/units', { method: 'POST', body: JSON.stringify(body) }),
   startPBCTest: (path) => request(path, { method: 'POST' }),
+  stopPBCTest: (path) => request(path, { method: 'POST' }),
   materialPreview: (id) => request('/api/units/' + encodeURIComponent(id) + '/material-preview', { method: 'POST' }),
   specPreview: (id, body) =>
     request('/api/units/' + encodeURIComponent(id) + '/spec-preview', { method: 'POST', body: JSON.stringify(body) }),

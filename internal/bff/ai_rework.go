@@ -91,7 +91,7 @@ V5 工程使用 PostgreSQL 16+，只追加 database/migrations/{common,postgresq
    - 文档型文件存储 / Dapr State Store 持久化演进必须维护 schemaVersion 与向后兼容反序列化（严禁直接改名破坏老 JSON），反序列化异常必须 Fail-Closed 报错禁止静默清空重置种子数据，默认种子仅在独立哨兵不存在时写入一次；
    - 服务入口必须监听 SIGINT/SIGTERM 优雅停机排空请求。
 6. 聚焦本 Story 与 review.md 指出的阻塞项，补全 HTTP 路由、查询筛选/校验规则、持久化读写与前端交互（如涉及 web/*），并同步补充或更新 *_test.go 单元测试（覆盖主路径、筛选条件、持久化重查与异常边界），确保 go test ./... 全部通过。
-7. 保持部署契约完整：监听地址服从 ADDR 环境变量、启动向 stderr 输出 listen=<host>:<port>、保留 GET /healthz 探活接口并监听 SIGINT/SIGTERM 优雅停机。
+7. 保持部署契约完整：监听地址服从 ADDR 环境变量、启动向 stderr 输出 listen=<host>:<port>、保留 GET /healthz 探活接口并监听 SIGINT/SIGTERM 优雅停机；实现真实业务路由与业务单测后，将 main.go 中 const i3ScaffoldHealthScope = "scaffold" 改为 "business"（同步更新 TestScaffoldHealthz 中对应的 scope 断言），并确保 GET / 返回可打开的 HTML 首页（如 web/index.html 或将主原型页面挂在 /）。
 8. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_PATCH=== / ===END_FILE===。`
 
 	aiReworkCodingInstructionTypeScript = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前 Node.js 24 + TypeScript 提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 阻塞项与用户补充要求，直接输出可通过 tsc 编译与 node --test 的代码补丁。
@@ -1645,6 +1645,22 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 				By: "system",
 			})
 			return
+		}
+
+		// 若 AI 整改已在 Go 工程落地真实业务代码与业务单测，但遗留了脚手架默认常量 i3ScaffoldHealthScope = "scaffold"，
+		// 自动在副本上提升为 "business" 并经同一沙箱复测通过后采纳，防止真实业务构建被误判为脚手架（#IL7LQF）。
+		if !managedJava && stack == unitStackGo {
+			promoted := maps.Clone(acceptedFiles)
+			if codegen.PromoteScaffoldRuntimeToBusiness(promoted) {
+				if !reworkHasPipeTest(s) {
+					acceptedFiles = promoted
+					changedPaths = reworkDiffPaths(baseFiles, acceptedFiles)
+				} else if pOut, pErr := reworkRunPipeTest(ctx, s, pbc, fmt.Sprintf("ai-rework-r%d-promote", round), domain.ParseKind(unit.Kind), promoted, execPlan); pErr == nil {
+					acceptedFiles = promoted
+					preTestOut = pOut
+					changedPaths = reworkDiffPaths(baseFiles, acceptedFiles)
+				}
+			}
 		}
 
 		// 2) 将 AI 整改后的真实源码落账为新草稿（SourceAIRework 不会被流水线脚手架覆盖）

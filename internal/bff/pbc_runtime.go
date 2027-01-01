@@ -76,6 +76,7 @@ type pbcAppView struct {
 
 	URL          string           `json:"url,omitempty"`
 	StartURL     string           `json:"startUrl,omitempty"`
+	StopURL      string           `json:"stopUrl,omitempty"`
 	Reason       string           `json:"reason,omitempty"`
 	Commit       string           `json:"commit,omitempty"`
 	Digest       string           `json:"digest,omitempty"`
@@ -173,6 +174,9 @@ func (s *Server) pbcTestView(r *http.Request, unit store.Unit, view *store.View)
 		app.Origin = "http://" + label + pbcRuntimeSuffix + port
 	}
 	app.URL = path + "/open?" + url.Values{"commit": {instance.Commit}, "runtime": {instance.RuntimeID}}.Encode()
+	if s.Pipe != nil && s.Pipe.Dep != nil {
+		app.StopURL = path + "/stop?" + url.Values{"commit": {instance.Commit}, "runtime": {instance.RuntimeID}}.Encode()
+	}
 	return app
 }
 
@@ -338,6 +342,35 @@ func (s *Server) startPBCTest(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	}
 	view.Deploys = append(view.Deploys, deployed)
 	writeJSON(w, http.StatusCreated, s.pbcTestView(r, unit, view))
+	return nil
+}
+
+// stopPBCTest 停止当前单元 test 预览进程并返回最新预览状态（#IL7LQF）。
+func (s *Server) stopPBCTest(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := c.requireSigned(); err != nil {
+		return err
+	}
+	if s.Pipe == nil || s.Pipe.Dep == nil {
+		return fmt.Errorf("%w：执行侧未接入，无法停止测试实例", errBadRequest)
+	}
+	s.testRuntimeMu.Lock()
+	defer s.testRuntimeMu.Unlock()
+
+	unit, err := s.registeredPBCRuntime(r, r.PathValue("id"), r.PathValue("unitID"))
+	if err != nil {
+		return err
+	}
+	view, err := s.load(r, unit.ID)
+	if err != nil {
+		return err
+	}
+	runtimeID := strings.TrimSpace(r.URL.Query().Get("runtime"))
+	if runtimeID != "" {
+		s.Pipe.Dep.StopRuntime(unit.ID, "test", runtimeID)
+	} else {
+		s.Pipe.Dep.Stop(unit.ID, "test")
+	}
+	writeJSON(w, http.StatusOK, s.pbcTestView(r, unit, view))
 	return nil
 }
 

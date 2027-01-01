@@ -2,6 +2,7 @@ package bff
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -42,7 +43,10 @@ func (s *Server) reconcileRun(ctx context.Context, pbc string, v *store.View, id
 	st, err := s.Dapr.GetWorkflow(ctx, s.Comp, inst)
 	if err != nil {
 		// 查不了就如实留着 running：不拿「查不到」冒充「没失败」（宪法 II）。
-		slog.Warn("对账 workflow 终态失败", "item", id, "instance", inst, "err", err)
+		// 客户端切页/刷新主动取消请求属于正常中断，不记录 WARN 噪音（#IL7LQF）。
+		if !errors.Is(err, context.Canceled) && !errors.Is(ctx.Err(), context.Canceled) {
+			slog.Warn("对账 workflow 终态失败", "item", id, "instance", inst, "err", err)
+		}
 		return false
 	}
 	status, reason := "NOT_FOUND", ""

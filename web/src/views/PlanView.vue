@@ -258,6 +258,17 @@ async function acceptDraft() {
   acceptError.value = '';
   try {
     const j = await api.acceptArtifact(S.pbcId, { artifact: art, version: ver }, S.projId);
+    // 后端已确认落账，立即同步本地最新草稿条目状态，消除切换前 1.2s 的红点/草稿徽标滞后（#IL7LQF）。
+    if (S.state?.pbc === S.pbcId && Array.isArray(S.state.versions?.[art])) {
+      const targetVer = j?.version || ver;
+      for (let i = S.state.versions[art].length - 1; i >= 0; i -= 1) {
+        const entry = S.state.versions[art][i];
+        if (entry && entry.v === targetVer) {
+          entry.st = j?.st || 'accepted';
+          break;
+        }
+      }
+    }
     toast('已接受 ' + ART[art].n + ' ' + (j?.version || ver), 'ok');
     await refreshUnit({ syncGlobalBg: true });
   } catch (e) {
@@ -950,133 +961,6 @@ onUnmounted(() => {
         保存会生成新的草稿版本（进工作区），提交由 workflow 完成——「保存」不等于「接受」，这是两条不同的账本事实。
         <button class="btn small" style="margin-left: 8px" @click="addAnnotationRound">加一条原型批注</button>
       </div>
-    </div>
-    <!-- AD 结构化（Gitee #IL2RJA）：结构视图只在这一块，不新建页面、不加菜单。 -->
-    <div v-if="isAD" class="card ad-struct" data-testid="ad-structure">
-      <div class="ch">
-        <span v-html="icon('layers')" /><h3>AD 结构化 · 组件 / API / 事件 / 数据模型</h3>
-        <span class="spacer" />
-        <span class="small muted">{{ adTitle }}</span>
-        <button class="btn small" style="margin-left: 8px" :disabled="adStructBusy || !canWriteDoc || !!reading" @click="extractStructure">
-          按正文抽取
-        </button>
-        <button
-          class="btn small primary"
-          style="margin-left: 6px"
-          :disabled="adStructBusy || !canConfirmNow"
-          :title="(adStruct && adStruct.confirmBlocked) || ''"
-          data-testid="ad-structure-confirm"
-          @click="confirmStructure"
-        >确认结构</button>
-      </div>
-
-      <div v-if="adStructError" class="small" style="color: var(--warn-2)" data-testid="ad-structure-error">
-        判不了：{{ adStructError }}
-      </div>
-      <template v-else-if="adStruct">
-        <div class="row wrap" style="gap: 6px; margin-bottom: 6px" data-testid="ad-structure-authority">
-          <span class="tag" :class="adAuthority.tone">{{ adAuthority.text }}</span>
-          <span class="small muted">{{ adCounts }}</span>
-        </div>
-        <div v-if="adAuthority.detail" class="small muted" style="margin-bottom: 6px">{{ adAuthority.detail }}</div>
-        <div v-if="adStruct.confirmBlocked" class="small muted" style="margin-bottom: 6px">
-          为什么现在不能确认：{{ adStruct.confirmBlocked }}
-        </div>
-
-        <!-- 依赖核对的结论单独一行：对不上就说清是哪一条，不混进「结构没问题」里。 -->
-        <div class="row wrap" style="gap: 6px; margin-bottom: 6px" data-testid="ad-structure-deps">
-          <span class="tag" :class="adDeps.tone">依赖：{{ adDeps.text }}</span>
-          <span v-if="adDeps.detail" class="small" style="color: var(--warn-2)">{{ adDeps.detail }}</span>
-        </div>
-
-        <!-- 冲突提示：Markdown 与结构不一致时，明确说以谁为准。 -->
-        <div v-if="adConflictLines.length" class="ad-struct-warn" data-testid="ad-structure-conflicts">
-          <div class="ad-struct-h">Markdown 与结构不一致 {{ adConflictLines.length }} 处</div>
-          <div v-for="(c, i) in adConflictLines" :key="'c-' + i" class="small muted">{{ c }}</div>
-          <div class="small" style="margin-top: 3px">
-            {{ adAuthority.authority === 'structure' ? '以结构化契约为准；正文里的这几条不会进生成上下文。' : '当前以 Markdown 为准；确认结构后才会改按结构生成。' }}
-          </div>
-        </div>
-
-        <!-- 校验结论：阻断与提示分开列，阻断项说清哪一条不能确认。 -->
-        <div v-if="adIssues.blocking.length" class="ad-struct-warn" data-testid="ad-structure-blocking">
-          <div class="ad-struct-h">阻断问题 {{ adIssues.blocking.length }} 处（确认会被拒绝）</div>
-          <div v-for="(i, n) in adIssues.blocking" :key="'b-' + n" class="small">{{ i.where }}：{{ i.text }}</div>
-        </div>
-        <div v-if="adIssues.warnings.length" class="small muted" style="margin-bottom: 6px">
-          提示 {{ adIssues.warnings.length }} 处：{{ adIssues.warnings.map((i) => i.where + '：' + i.text).join('；') }}
-        </div>
-
-        <template v-if="adShown">
-          <div v-if="(adShown.components || []).length" class="bp-group">
-            <div class="bp-group-h">组件 {{ adShown.components.length }}</div>
-            <div v-for="(c, i) in adShown.components" :key="'ac-' + i" class="bp-item">
-              <span class="small" style="font-weight: 550">{{ c.name }}</span>
-              <span v-if="c.type" class="tag t-gray" style="font-size: 9px">{{ c.type }}</span>
-              <span class="small muted" style="flex: 1">{{ c.responsibility || '未写职责' }}</span>
-              <span class="mono small">:{{ c.port || '—' }}</span>
-            </div>
-          </div>
-          <div v-if="(adShown.apis || []).length" class="bp-group">
-            <div class="bp-group-h">对外 API {{ adShown.apis.length }}</div>
-            <div v-for="(a, i) in adShown.apis" :key="'aa-' + i" class="bp-item">
-              <span class="tag t-gray mono" style="font-size: 9px">{{ methodBadge(a.method) }}</span>
-              <span class="mono small">{{ a.path }}</span>
-              <span class="small" style="flex: 1">{{ a.name || '—' }}</span>
-              <span class="small muted">
-                {{ a.request ? '入：' + a.request : '入：—' }} · {{ a.response ? '出：' + a.response : '出：—' }}
-              </span>
-              <span v-if="(a.errors || []).length" class="small muted">
-                错误码：{{ a.errors.map((e) => e.code + (e.meaning ? ' ' + e.meaning : '')).join('、') }}
-              </span>
-            </div>
-          </div>
-          <div v-if="(adShown.events || []).length" class="bp-group">
-            <div class="bp-group-h">事件 {{ adShown.events.length }}</div>
-            <div v-for="(e, i) in adShown.events" :key="'ae-' + i" class="bp-item">
-              <span class="tag t-gray" style="font-size: 9px">{{ directionText(e.direction) }}</span>
-              <span class="mono small">{{ e.topic }}</span>
-              <span class="small muted" style="flex: 1">{{ e.payload ? '载荷：' + e.payload : '载荷：—' }}</span>
-            </div>
-          </div>
-          <div v-if="(adShown.entities || []).length" class="bp-group">
-            <div class="bp-group-h">数据模型 {{ adShown.entities.length }}</div>
-            <div v-for="(ent, i) in adShown.entities" :key="'an-' + i" class="bp-item">
-              <span class="small" style="font-weight: 550">{{ ent.name }}</span>
-              <span class="small muted" style="flex: 1">
-                {{ (ent.fields || []).map((f) => f.name + (f.type ? ':' + f.type : '') + (f.required ? '*' : '')).join('、') || '未写字段' }}
-              </span>
-              <span v-if="(ent.relations || []).length" class="small muted">
-                关系：{{ ent.relations.map((r) => (r.name ? r.name + ' → ' : '') + r.target + (r.kind ? ' ' + r.kind : '')).join('、') }}
-              </span>
-            </div>
-          </div>
-          <div v-if="(adShown.dependencies || []).length" class="bp-group">
-            <div class="bp-group-h">依赖 {{ adShown.dependencies.length }}</div>
-            <div v-for="(d, i) in adShown.dependencies" :key="'ad-' + i" class="bp-item">
-              <span class="small">依赖 <b style="font-weight: 550">{{ d.unit }}</b></span>
-              <span class="tag t-gray" style="font-size: 9px">{{ d.kind === 'event' ? '事件' : 'API' }}</span>
-              <span class="mono small" style="flex: 1">{{ d.ref }}</span>
-            </div>
-          </div>
-          <!-- 契约 → 代码追溯（Gitee #IL2RJB）：代码 ← 契约 ← AD 读在方案页既有结构区块里，不加新区域。 -->
-        <div class="small muted" style="margin: 6px 0" data-testid="ad-contract-trace">
-          <template v-if="adStruct && adStruct.codeContract">
-            <span class="tag" :class="adContractTrace.tone">{{ adContractTrace.text }}</span>
-            <span style="margin-left: 6px">{{ adContractTrace.detail }}</span>
-          </template>
-          <template v-else>
-            <span class="tag t-gray">契约 → 代码：判不了</span>
-            <span style="margin-left: 6px">还没有按契约生成的代码版本</span>
-          </template>
-        </div>
-        <details class="ad-struct-json">
-            <summary class="small muted">按字段看结构（生成上下文里的那一份）</summary>
-            <pre class="ad-struct-pre">{{ adStructureJSON }}</pre>
-          </details>
-        </template>
-        <div v-else class="small muted">这一版没有可展示的结构：正文里也抽不出接口或事件。</div>
-      </template>
     </div>
     <div class="card">
       <div class="ch"><span v-html="icon('git')" /><h3>{{ ART[S.editArt].n }} 版本线</h3><span class="spacer" /><span class="small muted">{{ (versions[S.editArt] || []).length }} 版 · 点任意版本查看</span></div>

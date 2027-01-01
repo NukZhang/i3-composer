@@ -78,10 +78,13 @@ test('VerifyView / BuildView / OrchView 显式挂载数据隔离边界提示且�
   assert.match(verifyVue, /import EnvDataBoundaryNotice from '\.\.\/components\/EnvDataBoundaryNotice\.vue'/);
   assert.match(verifyVue, /<EnvDataBoundaryNotice[\s\S]*?:boundary="testApp\?\.dataBoundary \|\| null"[\s\S]*?:origin="testApp\?\.origin \|\| ''"/);
 
-  // BuildView 启动预览页展示数据边界，且未启动实例时不伪造 http:// 预览域。
+  // BuildView 启动预览页展示数据边界，未启动实例时不伪造 http:// 预览域，且通用 PBC 提供真实 testApp 启停卡片（#IL7LQF）。
   assert.match(buildVue, /import EnvDataBoundaryNotice from '\.\.\/components\/EnvDataBoundaryNotice\.vue'/);
   assert.match(buildVue, /<EnvDataBoundaryNotice[\s\S]*?:origin="reportState\?\.testApp\?\.url \? \(reportState\.testApp\.origin \|\| ''\) : ''"/);
-  assert.match(buildVue, /通用示例未配置可操作的业务预览。/);
+  assert.match(buildVue, /data-testid="pbc-preview-card"/);
+  assert.match(buildVue, /data-testid="pbc-preview-start"/);
+  assert.match(buildVue, /data-testid="pbc-preview-open"/);
+  assert.match(buildVue, /data-testid="pbc-preview-stop"/);
 
   // OrchView 展示 SIT 数据边界，且采用响应式防溢出网格以适配 Super Agent 抽屉。
   assert.match(orchVue, /import EnvDataBoundaryNotice from '\.\.\/components\/EnvDataBoundaryNotice\.vue'/);
