@@ -281,18 +281,20 @@ type PrototypeDeliveryDraft struct {
 // ItemUpdated 是更新未开始工作项元信息的事实载荷。
 // 仅在工作项仍处于未开始态时生效，避免覆盖正在执行或已完成的历史。
 type ItemUpdated struct {
-	ID        string   `json:"id"`
-	Title     string   `json:"t,omitempty"`
-	PT        *int     `json:"pt,omitempty"`
-	Owner     *string  `json:"owner,omitempty"`
-	Parent    *string  `json:"parent,omitempty"`
-	Type      *string  `json:"type,omitempty"`
-	Mode      *string  `json:"mode,omitempty"`
-	Accept    []string `json:"accept,omitempty"`
-	Data      []string `json:"data,omitempty"`
-	DependsOn []string `json:"dependsOn,omitempty"`
-	AcceptBy  string   `json:"acceptBy,omitempty"`
-	ComplyBy  string   `json:"complyBy,omitempty"`
+	ClauseIDs  *[]string `json:"clauseIds,omitempty"`
+	ProtoPages *[]string `json:"protoPages,omitempty"`
+	ID         string    `json:"id"`
+	Title      string    `json:"t,omitempty"`
+	PT         *int      `json:"pt,omitempty"`
+	Owner      *string   `json:"owner,omitempty"`
+	Parent     *string   `json:"parent,omitempty"`
+	Type       *string   `json:"type,omitempty"`
+	Mode       *string   `json:"mode,omitempty"`
+	Accept     []string  `json:"accept,omitempty"`
+	Data       []string  `json:"data,omitempty"`
+	DependsOn  []string  `json:"dependsOn,omitempty"`
+	AcceptBy   string    `json:"acceptBy,omitempty"`
+	ComplyBy   string    `json:"complyBy,omitempty"`
 	// Clear* 标记 PATCH 显式清空对应可选字段，同时保持旧账本增量更新语义兼容。
 	ClearAccept    bool `json:"clearAccept,omitempty"`
 	ClearData      bool `json:"clearData,omitempty"`
@@ -415,26 +417,28 @@ type Step struct {
 // Parent 指向它挂在哪条 Story 下：task 自身没有 pbc 字段的语义负担，
 // 归属由 parent 决定（v3.2 的 story / task 分层渲染就靠它）。
 type Item struct {
-	ID        string `json:"id"`
-	Title     string `json:"t"`
-	PT        int    `json:"pt"`
-	St        string `json:"st"` // todo | doing | done
-	Owner     string `json:"owner"`
-	Kind      string `json:"kind"` // Story | Task
-	PBC       string `json:"pbc"`
-	Parent    string `json:"parent,omitempty"`
-	Type      string `json:"type"` // new | feature | defect | backlog | doc
-	Mode      string `json:"mode"` // fast | guided
-	Env       string `json:"env"`
-	Run       string `json:"run"` // idea | running | waiting | paused | blocked | failed | published
-	Step      int    `json:"step"`
-	Steps     []Step `json:"steps,omitempty"`
-	Version   string `json:"version,omitempty"`
-	Tag       string `json:"tag,omitempty"`
-	URL       string `json:"url,omitempty"`
-	By        string `json:"by,omitempty"`
-	Blocked   string `json:"blocked,omitempty"`
-	BlockedBy string `json:"blockedBy,omitempty"`
+	ClauseIDs  []string `json:"clauseIds,omitempty"`
+	ProtoPages []string `json:"protoPages,omitempty"`
+	ID         string   `json:"id"`
+	Title      string   `json:"t"`
+	PT         int      `json:"pt"`
+	St         string   `json:"st"` // todo | doing | done
+	Owner      string   `json:"owner"`
+	Kind       string   `json:"kind"` // Story | Task
+	PBC        string   `json:"pbc"`
+	Parent     string   `json:"parent,omitempty"`
+	Type       string   `json:"type"` // new | feature | defect | backlog | doc
+	Mode       string   `json:"mode"` // fast | guided
+	Env        string   `json:"env"`
+	Run        string   `json:"run"` // idea | running | waiting | paused | blocked | failed | published
+	Step       int      `json:"step"`
+	Steps      []Step   `json:"steps,omitempty"`
+	Version    string   `json:"version,omitempty"`
+	Tag        string   `json:"tag,omitempty"`
+	URL        string   `json:"url,omitempty"`
+	By         string   `json:"by,omitempty"`
+	Blocked    string   `json:"blocked,omitempty"`
+	BlockedBy  string   `json:"blockedBy,omitempty"`
 	// 最近一轮 run 的失败原因与 Dapr 终态（#53）。重跑时清空。
 	Failed       string               `json:"failed,omitempty"`
 	FailedStatus string               `json:"failedStatus,omitempty"`
@@ -499,10 +503,12 @@ type ItemSource struct {
 // Edition 记下确认时的第几版，ConfirmationSeq 是那条确认事实的序号：
 // 两者一起回答「这条工作项依据的是哪一版草稿、哪一次确认」。
 type ItemBacklogRef struct {
-	Generation      string `json:"generation"`
-	Edition         int    `json:"edition,omitempty"`
-	Story           string `json:"story"`
-	ConfirmationSeq int    `json:"confirmationSeq,omitempty"`
+	ClauseIDs       []string `json:"clauseIds,omitempty"`
+	ProtoPages      []string `json:"protoPages,omitempty"`
+	Generation      string   `json:"generation"`
+	Edition         int      `json:"edition,omitempty"`
+	Story           string   `json:"story"`
+	ConfirmationSeq int      `json:"confirmationSeq,omitempty"`
 }
 
 // RepairRef 固定这条修复项来自哪次验收失败。重验只处理仍有效的那次失败。
@@ -1106,6 +1112,12 @@ func apply(v *View, f Fact) error {
 			it.Accept = nil
 		} else if len(p.Accept) > 0 {
 			it.Accept = p.Accept
+		}
+		if p.ClauseIDs != nil {
+			it.ClauseIDs = *p.ClauseIDs
+		}
+		if p.ProtoPages != nil {
+			it.ProtoPages = *p.ProtoPages
 		}
 		if p.ClearData {
 			it.Data = nil

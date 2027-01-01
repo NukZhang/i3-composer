@@ -52,15 +52,17 @@ type backlogMaterializeRequest struct {
 //
 // 三种都逐条给出，不静默跳过。
 type backlogMaterializeOutcome struct {
-	StoryID  string   `json:"storyId"`
-	Title    string   `json:"title,omitempty"`
-	ItemID   string   `json:"itemId,omitempty"`
-	Status   string   `json:"status"`
-	Reason   string   `json:"reason,omitempty"`
-	Accept   []string `json:"accept,omitempty"`
-	Data     []string `json:"data,omitempty"`
-	AcceptBy string   `json:"acceptBy,omitempty"`
-	ComplyBy string   `json:"complyBy,omitempty"`
+	ClauseIDs  []string `json:"clauseIds,omitempty"`
+	ProtoPages []string `json:"protoPages,omitempty"`
+	StoryID    string   `json:"storyId"`
+	Title      string   `json:"title,omitempty"`
+	ItemID     string   `json:"itemId,omitempty"`
+	Status     string   `json:"status"`
+	Reason     string   `json:"reason,omitempty"`
+	Accept     []string `json:"accept,omitempty"`
+	Data       []string `json:"data,omitempty"`
+	AcceptBy   string   `json:"acceptBy,omitempty"`
+	ComplyBy   string   `json:"complyBy,omitempty"`
 	// AdmitPass 是按同一份准入判据自检的结论；AdmitMissing 是硬项里仍缺的标签。
 	AdmitPass    bool     `json:"admitPass"`
 	AdmitMissing []string `json:"admitMissing,omitempty"`
@@ -332,7 +334,7 @@ func existingBacklogItem(view *store.View, generationID string, story domain.Bac
 func (s *Server) buildBacklogItem(view *store.View, unitID string, job store.BacklogGeneration,
 	story domain.BacklogStory, acceptBy, complyBy string, defaultData []string, adText, actor string) (store.Item, backlogMaterializeOutcome, bool) {
 	outcome := backlogMaterializeOutcome{
-		StoryID: story.ID, Title: story.Title, Status: "failed",
+		ClauseIDs: story.ClauseIDs, ProtoPages: story.ProtoPages, StoryID: story.ID, Title: story.Title, Status: "failed",
 		AcceptBy: acceptBy, ComplyBy: complyBy,
 	}
 	if strings.TrimSpace(actor) == "" {
@@ -354,14 +356,14 @@ func (s *Server) buildBacklogItem(view *store.View, unitID string, job store.Bac
 		title = story.ID
 	}
 	item := store.Item{
-		Title: title, PT: 3, St: "todo", Owner: "—", Kind: "Story",
+		ClauseIDs: story.ClauseIDs, ProtoPages: story.ProtoPages, Title: title, PT: 3, St: "todo", Owner: "—", Kind: "Story",
 		PBC: unitID, Type: "feature", Mode: "fast", Env: "test", Run: "idea",
 		Accept: accept, Data: data, AcceptBy: acceptBy, ComplyBy: complyBy,
 		By: actor,
 		Source: &store.ItemSource{
 			Kind: "backlog",
 			Backlog: &store.ItemBacklogRef{
-				Generation: job.ID, Edition: job.Revision + 1,
+				ClauseIDs: story.ClauseIDs, ProtoPages: story.ProtoPages, Generation: job.ID, Edition: job.Revision + 1,
 				Story: story.ID, ConfirmationSeq: job.Confirmed,
 			},
 		},
@@ -392,6 +394,7 @@ func (s *Server) measuredBacklogOutcome(view *store.View, outcome backlogMateria
 	}
 	admission := domain.Admit(s.admitInput(view, it))
 	outcome.AdmitPass = admission.Pass
+	outcome.ClauseIDs, outcome.ProtoPages = it.ClauseIDs, it.ProtoPages
 	outcome.Accept, outcome.Data = it.Accept, it.Data
 	outcome.AcceptBy, outcome.ComplyBy = it.AcceptBy, it.ComplyBy
 	outcome.AdmitMissing = admitMissingLabels(admission)

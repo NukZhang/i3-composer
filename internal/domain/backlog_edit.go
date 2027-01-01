@@ -22,11 +22,13 @@ import (
 // BacklogStoryEdit 是 Story 上允许修订的字段。nil 表示这次不修改该字段，
 // 空指针与字段缺席都能区分为「改成空值」——提交空标题会被拒，不会悄悄清空。
 type BacklogStoryEdit struct {
-	Title      *string `json:"title,omitempty"`
-	Role       *string `json:"role,omitempty"`
-	Capability *string `json:"capability,omitempty"`
-	Value      *string `json:"value,omitempty"`
-	Priority   *string `json:"priority,omitempty"`
+	ClauseIDs  *[]string `json:"clauseIds,omitempty"`
+	ProtoPages *[]string `json:"protoPages,omitempty"`
+	Title      *string   `json:"title,omitempty"`
+	Role       *string   `json:"role,omitempty"`
+	Capability *string   `json:"capability,omitempty"`
+	Value      *string   `json:"value,omitempty"`
+	Priority   *string   `json:"priority,omitempty"`
 }
 
 // BacklogTestEdit 只允许改关联 Story：测试步骤来自 AT，改了就不是那份 AT 的用例了。
@@ -73,6 +75,12 @@ func NormalizeBacklogDraftEdit(edit BacklogDraftEdit) (BacklogDraftEdit, error) 
 		}
 		var err error
 		next := BacklogStoryEdit{}
+		if next.ClauseIDs, err = NormalizeBacklogTrace(story.ClauseIDs, false); err != nil {
+			return out, err
+		}
+		if next.ProtoPages, err = NormalizeBacklogTrace(story.ProtoPages, true); err != nil {
+			return out, err
+		}
 		for field, value := range map[string]**string{
 			"title": &next.Title, "role": &next.Role, "capability": &next.Capability, "value": &next.Value, "priority": &next.Priority,
 		} {
@@ -81,7 +89,7 @@ func NormalizeBacklogDraftEdit(edit BacklogDraftEdit) (BacklogDraftEdit, error) 
 				return out, fmt.Errorf("Story %s：%w", key, err)
 			}
 		}
-		if next.Title == nil && next.Role == nil && next.Capability == nil && next.Value == nil && next.Priority == nil {
+		if next.Title == nil && next.Role == nil && next.Capability == nil && next.Value == nil && next.Priority == nil && next.ClauseIDs == nil && next.ProtoPages == nil {
 			continue
 		}
 		if out.Stories == nil {
@@ -216,6 +224,12 @@ func ApplyBacklogDraftEdit(draft BacklogDraft, edit BacklogDraftEdit, isRole fun
 		set(&story.Capability, field.Capability)
 		set(&story.Value, field.Value)
 		set(&story.Priority, field.Priority)
+		if field.ClauseIDs != nil && !slices.Equal(*field.ClauseIDs, story.ClauseIDs) {
+			story.ClauseIDs, changed = slices.Clone(*field.ClauseIDs), true
+		}
+		if field.ProtoPages != nil && !slices.Equal(*field.ProtoPages, story.ProtoPages) {
+			story.ProtoPages, changed = slices.Clone(*field.ProtoPages), true
+		}
 	}
 	for id, field := range edit.Tasks {
 		task := &next.Tasks[tasks[id]]
@@ -268,8 +282,10 @@ type BacklogEditIssue struct {
 
 // BacklogConfirmCheck 是确认前的全部判据，也是一个固定版本的指纹来源。
 type BacklogConfirmCheck struct {
-	Eligible bool               `json:"eligible"`
-	Issues   []BacklogEditIssue `json:"issues"`
+	UncoveredClauses []string           `json:"uncoveredClauses,omitempty"`
+	UncoveredPages   []string           `json:"uncoveredPages,omitempty"`
+	Eligible         bool               `json:"eligible"`
+	Issues           []BacklogEditIssue `json:"issues"`
 	// StaleStories 是锁定输入上重算不出来、由页面投影标失效的 Story。
 	StaleStories []string `json:"staleStories"`
 	// Blocking 是仍未答复的阻塞待确认项编号。

@@ -425,6 +425,7 @@ func (s *Server) Handler() http.Handler {
 	// 只读定位：工作项点「来源」回到生成时锁定版本的原文段落（#158）。
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-ref", s.wrap(s.backlogRef))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tests", s.wrap(s.backlogTests))
+	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/coverage", s.wrap(s.backlogCoverage))
 	m.HandleFunc("GET /api/projects/{id}/orch", s.wrap(s.orch))
 	// 蓝图（#IL2RJ5）：单元清单 + 接口/事件元数据 + 单元之间的依赖边。
 	// 依赖边是项目级的整张图，登记一次写一份全量快照；接口/事件挂在单元上。
@@ -821,6 +822,8 @@ func toTask(it *store.Item) Task {
 
 // 列表和详情复用来源摘要，页面用同一份事实投影判断正文提示。
 type taskWithSource struct {
+	ClauseIDs  []string `json:"clauseIds,omitempty"`
+	ProtoPages []string `json:"protoPages,omitempty"`
 	Task
 	Source *itemSourceSummary `json:"source,omitempty"`
 }
@@ -841,7 +844,7 @@ type itemSourceSummary struct {
 }
 
 func toTaskWithSource(it *store.Item) taskWithSource {
-	out := taskWithSource{Task: toTask(it)}
+	out := taskWithSource{Task: toTask(it), ClauseIDs: it.ClauseIDs, ProtoPages: it.ProtoPages}
 	if src := it.Source; src != nil {
 		out.Source = &itemSourceSummary{
 			Kind: src.Kind, Provider: src.Provider, Repo: src.Repo,

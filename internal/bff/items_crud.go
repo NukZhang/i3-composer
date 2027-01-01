@@ -131,17 +131,19 @@ func (s *Server) itemHasAIDeliveryRun(ctx context.Context, pbc string, ids map[s
 }
 
 type itemUpdateRequest struct {
-	Title     *string   `json:"title"`
-	T         *string   `json:"t"`
-	PT        *int      `json:"pt"`
-	Owner     *string   `json:"owner"`
-	Type      *string   `json:"type"`
-	Mode      *string   `json:"mode"`
-	Accept    *[]string `json:"accept"`
-	Data      *[]string `json:"data"`
-	DependsOn *[]string `json:"dependsOn"`
-	AcceptBy  *string   `json:"acceptBy"`
-	ComplyBy  *string   `json:"complyBy"`
+	ClauseIDs  *[]string `json:"clauseIds,omitempty"`
+	ProtoPages *[]string `json:"protoPages,omitempty"`
+	Title      *string   `json:"title"`
+	T          *string   `json:"t"`
+	PT         *int      `json:"pt"`
+	Owner      *string   `json:"owner"`
+	Type       *string   `json:"type"`
+	Mode       *string   `json:"mode"`
+	Accept     *[]string `json:"accept"`
+	Data       *[]string `json:"data"`
+	DependsOn  *[]string `json:"dependsOn"`
+	AcceptBy   *string   `json:"acceptBy"`
+	ComplyBy   *string   `json:"complyBy"`
 }
 
 // updateItem 处理 PATCH /api/items/{id}?pbc=<unit>：修改未开始 Backlog 工作项元信息。
@@ -173,8 +175,8 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	}
 	var title string
 	if rawTitle == nil {
-		// 仅更新前置依赖（dependsOn）时允许省略 title，沿用工作项既有标题；其余场景仍要求显式传标题。
-		if in.DependsOn != nil && strings.TrimSpace(it.Title) != "" {
+		// 更新追溯编号或前置依赖时允许省略 title，沿用工作项既有标题；其余场景仍要求显式传标题。
+		if (in.DependsOn != nil || in.ClauseIDs != nil || in.ProtoPages != nil) && strings.TrimSpace(it.Title) != "" {
 			title = it.Title
 		} else {
 			return fmt.Errorf("%w：标题必填且不能为空", errBadRequest)
@@ -189,6 +191,12 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	patch := store.ItemUpdated{
 		ID:    c.ItemID,
 		Title: title,
+	}
+	if patch.ClauseIDs, err = domain.NormalizeBacklogTrace(in.ClauseIDs, false); err != nil {
+		return fmt.Errorf("%w：%v", errBadRequest, err)
+	}
+	if patch.ProtoPages, err = domain.NormalizeBacklogTrace(in.ProtoPages, true); err != nil {
+		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 	if in.PT != nil {
 		if *in.PT < 0 || *in.PT > 99 {

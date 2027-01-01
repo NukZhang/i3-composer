@@ -18,6 +18,7 @@ import (
 )
 
 type BacklogSource struct {
+	UnitID       string      `json:"-"`
 	StructuredAD *ADContract `json:"-"`
 	ProtoSummary string      `json:"-"`
 	Kind         string      `json:"kind"`
@@ -47,6 +48,8 @@ const BacklogInferredIDPrefix = "US-AUTO-"
 const StaleBacklogStory = "stale"
 
 type BacklogStory struct {
+	ClauseIDs      []string           `json:"clauseIds,omitempty"`
+	ProtoPages     []string           `json:"protoPages,omitempty"`
 	GenerationMode string             `json:"generationMode,omitempty"`
 	Model          string             `json:"model,omitempty"`
 	ADRefs         []string           `json:"adRefs,omitempty"`
@@ -67,6 +70,8 @@ type BacklogStory struct {
 }
 
 type BacklogTask struct {
+	ClauseIDs       []string           `json:"clauseIds,omitempty"`
+	ProtoPages      []string           `json:"protoPages,omitempty"`
 	ID              string             `json:"id"`
 	StoryID         string             `json:"storyId"`
 	IDDeclared      bool               `json:"idDeclared,omitempty"`
@@ -80,6 +85,8 @@ type BacklogTask struct {
 }
 
 type BacklogTest struct {
+	ClauseIDs    []string           `json:"clauseIds,omitempty"`
+	ProtoPages   []string           `json:"protoPages,omitempty"`
 	ID           string             `json:"id"`
 	Title        string             `json:"title"`
 	Given        string             `json:"given"`
@@ -249,6 +256,16 @@ func GenerateBacklogPlan(sources []BacklogSource) (BacklogPlan, error) {
 			return BacklogPlan{}, fmt.Errorf("Backlog Task 数量超过 %d", backlogRowLimit)
 		}
 	}
+	supportingTrace(sources, anchors, plan.Stories)
+	byID := make(map[string]*BacklogStory, len(plan.Stories))
+	for i := range plan.Stories {
+		byID[plan.Stories[i].ID] = &plan.Stories[i]
+	}
+	for i := range plan.Tasks {
+		task := &plan.Tasks[i]
+		story := byID[task.StoryID]
+		task.ClauseIDs, task.ProtoPages = story.ClauseIDs, story.ProtoPages
+	}
 	assignBacklogTaskDisplayIDs(plan.Tasks)
 	if len(plan.Stories) == 0 {
 		plan.EmptyReason = "PRD 中缺少写明角色、能力和价值的当前范围 Story"
@@ -329,7 +346,9 @@ func GenerateBacklogChecks(sources []BacklogSource, plan BacklogPlan) (BacklogCh
 				}
 			}
 		}
-		test.Sources = []BacklogSourceRef{at.ref(block.start, last)}
+		var traceLast int
+		test.ClauseIDs, test.ProtoPages, traceLast = blockTrace(block)
+		test.Sources = []BacklogSourceRef{at.ref(block.start, max(last, traceLast))}
 		for _, link := range reverse[test.ID] {
 			linked[link.storyID] = true
 			test.Sources = append(test.Sources, link.ref)
@@ -746,6 +765,8 @@ func parseBacklogStory(prd BacklogSource, block backlogBlock) backlogStoryEntry 
 		DependsOn: []string{}, AcceptanceIDs: []string{},
 	}
 	entry := backlogStoryEntry{}
+	var traceLast int
+	story.ClauseIDs, story.ProtoPages, traceLast = blockTrace(block)
 	last := block.narrativeLine
 	taskLine := 0
 	taskOwnerDeclared := false
@@ -797,6 +818,10 @@ func parseBacklogStory(prd BacklogSource, block backlogBlock) backlogStoryEntry 
 		story.Title = story.Capability
 	}
 	story.Sources = []BacklogSourceRef{prd.ref(block.start, last)}
+	// 旧草稿按完整行号核对引用，延长原引用会使历史 Story 被误判失效。
+	if traceLast > last {
+		story.Sources = append(story.Sources, prd.ref(last+1, traceLast))
+	}
 	entry.story = story
 	return entry
 }

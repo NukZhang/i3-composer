@@ -156,6 +156,7 @@ func inputCites(sources []domain.BacklogSource, loc backlogRefLocation) (domain.
 //   - 失效 Story 仍在 stories 里（带 stale 与原因），但不计入 confirmable；
 //   - 失效故事下的 Task 移出正列、列进 staleTasks，草稿确认与页面同一口径，不出现两处不一致。
 type backlogViewDraft struct {
+	coverage domain.BacklogCoverageReport
 	domain.BacklogDraft
 	StaleStories []string `json:"staleStories"`
 	StaleTasks   []string `json:"staleTasks"`
@@ -216,6 +217,10 @@ func (s *Server) backlogViewDraft(r *http.Request, job store.BacklogGeneration) 
 	if job.ConfirmedSnapshot != nil {
 		view.ConfirmedSnapshot = job.ConfirmedSnapshot
 	}
+	for i := range sources {
+		sources[i].UnitID = job.UnitID
+	}
+	view.coverage = domain.EvaluateBacklogCoverage(sources, *draftForRead(job))
 	view.Check = checkBacklogView(view, answers)
 	if job.Rejection != nil {
 		rejection := *job.Rejection
@@ -341,8 +346,12 @@ func projectBacklogView(sources []domain.BacklogSource, draft *domain.BacklogDra
 // checkBacklogView 按页面上看到的那份投影逐项核对：#160 要求确认前列出
 // 结构错误、失效引用、阻塞待确认项与无验收 Story，编辑过程中也要看得到还差什么。
 func checkBacklogView(view *backlogViewDraft, answers map[string]domain.BacklogAnswer) domain.BacklogConfirmCheck {
-	return domain.CheckBacklogConfirmation(view.BacklogDraft, func(role string) bool { return Role(role).Valid() },
+	check := domain.CheckBacklogConfirmation(view.BacklogDraft, func(role string) bool { return Role(role).Valid() },
 		view.StaleStories, answers)
+	// 覆盖缺口只供确认人核对，不改变既有准入判定。
+	check.UncoveredClauses = view.coverage.Clauses.Uncovered
+	check.UncoveredPages = view.coverage.ProtoPages.Uncovered
+	return check
 }
 
 // gapDeferred 判断一条缺口是否只属于已标失效的 Story：失效 Story 已经带着原因
