@@ -179,7 +179,7 @@ func (a *Activities) autoSyncDefaultGitLab(
 			GroupPath:     cfg.Group,
 			Slug:          scm.GitLabRepoSlug(unit.ID),
 			Name:          scm.GitLabProjectDisplayName(unit.Name, unit.ID),
-			Description:   fmt.Sprintf("i3 Composer 交付单元仓库（项目：%s / 单元：%s）", projectName, unit.Name),
+			Description:   fmt.Sprintf("Ginloop 交付单元仓库（项目：%s / 单元：%s）", projectName, unit.Name),
 			Visibility:    cfg.Visibility,
 			DefaultBranch: cfg.Branch,
 		})
@@ -202,12 +202,30 @@ func (a *Activities) autoSyncDefaultGitLab(
 			store.FactUnitRepoBound, "i3-pipeline", map[string]any{"id": unit.ID, "repo": repoBinding})
 	}
 
+	var projectMacroAD *store.ADDesignRunView
+	if unit.Proj != "" {
+		if designFacts, derr := reg.Load(ctx, store.ADDesignLedger); derr == nil {
+			if runs, rerr := store.ProjectADDesignRuns(designFacts, unit.Proj); rerr == nil && runs != nil {
+				for i := len(runs.Runs) - 1; i >= 0; i-- {
+					rv := &runs.Runs[i]
+					if rv.State == domain.ADDesignStateDone && !rv.Voided && rv.Design != nil &&
+						domain.ADDesignIsProjectRun(rv.Run.Scope, rv.Run.Mode) {
+						cp := *rv
+						projectMacroAD = &cp
+						break
+					}
+				}
+			}
+		}
+	}
+
 	files := store.BuildUnitRepoFiles(store.UnitRepoBundleInput{
-		ProjectName:   projectName,
-		Unit:          unit,
-		BRD:           brd,
-		View:          v,
-		ReadPrototype: a.D.ReadPrototype,
+		ProjectName:    projectName,
+		Unit:           unit,
+		BRD:            brd,
+		View:           v,
+		ProjectMacroAD: projectMacroAD,
+		ReadPrototype:  a.D.ReadPrototype,
 	})
 	if len(files) == 0 {
 		return nil

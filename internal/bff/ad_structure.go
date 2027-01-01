@@ -459,27 +459,34 @@ func (s *Server) saveADStructure(w http.ResponseWriter, r *http.Request, c reqCt
 			note = "确认结构化契约"
 		}
 	}
+	at := nowStamp()
+	by := s.seat(c)
+	md := cur.MD
+	if in.Action == "confirm" {
+		md = s.adMarkdownForWrite(r.Context(), c.PBC, cur.MD, nv, by, at, next)
+	}
 	ver := domain.Version{
-		T: domain.AD, V: nv, At: nowStamp(), By: s.seat(c),
+		T: domain.AD, V: nv, At: at, By: by,
 		Source: domain.SourceManual, DF: domain.DeriveRefs(domain.AD, latest), St: domain.StDraft,
-		Note: note, MD: cur.MD, Structured: &next,
+		Note: note, MD: md, Structured: &next,
 	}
 	// 编辑即清授权（T6）：这次落出的结构摘要与当前有效授权的摘要不同时，同时追加一条
 	// 撤销事实（reason=content-changed，by=操作人）。撤销与新版结构在同一次写入里
 	// 落链（Before 共用一次 head CAS）：读者要么看到旧结构 + 旧授权，要么看到新结构 +
 	// 已撤销授权，不会读到「新内容还挂着旧授权」的中间态。
-	revoked := adAutoRevokeOnEdit(v, c.PBC, next, s.seat(c), domain.ADRevokeReasonContentChanged)
+	revoked := adAutoRevokeOnEdit(v, c.PBC, next, by, domain.ADRevokeReasonContentChanged)
 	cond := store.AppendCondition{AfterSeq: v.Seq}
 	if revoked != nil {
 		cond.Before = []store.PendingFact{{Type: store.FactADAuthorizationRevoked, Payload: *revoked}}
 	}
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactDrafted, s.seat(c), ver, cond); err != nil {
+	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactDrafted, by, ver, cond); err != nil {
 		if errors.Is(err, store.ErrSnapshotChanged) {
 			return adWriteConflict(w, cur, v.ADAuthorizations().Writes(), firstNonEmpty(r.Header.Get("If-Match"), in.Expected))
 		}
 		return err
 	}
 	s.publish(c.PBC, "artifact.drafted", map[string]any{"artifact": string(domain.AD), "version": nv})
+	s.TriggerDefaultGitLabDocSync(c.PBC, by, fmt.Sprintf("同步 AD %s（%s）", nv, note))
 	out := map[string]any{
 		"artifact": domain.AD, "version": nv, "confirmed": next.Confirmed,
 		"confirmedBy": next.ConfirmedBy, "confirmedAt": next.ConfirmedAt,
@@ -638,6 +645,7 @@ func (s *Server) adAuthorize(w http.ResponseWriter, r *http.Request, c reqCtx) e
 	s.publish(c.PBC, store.FactADAuthorizationGranted, map[string]any{
 		"grantId": grant.GrantID, "adVersion": grant.ADVersion, "digest": grant.Digest,
 	})
+	s.TriggerDefaultGitLabDocSync(c.PBC, s.seat(c), fmt.Sprintf("同步已授权 AD %s（%s）", grant.ADVersion, grant.GrantID))
 	out := map[string]any{
 		"grantId": grant.GrantID, "unit": grant.Unit, "adVersion": grant.ADVersion,
 		"digest": grant.Digest, "scope": grant.Scope, "by": grant.By, "at": grant.At,
@@ -778,24 +786,28 @@ func (s *Server) adRollbackStructure(w http.ResponseWriter, r *http.Request, c r
 		note = "回退自 AD " + src.V
 	}
 	latest := func(x domain.Artifact) string { return domain.Latest(v.Versions, x) }
+	at := nowStamp()
+	by := s.seat(c)
+	md := s.adMarkdownForWrite(r.Context(), c.PBC, src.MD, nv, by, at, next)
 	ver := domain.Version{
-		T: domain.AD, V: nv, At: nowStamp(), By: s.seat(c),
+		T: domain.AD, V: nv, At: at, By: by,
 		Source: domain.SourceManual, DF: domain.DeriveRefs(domain.AD, latest), St: domain.StDraft,
-		Note: note, MD: src.MD, Structured: &next,
+		Note: note, MD: md, Structured: &next,
 	}
 	// 回退不继承授权：当前若还有有效授权，同一笔写入里追加一条撤销事实。
-	revoked := adAutoRevokeOnEdit(v, c.PBC, next, s.seat(c), domain.ADRevokeReasonRollback)
+	revoked := adAutoRevokeOnEdit(v, c.PBC, next, by, domain.ADRevokeReasonRollback)
 	cond := store.AppendCondition{AfterSeq: v.Seq}
 	if revoked != nil {
 		cond.Before = []store.PendingFact{{Type: store.FactADAuthorizationRevoked, Payload: *revoked}}
 	}
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactDrafted, s.seat(c), ver, cond); err != nil {
+	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactDrafted, by, ver, cond); err != nil {
 		if errors.Is(err, store.ErrSnapshotChanged) {
 			return adWriteConflict(w, cur, v.ADAuthorizations().Writes(), firstNonEmpty(r.Header.Get("If-Match"), in.Expected))
 		}
 		return err
 	}
 	s.publish(c.PBC, "artifact.drafted", map[string]any{"artifact": string(domain.AD), "version": nv})
+	s.TriggerDefaultGitLabDocSync(c.PBC, by, fmt.Sprintf("同步回退 AD %s（自 %s）", nv, src.V))
 	out := map[string]any{
 		"artifact": domain.AD, "version": nv, "from": src.V, "note": note,
 		"etag": adStructureETag(ver, v.ADAuthorizations().Writes()+1), "confirmed": next.Confirmed,
@@ -871,4 +883,38 @@ func adPreviousADStructure(v *store.View, cur string) *domain.ADContract {
 		}
 	}
 	return nil
+}
+
+// adMarkdownForWrite 在写入结构化 AD（编辑 / 对象确认 / 撤销确认 / 整份确认 / 回退）时决定 ver.MD：
+//   - 若原 MD 为空、原 MD 本就是自动派生、或契约属于 v2 结构化模型，则同步重渲完整 Markdown，消除空正文与结构漂移；
+//   - 若原 MD 是人工手写的老 v1 正文（非空、非派生且 schemaVersion < 2），则原样保留不覆写，兼容历史手写工作流。
+func (s *Server) adMarkdownForWrite(ctx context.Context, unitID, curMD, version, by, at string, next domain.ADContract) string {
+	if strings.TrimSpace(curMD) != "" && !domain.IsGeneratedADMarkdown(curMD) && domain.EffectiveADSchemaVersion(next) < domain.ADContractSchemaVersion {
+		return curMD
+	}
+	meta := domain.ADMarkdownMeta{
+		UnitID:      unitID,
+		Version:     version,
+		StageScope:  next.StageScope,
+		By:          by,
+		At:          at,
+		Confirmed:   next.Confirmed,
+		ConfirmedBy: next.ConfirmedBy,
+		ConfirmedAt: next.ConfirmedAt,
+	}
+	if unit, err := s.registeredUnit(ctx, unitID); err == nil {
+		meta.UnitName = unit.Name
+		meta.ProjectID = unit.Proj
+		if unit.Proj != "" {
+			if pv, perr := s.loadProjects(ctx); perr == nil {
+				for _, p := range pv.Projects {
+					if p.ID == unit.Proj {
+						meta.ProjectName = p.Name
+						break
+					}
+				}
+			}
+		}
+	}
+	return domain.RenderADMarkdown(next, meta)
 }

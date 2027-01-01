@@ -352,3 +352,79 @@ func TestADStructureViewCarriesCodeContractTrace(t *testing.T) {
 		t.Fatalf("历史版本视图也要带契约引用：%v", versionOut)
 	}
 }
+
+func TestADStructureV2UpdateAndConfirmKeepsMarkdownSyncedAndPreservesV1(t *testing.T) {
+	h := newHarness(t)
+	registerUnit(t, h.st, "ad-v2-sync")
+
+	// 1) 写入存量 v2 详细 AD（MD 为空）。
+	seedV2 := &domain.ADContract{
+		SchemaVersion: domain.ADContractSchemaVersion,
+		StageScope:    domain.ADStageScopePBCDetail,
+		PBCs:          []domain.ADPBC{{ID: "PBC-001", Name: "设备域", Responsibility: "设备全生命周期"}},
+		APIs:          []domain.ADAPI{{ID: "API-001", ProviderPBCID: "PBC-001", Direction: "north_south", Name: "查询设备", Method: "GET", Path: "/api/devices"}},
+	}
+	if _, err := h.st.Append(t.Context(), "ad-v2-sync", store.FactArtifactDrafted, "x-architect", domain.Version{
+		T: domain.AD, V: "1.0.1", St: domain.StDraft, By: "x-architect", MD: "", Structured: seedV2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2) 通过 action=update 增补新接口：新草稿应自动持久化带标记的完整 Markdown，且无假冲突。
+	resp, out := h.do(t, http.MethodPut, "/api/artifacts/ad-structure?pbc=ad-v2-sync", map[string]any{
+		"action": "update", "expected": "1.0.1",
+		"structure": map[string]any{
+			"apis": []map[string]any{{
+				"id": "API-002", "providerPbcId": "PBC-001", "direction": "north_south",
+				"name": "报废设备", "method": "POST", "path": "/api/devices/retire",
+			}},
+		},
+	}, RolePA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("update v2 AD = %d %+v", resp.StatusCode, out)
+	}
+	vUpdated := mustView(t, h, "ad-v2-sync")
+	latestUpd, ok := adLatestVersion(vUpdated)
+	if !ok || !domain.IsGeneratedADMarkdown(latestUpd.MD) || !strings.Contains(latestUpd.MD, "/api/devices/retire") {
+		t.Fatalf("v2 update 应实时刷新带标记的完整 MD，实得 len=%d", len(latestUpd.MD))
+	}
+	if res := domain.ResolveADStructure("ad-v2-sync", latestUpd); len(res.Conflicts) != 0 {
+		t.Fatalf("自动刷新的 v2 MD 不应触发假冲突：%v", res.Conflicts)
+	}
+
+	// 3) 整份 confirm 后同样持久化最新 MD（含已确认状态）。
+	resp, out = h.do(t, http.MethodPut, "/api/artifacts/ad-structure?pbc=ad-v2-sync", map[string]any{
+		"action": "confirm", "expected": latestUpd.V, "structure": latestUpd.Structured,
+	}, RolePA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("confirm v2 AD = %d %+v", resp.StatusCode, out)
+	}
+	vConfirmed := mustView(t, h, "ad-v2-sync")
+	latestConf, _ := adLatestVersion(vConfirmed)
+	if !domain.IsGeneratedADMarkdown(latestConf.MD) || !strings.Contains(latestConf.MD, "已确认") {
+		t.Fatalf("confirm v2 AD 应刷新确认态到 MD：\n%s", latestConf.MD[:min(400, len(latestConf.MD))])
+	}
+
+	// 4) 老 v1 手写 Markdown（无自动生成标记）：confirm 时严禁覆写人工手写正文。
+	registerUnit(t, h.st, "ad-v1-hand")
+	v1Orig := adStructureMD + "\n<!-- custom human note -->\n"
+	v1 := seedADStructure(t, h, "ad-v1-hand", v1Orig)
+	resp, _ = h.do(t, http.MethodPut, "/api/artifacts/ad-structure?pbc=ad-v1-hand", map[string]any{
+		"action": "extract", "expected": v1,
+	}, RolePA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("extract v1 = %d", resp.StatusCode)
+	}
+	viewV1 := adStructureViewOf(t, h, "ad-v1-hand", RolePA)
+	draftV1 := viewV1["resolution"].(map[string]any)["draft"]
+	resp, out = h.do(t, http.MethodPut, "/api/artifacts/ad-structure?pbc=ad-v1-hand", map[string]any{
+		"action": "confirm", "expected": viewV1["version"].(string), "structure": draftV1,
+	}, RolePA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("confirm v1 = %d %+v", resp.StatusCode, out)
+	}
+	latestV1, _ := adLatestVersion(mustView(t, h, "ad-v1-hand"))
+	if latestV1.MD != v1Orig {
+		t.Fatalf("老 v1 人工手写 MD 确认时严禁被自动覆盖，got:\n%s", latestV1.MD)
+	}
+}

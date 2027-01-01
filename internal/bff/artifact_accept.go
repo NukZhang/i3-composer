@@ -80,7 +80,11 @@ func checkArtifactAccept(v *store.View, t domain.Artifact, version string) artif
 		out.Blocked = fmt.Sprintf("%s %s 已被更新的版本取代（当前最新 %s），请重新选择要接受的版本", artifactAction(t), version, latest)
 		return out
 	}
-	if strings.TrimSpace(ver.MD) == "" && len(ver.Files) == 0 {
+	if t == domain.AD && strings.TrimSpace(ver.MD) == "" && ver.Structured != nil && ver.Structured.IsMacroSkeleton() {
+		out.Blocked = fmt.Sprintf("AD %s 仅为阶段一宏观战略骨架，请先生成 PBC 详细 AD 再接受", version)
+		return out
+	}
+	if strings.TrimSpace(ver.MD) == "" && len(ver.Files) == 0 && !(t == domain.AD && ver.Structured != nil && !ver.Structured.IsMacroSkeleton()) {
 		out.Blocked = fmt.Sprintf("%s %s 没有正文，先把内容补齐再接受", artifactAction(t), version)
 		return out
 	}
@@ -218,6 +222,16 @@ func (s *Server) acceptArtifact(w http.ResponseWriter, r *http.Request, c reqCtx
 		accepted.At = nowStamp()
 		accepted.By = c.Role.String()
 		accepted.Note = acceptNote(check.Version, in.Reason)
+		if t == domain.AD && strings.TrimSpace(accepted.MD) == "" && accepted.Structured != nil && !accepted.Structured.IsMacroSkeleton() {
+			accepted.MD = domain.EffectiveADMarkdown(accepted, domain.ADMarkdownMeta{
+				ProjectID: unit.Proj,
+				UnitID:    unit.ID,
+				UnitName:  unit.Name,
+				Version:   accepted.V,
+				By:        accepted.By,
+				At:        accepted.At,
+			})
+		}
 		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactAccepted, c.Role.String(), accepted,
 			store.AppendCondition{AfterSeq: len(facts)}); err != nil {
 			if errors.Is(err, store.ErrSnapshotChanged) {
@@ -226,6 +240,7 @@ func (s *Server) acceptArtifact(w http.ResponseWriter, r *http.Request, c reqCtx
 			return err
 		}
 		s.publish(c.PBC, "artifact.accepted", map[string]any{"artifact": string(t), "version": accepted.V})
+		s.TriggerDefaultGitLabDocSync(c.PBC, c.Role.String(), fmt.Sprintf("同步已接受 %s %s", artifactAction(t), accepted.V))
 		writeJSON(w, http.StatusOK, artifactAcceptResponse(accepted, false))
 		return nil
 	}

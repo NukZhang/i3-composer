@@ -349,7 +349,14 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 		(len(design.Aggregates) == 0 && len(design.Tables) == 0 && len(design.APIs) == 0 && len(design.Components) == 0)
 
 	s.unitRegistryMu.Lock()
-	defer s.unitRegistryMu.Unlock()
+	registryLocked := true
+	unlockRegistry := func() {
+		if registryLocked {
+			registryLocked = false
+			s.unitRegistryMu.Unlock()
+		}
+	}
+	defer unlockRegistry()
 
 	// 幂等：同一运行同一 PBC 已经绑定过且单元仍在，直接回执，不重复写事实。
 	// 宏观战略快照绑定不写入 AD 1.0.1 草稿，因此无论该单元当前是否已有 AD 版本，只要绑定事实与单元均有效即幂等回执。
@@ -453,13 +460,23 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 		}
 	}
 
+	createdNewUnit := !found
 	// 宏观战略快照（仅 A+B）：只创建/关联交付单元并持久化绑定关系（FactADDesignPBCBound），
 	// 不向单元账本写入半截 AD 1.0.1 骨架草稿；等补齐 PRD / AT（及可选原型）后再生成首版完整详细 AD 1.0.1。
 	if isMacroSnapshot {
 		if err := s.appendADBindFact(ctx, c, proj, run.Run.RunID, *pbc, unit, ""); err != nil {
 			return err
 		}
+		unlockRegistry()
 		out := adBindResponse(proj, run.Run.RunID, pbc, unit, "", domain.Version{}, nil, true, false)
+		if createdNewUnit {
+			if syncRes, repoErr := s.provisionUnitDefaultGitLab(ctx, unit, c.Role.String()); repoErr != nil {
+				out["repoError"] = repoErr.Error()
+			} else if syncRes != nil {
+				out["repo"] = syncRes.Repo
+				out["repoSync"] = syncRes
+			}
+		}
 		writeJSON(w, http.StatusCreated, out)
 		return nil
 	}
@@ -501,10 +518,32 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 	}
 	latest := func(x domain.Artifact) string { return domain.Latest(v.Versions, x) }
 	bindNote := fmt.Sprintf("显式确认绑定自分阶段设计快照 %s 的候选 PBC %s（未确认、未授权）", run.Run.RunID, pbc.ID)
+	stamp := nowStamp()
+	projName := ""
+	if pv, perr := s.loadProjects(ctx); perr == nil {
+		for _, pr := range pv.Projects {
+			if pr.ID == proj {
+				projName = pr.Name
+				break
+			}
+		}
+	}
+	bindMD := domain.RenderADMarkdown(scoped, domain.ADMarkdownMeta{
+		ProjectID:   proj,
+		ProjectName: projName,
+		UnitID:      unit.ID,
+		UnitName:    unit.Name,
+		Version:     nv,
+		StageScope:  scoped.StageScope,
+		RunID:       run.Run.RunID,
+		By:          c.Role.String(),
+		At:          stamp,
+	})
 	ver := domain.Version{
-		T: domain.AD, V: nv, At: nowStamp(), By: c.Role.String(),
+		T: domain.AD, V: nv, At: stamp, By: c.Role.String(),
 		Source: domain.SourceManual, DF: domain.DeriveRefs(domain.AD, latest), St: domain.StDraft,
 		Note:       bindNote,
+		MD:         bindMD,
 		Structured: &scoped,
 	}
 	if _, err := s.Log.Append(ctx, unit.ID, store.FactArtifactDrafted, c.Role.String(), ver,
@@ -521,7 +560,18 @@ func (s *Server) adOverviewBind(w http.ResponseWriter, r *http.Request, c reqCtx
 	if err := s.appendADBindFact(ctx, c, proj, run.Run.RunID, *pbc, unit, nv); err != nil {
 		return err
 	}
+	unlockRegistry()
 	out := adBindResponse(proj, run.Run.RunID, pbc, unit, nv, ver, nil, false, false)
+	if createdNewUnit {
+		if syncRes, repoErr := s.provisionUnitDefaultGitLab(ctx, unit, c.Role.String()); repoErr != nil {
+			out["repoError"] = repoErr.Error()
+		} else if syncRes != nil {
+			out["repo"] = syncRes.Repo
+			out["repoSync"] = syncRes
+		}
+	} else {
+		s.TriggerDefaultGitLabDocSync(unit.ID, c.Role.String(), fmt.Sprintf("同步绑定 AD %s（%s）", nv, run.Run.RunID))
+	}
 	writeJSON(w, http.StatusCreated, out)
 	return nil
 }

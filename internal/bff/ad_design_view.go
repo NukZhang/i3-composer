@@ -530,19 +530,23 @@ func (s *Server) appendADDraft(r *http.Request, c reqCtx, v *store.View, cur dom
 		return "", nil, domain.Version{}, fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 	latest := func(x domain.Artifact) string { return domain.Latest(v.Versions, x) }
+	at := nowStamp()
+	by := s.seat(c)
+	md := s.adMarkdownForWrite(r.Context(), c.PBC, cur.MD, nv, by, at, next)
 	ver := domain.Version{
-		T: domain.AD, V: nv, At: nowStamp(), By: s.seat(c),
+		T: domain.AD, V: nv, At: at, By: by,
 		Source: domain.SourceManual, DF: domain.DeriveRefs(domain.AD, latest), St: domain.StDraft,
-		Note: note, MD: cur.MD, Structured: &next,
+		Note: note, MD: md, Structured: &next,
 	}
-	revoked := adAutoRevokeOnEdit(v, c.PBC, next, s.seat(c), domain.ADRevokeReasonContentChanged)
+	revoked := adAutoRevokeOnEdit(v, c.PBC, next, by, domain.ADRevokeReasonContentChanged)
 	cond := store.AppendCondition{AfterSeq: v.Seq}
 	if revoked != nil {
 		cond.Before = []store.PendingFact{{Type: store.FactADAuthorizationRevoked, Payload: *revoked}}
 	}
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactDrafted, s.seat(c), ver, cond); err != nil {
+	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactDrafted, by, ver, cond); err != nil {
 		return "", nil, domain.Version{}, err
 	}
 	s.publish(c.PBC, "artifact.drafted", map[string]any{"artifact": string(domain.AD), "version": nv})
+	s.TriggerDefaultGitLabDocSync(c.PBC, by, fmt.Sprintf("同步 AD %s（%s）", nv, note))
 	return nv, revoked, ver, nil
 }

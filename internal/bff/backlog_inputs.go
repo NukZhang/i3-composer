@@ -355,6 +355,7 @@ func (s *Server) backlogInput(scope backlogScope, brd *store.BRDVersion, pbc *st
 	var source store.Fact
 	var state, content string
 	var protoRef int
+	var macroSkeletonAD bool
 	switch kind {
 	case backlogBRDKind:
 		row.Location = "brd"
@@ -375,6 +376,17 @@ func (s *Server) backlogInput(scope backlogScope, brd *store.BRDVersion, pbc *st
 		if ver, ok := domain.LatestVersion(pbc.Versions, t); ok {
 			source = scope.unitFacts[pbc.LatestArtifactFactSeq(t)-1]
 			row.Version, state, content, protoRef = ver.V, ver.St, ver.MD, ver.PrototypeImportSeq
+			if t == domain.AD && strings.TrimSpace(content) == "" && ver.Structured != nil {
+				if ver.Structured.IsMacroSkeleton() {
+					macroSkeletonAD = true
+				} else {
+					content = domain.EffectiveADMarkdown(ver, domain.ADMarkdownMeta{
+						ProjectID: scope.unit.Proj,
+						UnitID:    scope.unit.ID,
+						UnitName:  scope.unit.Name,
+					})
+				}
+			}
 		}
 	}
 	if source.Seq == 0 {
@@ -400,7 +412,9 @@ func (s *Server) backlogInput(scope backlogScope, brd *store.BRDVersion, pbc *st
 			row.Digest = artifacts.DigestOf([]byte(content))
 		}
 		row.Status = store.BacklogInputReady
-		if !validBacklogMarkdown(content) {
+		if macroSkeletonAD {
+			row.Status, row.Reason = store.BacklogInputInvalid, "当前 AD 仅为阶段一宏观战略骨架，请先生成 PBC 详细 AD"
+		} else if !validBacklogMarkdown(content) {
 			row.Status, row.Reason = store.BacklogInputInvalid, "正文为空或含有不支持的字符，需要有效的 UTF-8 Markdown"
 		}
 	}

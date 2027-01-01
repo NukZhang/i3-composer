@@ -99,6 +99,11 @@ func TestDesignPBCDetailInjectsPRDATProtoAndWritesUnitDraft(t *testing.T) {
 	m.reply[domain.ADDesignStageE] = fixtureE
 	m.reply[domain.ADDesignStageF] = fixtureF
 
+	var syncCalls []string
+	acts.D.SyncUnitRepoDoc = func(uid, actor, message string) {
+		syncCalls = append(syncCalls, uid+"|"+actor+"|"+message)
+	}
+
 	pbcIn := wf.DesignRunInput{
 		RunID: "adrun-pbc-detail-1", ProjectID: proj, Scope: "pbc:" + unitID,
 		Mode: domain.ADDesignModePBCDetail, UnitID: unitID, PBCID: "PBC-001",
@@ -171,6 +176,27 @@ func TestDesignPBCDetailInjectsPRDATProtoAndWritesUnitDraft(t *testing.T) {
 	}
 	if !hasPRDRef || !hasATRef {
 		t.Fatalf("单元 AD 草稿 DF 应包含 PRD 1.0.2 与 AT 1.0.1：%+v", adVer.DF)
+	}
+	// 6. 校验落稿同时持久化了带机读标记的完整 Markdown，且无假冲突并触发一次仓库同步。
+	if !domain.IsGeneratedADMarkdown(adVer.MD) {
+		t.Fatalf("writePBCDetailDraft 应持久化带机读标记的完整 AD Markdown，实得：\n%s", adVer.MD)
+	}
+	if !strings.Contains(adVer.MD, "验收") || !strings.Contains(adVer.MD, "sourceVersions") && !strings.Contains(adVer.MD, "adrun-macro-base") {
+		t.Fatalf("持久化 AD Markdown 应包含 PBC 名称与上游宏观 RunID：\n%s", adVer.MD)
+	}
+	resolved := domain.ResolveADStructure(unitID, adVer)
+	if len(resolved.Conflicts) != 0 {
+		t.Fatalf("自动生成的 AD Markdown 不应触发假冲突：%v", resolved.Conflicts)
+	}
+	if len(syncCalls) != 1 || !strings.HasPrefix(syncCalls[0], unitID+"|") {
+		t.Fatalf("首次落稿应触发一次 SyncUnitRepoDoc，实得：%v", syncCalls)
+	}
+	// 幂等重放阶段 F 不应重复写入草稿或重复触发仓库同步。
+	if _, err := acts.DesignStageF(ctx, wf.DesignStageInput{DesignRunInput: pbcIn, Stage: "F", OpID: "pbc/F"}); err != nil {
+		t.Fatalf("幂等重放阶段 F 失败：%v", err)
+	}
+	if len(syncCalls) != 1 {
+		t.Fatalf("幂等重放阶段 F 不应重复触发 SyncUnitRepoDoc，实得：%v", syncCalls)
 	}
 }
 

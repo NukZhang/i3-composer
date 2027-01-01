@@ -56,6 +56,8 @@ type Deps struct {
 	ShouldSkipDirectMainSync func(unitID, storyID string) bool
 	// ReadPrototype 读取上传的原型原件字节，便于随工程文档与源码一起同步进单元 GitLab 仓库。
 	ReadPrototype func(store.PrototypeImport) ([]byte, error)
+	// SyncUnitRepoDoc 在 AD 等工程文档落账后非阻塞同步到默认托管 GitLab（仅未绑定外部仓库时生效）。
+	SyncUnitRepoDoc func(unitID, actor, message string)
 	// SpecKit 为直通交付提供解耦的 Spec Kit 阶段推演（Specify / Plan / Review），
 	// 由装配层注入；未配置或外部模型失败时活动层回退至确定性基线模板（#IL2326）。
 	SpecKit SpecKitRunner
@@ -641,7 +643,19 @@ func generationInput(unit UnitInfo, in Input, v *store.View) GenerationInput {
 					ad = picked
 				}
 			}
-			input.ADText = ad.MD
+			grantID := ""
+			if auth.Auth != nil {
+				grantID = auth.Auth.GrantID
+			}
+			input.ADText = domain.EffectiveADMarkdown(ad, domain.ADMarkdownMeta{
+				UnitID:     unit.ID,
+				UnitName:   unit.Name,
+				Version:    ad.V,
+				By:         ad.By,
+				At:         ad.At,
+				Authorized: auth.Authorized,
+				GrantID:    grantID,
+			})
 			// 结构化 AD（#IL2RJA）：契约以谁为准由 domain 判，这里只照结论传下去。
 			// 未确认 / 有阻断 / 没结构时 ADContract 为 nil，生成侧照旧读正文，
 			// 回退原因随 ADStructure 一起给出去，页面和台账都看得到。

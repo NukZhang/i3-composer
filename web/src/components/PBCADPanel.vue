@@ -117,6 +117,96 @@ const editDrawer = ref(null);
 const editError = ref('');
 const editBusy = ref(false);
 const editJSON = reactive({});
+// 原始 AD Markdown 查看与下载抽屉（#IL7KX4）：与仓库 docs/ad.md 保持同源，严格区分加载态/空态/就绪态。
+const rawMdDrawerOpen = ref(false);
+const rawMdLoading = ref(false);
+const rawMdError = ref('');
+const rawMdText = ref('');
+const rawMdVersion = ref('');
+let rawMdLoadSeq = 0;
+const rawMdStats = computed(() => {
+  if (!rawMdText.value) return '';
+  const lines = rawMdText.value.split('\n').length;
+  const bytes = new Blob([rawMdText.value]).size;
+  const kb = bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
+  return `${lines} 行 · ${kb}`;
+});
+const rawMdFilename = computed(() => {
+  const safeUnit = String(props.unit || 'unit').replace(/[^A-Za-z0-9._-]+/g, '-');
+  const safeVer = String(rawMdVersion.value || (view.value && view.value.version) || 'latest').replace(/[^A-Za-z0-9._-]+/g, '-');
+  return `ad-${safeUnit}-${safeVer}.md`;
+});
+function closeRawMarkdown() {
+  rawMdLoadSeq += 1;
+  rawMdDrawerOpen.value = false;
+  rawMdLoading.value = false;
+  rawMdError.value = '';
+}
+async function openRawMarkdown() {
+  if (!props.unit || props.previewSource) return;
+  const seq = ++rawMdLoadSeq;
+  const ver = (view.value && view.value.version) || latestUnitADVersion.value || '';
+  rawMdVersion.value = ver;
+  rawMdDrawerOpen.value = true;
+  rawMdLoading.value = true;
+  rawMdError.value = '';
+  rawMdText.value = '';
+  try {
+    let md = '';
+    if (ver) {
+      const res = await api.artifactVersions(props.unit, 'ad', ver);
+      if (seq !== rawMdLoadSeq) return;
+      const rows = Array.isArray(res && res.versions) ? res.versions : [];
+      md = String((rows[0] && rows[0].md) || '');
+    }
+    if (!md.trim()) {
+      const repoRes = await api.unitRepoFiles(props.unit);
+      if (seq !== rawMdLoadSeq) return;
+      md = String((repoRes && repoRes.repoFiles && repoRes.repoFiles['docs/ad.md']) || '');
+    }
+    if (seq !== rawMdLoadSeq) return;
+    if (!md.trim()) {
+      rawMdError.value = '当前 AD 版本暂无可导出的原始 Markdown 正文';
+    } else {
+      rawMdText.value = md;
+    }
+  } catch (e) {
+    if (seq !== rawMdLoadSeq) return;
+    rawMdError.value = (e && e.message) ? `读取原始 Markdown 失败：${e.message}` : '读取原始 Markdown 失败';
+  } finally {
+    if (seq === rawMdLoadSeq) rawMdLoading.value = false;
+  }
+}
+async function copyRawMarkdown() {
+  if (!rawMdText.value) return;
+  try {
+    if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(rawMdText.value);
+      toast('已复制原始 AD Markdown 到剪贴板', 'ok');
+    } else {
+      toast('当前浏览器不支持一键复制，请直接下载 .md 文件', 'warn');
+    }
+  } catch (e) {
+    toast('复制失败：' + ((e && e.message) || '请重试'), 'err');
+  }
+}
+function downloadRawMarkdown() {
+  if (!rawMdText.value) return;
+  const filename = rawMdFilename.value;
+  const blob = new Blob([rawMdText.value], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    toast(`已开始下载 ${filename}`, 'ok');
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
 // 两段式 AD 阶段二（PBC 级详细 AD）触发、轮询与跳过 PRD 开关（#IL5UIB）。
 const pbcDetailBusy = ref(false);
 const allowSkipPrd = ref(false);
@@ -609,6 +699,11 @@ watch(
   () => { load(); },
   { immediate: true },
 );
+watch(() => props.unit, () => {
+  closeRawMarkdown();
+  rawMdText.value = '';
+  rawMdVersion.value = '';
+});
 watch(() => [tab.value, currentPbcID.value], () => {
   apiSearch.value = '';
   eventSearch.value = '';
@@ -1577,6 +1672,14 @@ function onErResize() { nextTick(computeErEdges); }
         data-testid="ad-pbc-macro-skeleton-tag"
       >{{ isMacroSkeleton ? '战略骨架 · 待生成详细 AD' : '已绑定宏观边界 · 待生成详细 AD' }}</span>
       <span class="spacer" />
+      <button
+        v-if="!previewSource && showDetailedView"
+        type="button"
+        class="btn tiny"
+        title="查看并下载进入代码仓库 docs/ad.md 的完整原始 Markdown"
+        data-testid="pbc-ad-raw-md-btn"
+        @click="openRawMarkdown"
+      >原始 Markdown</button>
       <button
         v-if="!previewSource && showDetailedView && !readonly && pbcDesign && (pbcDesign.canGenerate || pbcDesign.canSkipPrd) && !pbcRunRunning"
         type="button"
@@ -3203,6 +3306,72 @@ function onErResize() { nextTick(computeErEdges); }
         </div>
       </aside>
     </div>
+
+    <!-- 原始 AD Markdown 查看与下载抽屉（#IL7KX4）：严格使用 .arch-* 类名前缀避免 EasyList 误隐藏 -->
+    <div
+      v-if="rawMdDrawerOpen"
+      class="arch-drawer-mask"
+      data-testid="pbc-ad-raw-md-drawer"
+      @click.self="closeRawMarkdown"
+    >
+      <aside class="arch-drawer arch-md-drawer" role="dialog" aria-modal="true" aria-label="原始 AD Markdown">
+        <div class="arch-md-head">
+          <div>
+            <small class="muted">docs/ad.md · {{ currentPBC.name || (pbcDesign && pbcDesign.pbcName) || props.unit }}</small>
+            <h4 class="arch-md-title">
+              原始 AD Markdown
+              <span v-if="rawMdVersion" class="tag t-gray mono" style="font-size: 10px; margin-left: 6px">AD {{ rawMdVersion }}</span>
+            </h4>
+            <div v-if="rawMdStats" class="small muted arch-md-meta" data-testid="pbc-ad-raw-md-meta">
+              {{ rawMdStats }} · 文件名 {{ rawMdFilename }}
+            </div>
+          </div>
+          <div class="arch-md-actions">
+            <button
+              type="button"
+              class="btn tiny"
+              :disabled="rawMdLoading || !rawMdText"
+              data-testid="pbc-ad-raw-md-copy"
+              @click="copyRawMarkdown"
+            >复制</button>
+            <button
+              type="button"
+              class="btn tiny primary"
+              :disabled="rawMdLoading || !rawMdText"
+              data-testid="pbc-ad-raw-md-download"
+              @click="downloadRawMarkdown"
+            >下载 .md</button>
+            <button
+              type="button"
+              class="btn tiny"
+              data-testid="pbc-ad-raw-md-close"
+              @click="closeRawMarkdown"
+            >关闭 ×</button>
+          </div>
+        </div>
+        <div
+          v-if="rawMdLoading"
+          class="arch-md-loading small muted"
+          role="status"
+          aria-live="polite"
+          data-testid="pbc-ad-raw-md-loading"
+        >
+          正在读取原始 Markdown（docs/ad.md）…
+        </div>
+        <div
+          v-else-if="rawMdError || !rawMdText"
+          class="arch-md-empty small muted"
+          data-testid="pbc-ad-raw-md-empty"
+        >
+          {{ rawMdError || '当前 AD 版本暂无可展示的原始 Markdown 内容' }}
+        </div>
+        <pre
+          v-else
+          class="arch-md-pre"
+          data-testid="pbc-ad-raw-md-content"
+        >{{ rawMdText }}</pre>
+      </aside>
+    </div>
   </div>
 </template>
 
@@ -4365,5 +4534,65 @@ function onErResize() { nextTick(computeErEdges); }
   font-size: 11px;
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+.arch-md-drawer {
+  width: min(860px, 95vw);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+  padding: 18px 20px 20px;
+}
+.arch-md-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ad-line, var(--line-e));
+}
+.arch-md-title {
+  margin: 2px 0 0;
+  font-size: 15px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--ad-ink, var(--tx-2));
+}
+.arch-md-meta {
+  margin-top: 3px;
+}
+.arch-md-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.arch-md-loading,
+.arch-md-empty {
+  border: 1px dashed var(--ad-line, var(--line-e));
+  background: var(--ad-wash, var(--bg-inset));
+  color: var(--ad-dim, var(--tx-7));
+  border-radius: 8px;
+  padding: 20px 16px;
+  text-align: center;
+}
+.arch-md-pre {
+  flex: 1 1 0%;
+  min-height: 0;
+  margin: 0;
+  padding: 14px 16px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--ad-line, var(--line-e));
+  background: var(--ad-wash, var(--bg-code, var(--bg-inset)));
+  color: var(--ad-ink, var(--tx-2));
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  tab-size: 2;
 }
 </style>

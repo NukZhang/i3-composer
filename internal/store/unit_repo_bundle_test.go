@@ -421,3 +421,156 @@ func TestBuildUnitRepoFilesPreservesPerCommitTestEvidenceAndExportsTasksAndClari
 		}
 	}
 }
+
+func TestBuildUnitRepoFilesRendersStructuredADAndMacroAD(t *testing.T) {
+	detailContract := &domain.ADContract{
+		SchemaVersion: domain.ADContractSchemaVersion,
+		StageScope:    domain.ADStageScopePBCDetail,
+		SourceVersions: &domain.ADSourceVersions{
+			BRD:        "v1.0",
+			PRD:        "1.0.2",
+			AT:         "1.0.1",
+			MacroRunID: "adrun-macro-01",
+		},
+		PBCs: []domain.ADPBC{{
+			ID:             "PBC-001",
+			Name:           "物联接入域",
+			Responsibility: "负责设备接入、遥测采集与协议适配",
+			Boundary:       "不负责资产台账主数据维护",
+		}},
+		Aggregates: []domain.ADAggregate{{
+			ID:       "AGG-001",
+			PBCID:    "PBC-001",
+			Name:     "接入通道聚合",
+			Root:     "GatewayChannel",
+			Commands: []domain.ADCommand{{ID: "CMD-001", Name: "注册通道"}},
+			DomainEvents: []domain.ADDomainEvent{{
+				ID:    "EV-001",
+				Name:  "通道已上线",
+				Topic: "iot.channel.online",
+			}},
+		}},
+		Tables: []domain.ADTable{{
+			ID:    "TBL-001",
+			PBCID: "PBC-001",
+			Name:  "iot_gateway_channel",
+			Columns: []domain.ADColumn{
+				{Name: "id", Type: "BIGINT", PrimaryKey: true, Nullable: false},
+				{Name: "device_code", Type: "VARCHAR(64)", Nullable: false},
+			},
+		}},
+		APIs: []domain.ADAPI{{
+			ID:            "API-001",
+			ProviderPBCID: "PBC-001",
+			Direction:     "north_south",
+			Name:          "注册设备通道",
+			Method:        "POST",
+			Path:          "/api/iot/channels",
+		}},
+		Events: []domain.ADEvent{{
+			ID:            "EV-001",
+			ProducerPBCID: "PBC-001",
+			Direction:     "pub",
+			Name:          "通道已上线",
+			Topic:         "iot.channel.online",
+		}},
+	}
+	macroRun := &ADDesignRunView{
+		Run: domain.ADDesignRun{
+			RunID:      "adrun-macro-01",
+			ProjectID:  "pb77f",
+			Mode:       domain.ADDesignModeMacro,
+			BRDVersion: "v1.0",
+			Model:      "claude-sonnet",
+		},
+		State:      domain.ADDesignStateDone,
+		FinishedAt: "2026-04-20T10:00:00Z",
+		Design: &domain.ADContract{
+			SchemaVersion: domain.ADContractSchemaVersion,
+			StageScope:    domain.ADStageScopeMacroSkeleton,
+			PBCs:          detailContract.PBCs,
+		},
+	}
+
+	// 1) 存量结构化详细 AD（MD 为空）+ 项目宏观 AD：自动生成 docs/ad.md、docs/ad-contract.json、docs/project-ad.md
+	in := UnitRepoBundleInput{
+		ProjectName:    "GinSpace 平台",
+		Unit:           Unit{ID: "pbc-iot", Name: "物联接入域", Code: "PBC-IOT", Proj: "pb77f"},
+		ProjectMacroAD: macroRun,
+		View: &View{
+			PBC:  "pbc-iot",
+			Name: "物联接入域",
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.AD: {{
+					T:          domain.AD,
+					V:          "1.0.2",
+					St:         domain.StDraft,
+					By:         "x-architect",
+					At:         "2026-04-20T10:05:00Z",
+					MD:         "",
+					Structured: detailContract,
+				}},
+			},
+		},
+	}
+	files := BuildUnitRepoFiles(in)
+	filesAgain := BuildUnitRepoFiles(in)
+	if !maps.Equal(files, filesAgain) {
+		t.Fatal("BuildUnitRepoFiles must be deterministic for structured AD fallback")
+	}
+	for _, want := range []string{"docs/ad.md", "docs/ad-contract.json", "docs/project-ad.md", "README.md"} {
+		if strings.TrimSpace(files[want]) == "" {
+			t.Fatalf("missing expected file %q", want)
+		}
+	}
+	if !domain.IsGeneratedADMarkdown(files["docs/ad.md"]) {
+		t.Fatalf("docs/ad.md should carry generated marker header:\n%s", files["docs/ad.md"][:min(200, len(files["docs/ad.md"]))])
+	}
+	for _, substr := range []string{"物联接入域", "iot_gateway_channel", "/api/iot/channels", "iot.channel.online", "erDiagram"} {
+		if !strings.Contains(files["docs/ad.md"], substr) {
+			t.Fatalf("docs/ad.md missing %q", substr)
+		}
+	}
+	if !strings.Contains(files["docs/ad-contract.json"], `"iot_gateway_channel"`) {
+		t.Fatalf("docs/ad-contract.json missing expected table content")
+	}
+	if !strings.Contains(files["docs/project-ad.md"], "adrun-macro-01") || !strings.Contains(files["docs/project-ad.md"], "flowchart LR") {
+		t.Fatalf("docs/project-ad.md missing macro details:\n%s", files["docs/project-ad.md"])
+	}
+	readme := files["README.md"]
+	if !strings.Contains(readme, "Ginloop") || strings.Contains(readme, "i3 Composer") {
+		t.Fatalf("README.md should use Ginloop branding without i3 Composer:\n%s", readme)
+	}
+	for _, ref := range []string{"docs/ad.md", "docs/ad-contract.json", "docs/project-ad.md"} {
+		if !strings.Contains(readme, ref) {
+			t.Fatalf("README.md should index %q:\n%s", ref, readme)
+		}
+	}
+
+	// 2) macro_skeleton 骨架版本不产出 docs/ad.md 与 docs/ad-contract.json，但仍产出项目宏观 docs/project-ad.md
+	skeletonContract := &domain.ADContract{
+		SchemaVersion: domain.ADContractSchemaVersion,
+		StageScope:    domain.ADStageScopeMacroSkeleton,
+		PBCs:          detailContract.PBCs,
+	}
+	skelFiles := BuildUnitRepoFiles(UnitRepoBundleInput{
+		ProjectName:    "GinSpace 平台",
+		Unit:           Unit{ID: "pbc-skel", Name: "待细化域", Proj: "pb77f"},
+		ProjectMacroAD: macroRun,
+		View: &View{
+			PBC: "pbc-skel",
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.AD: {{T: domain.AD, V: "1.0.1", St: domain.StDraft, MD: "", Structured: skeletonContract}},
+			},
+		},
+	})
+	if _, ok := skelFiles["docs/ad.md"]; ok {
+		t.Fatal("macro_skeleton should not emit docs/ad.md")
+	}
+	if _, ok := skelFiles["docs/ad-contract.json"]; ok {
+		t.Fatal("macro_skeleton should not emit docs/ad-contract.json")
+	}
+	if strings.TrimSpace(skelFiles["docs/project-ad.md"]) == "" {
+		t.Fatal("macro_skeleton unit should still include docs/project-ad.md when project macro AD exists")
+	}
+}

@@ -820,8 +820,10 @@ const current = computed(() => (Object.hasOwn(files.value, path.value) ? files.v
 function fallbackRepoDocMeta(p) {
   if (p === 'README.md') return { kind: 'readme', target: '', label: '工程索引' };
   if (p === 'docs/brd.md') return { kind: 'doc', target: 'brd', label: '项目 BRD' };
+  if (p === 'docs/project-ad.md') return { kind: 'doc', target: 'ad-overview', label: '项目宏观 AD' };
   if (p === 'docs/prd.md') return { kind: 'doc', target: 'plan/prd', label: '需求规格 PRD' };
   if (p === 'docs/ad.md') return { kind: 'doc', target: 'plan/ad', label: '架构设计 AD' };
+  if (p === 'docs/ad-contract.json') return { kind: 'doc', target: 'plan/ad', label: 'AD 结构化契约' };
   if (p === 'docs/at.md') return { kind: 'doc', target: 'plan/at', label: '验收测试 AT' };
   if (p === 'docs/backlog.md') return { kind: 'doc', target: 'build/backlog', label: '需求池 Backlog' };
   if (p.startsWith('prototype/')) return { kind: 'prototype', target: 'proto', label: '交互原型' };
@@ -836,6 +838,7 @@ function fallbackRepoDocMeta(p) {
 
 function repoDocActionTitle(target, label) {
   if (target === 'brd') return '前往项目 BRD 页面编辑';
+  if (target === 'ad-overview' || target === 'adOverview') return '前往项目级整体 AD 视图查看';
   if (target?.startsWith('plan/')) return `前往方案页编辑 ${label || target.slice(5).toUpperCase()}`;
   if (target === 'build/backlog') return '切换到 Backlog 页签管理需求池';
   if (target === 'proto') return '前往交互原型页面编辑或上传';
@@ -857,6 +860,10 @@ function openRepoDocEditor(meta) {
   if (!target) return;
   if (target === 'brd') {
     S.view = 'brd';
+    return;
+  }
+  if (target === 'ad-overview' || target === 'adOverview') {
+    S.view = 'ad';
     return;
   }
   if (target.startsWith('plan/')) {
