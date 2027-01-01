@@ -3,6 +3,7 @@ package codegen
 import (
 	"fmt"
 	"go/format"
+	stdhtml "html"
 	"sort"
 	"strconv"
 	"strings"
@@ -396,10 +397,10 @@ func goDomainFile(shape DDDShape) string {
 		}
 		b.WriteString("}\n")
 	}
-	if len(shape.Entities) > 0 {
-		fmt.Fprintf(&b, "\n// RecordStore 是应用层依赖的最小仓储能力：接口骨架按路由逐条留痕。\ntype RecordStore interface {\n"+
-			"\tAppend(api string, body map[string]any) map[string]any\n\tList(api string) []map[string]any\n}\n")
-	}
+	// RecordStore 始终声明：v2 契约以物理表（Tables）建模时 Entities 可为空，但 app.Gateway 与
+	// infrastructure/memory.Repo 仍依赖 domain.RecordStore 完成接口留痕与测试闭环。
+	fmt.Fprintf(&b, "\n// RecordStore 是应用层依赖的最小仓储能力：接口骨架按路由逐条留痕。\ntype RecordStore interface {\n"+
+		"\tAppend(api string, body map[string]any) map[string]any\n\tList(api string) []map[string]any\n}\n")
 	return b.String()
 }
 
@@ -451,7 +452,11 @@ func (g *Gateway) Query(api string) []map[string]any { return g.store.List(api) 
 func goMemoryRepoFile(module string, shape DDDShape) string {
 	var b strings.Builder
 	b.WriteString("// Package memory 是仓储的内存实现：单测与本地演示能跑通，不连真库。\npackage memory\n\n")
-	b.WriteString("import (\n\t\"fmt\"\n\t\"sync\"\n\n\t\"" + module + "/domain\"\n)\n")
+	if len(shape.Entities) > 0 {
+		b.WriteString("import (\n\t\"fmt\"\n\t\"sync\"\n\n\t\"" + module + "/domain\"\n)\n")
+	} else {
+		b.WriteString("import (\n\t\"sync\"\n\n\t\"" + module + "/domain\"\n)\n")
+	}
 	b.WriteString(`
 // Repo 实现领域层的 RecordStore：按接口名字记下每一次写入。
 type Repo struct {
@@ -581,9 +586,88 @@ func codeIdent(code string) string {
 	return b.String()
 }
 
+func hasRootRoute(apis []dddAPI) bool {
+	for _, api := range apis {
+		if api.Method == "GET" && (api.Path == "/" || api.Path == "/{$}") {
+			return true
+		}
+	}
+	return false
+}
+
+func dddPreviewHTML(shape DDDShape) string {
+	title := strings.TrimSpace(shape.UnitName)
+	if title == "" {
+		title = shape.UnitID
+	}
+	if title == "" {
+		title = "PBC 业务预览"
+	}
+	var rows strings.Builder
+	for i, api := range shape.APIs {
+		callPath := testPath(api.Path)
+		fmt.Fprintf(&rows,
+			`<tr><td><span class="m m-%s">%s</span></td><td><code>%s</code></td><td><button type="button" data-idx="%d" data-method="%s" data-path="%s">试调</button></td></tr>`,
+			strings.ToLower(stdhtml.EscapeString(api.Method)),
+			stdhtml.EscapeString(api.Method),
+			stdhtml.EscapeString(api.Path),
+			i,
+			stdhtml.EscapeString(api.Method),
+			stdhtml.EscapeString(callPath),
+		)
+	}
+	if rows.Len() == 0 {
+		rows.WriteString(`<tr><td colspan="3">当前契约未声明 HTTP 接口，可通过 /healthz 验证服务状态。</td></tr>`)
+	}
+	return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>` + stdhtml.EscapeString(title) + ` · 业务预览</title>
+<style>
+body{margin:0;padding:24px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0f172a;color:#e2e8f0}
+main{max-width:980px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px;padding-bottom:12px;border-bottom:1px solid #334155}
+h1{margin:0;font-size:20px}
+.meta{font-size:12px;color:#94a3b8}
+.badge{padding:3px 10px;border-radius:999px;background:#14532d;color:#86efac;font-size:12px}
+table{width:100%;border-collapse:collapse;background:#1e293b;border-radius:8px;overflow:hidden}
+th,td{padding:10px 12px;border-bottom:1px solid #334155;text-align:left}
+th{font-size:12px;color:#94a3b8;background:#0b1220}
+.m{display:inline-block;padding:2px 6px;border-radius:4px;font:700 11px monospace;background:#334155;color:#f8fafc}
+.m-get{background:#1e3a8a;color:#bfdbfe}.m-post{background:#14532d;color:#bbf7d0}.m-put,.m-patch{background:#78350f;color:#fde68a}.m-delete{background:#7f1d1d;color:#fecaca}
+button{padding:4px 10px;border:1px solid #475569;border-radius:6px;background:#0f172a;color:#e2e8f0;cursor:pointer}
+button:hover{background:#334155}
+pre{margin-top:16px;padding:12px;border-radius:8px;background:#020617;color:#cbd5e1;overflow:auto;min-height:60px}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><h1>` + stdhtml.EscapeString(title) + `</h1><div class="meta">单元：` + stdhtml.EscapeString(shape.UnitID) + ` · DDD 契约运行预览</div></div>
+<span id="hz" class="badge">健康检查中…</span>
+</header>
+<table>
+<thead><tr><th>方法</th><th>契约路径</th><th>交互</th></tr></thead>
+<tbody>` + rows.String() + `</tbody>
+</table>
+<pre id="out">点击任意接口「试调」可实时验证内存态 DDD 路由响应。</pre>
+</main>
+<script>
+fetch('/healthz').then(r=>r.json()).then(d=>{document.getElementById('hz').textContent=d.ok?'服务在线 · /healthz OK':'状态异常';}).catch(()=>{document.getElementById('hz').textContent='健康检查失败';});
+document.querySelectorAll('button[data-path]').forEach(btn=>{btn.addEventListener('click',async()=>{const m=btn.dataset.method,p=btn.dataset.path,o=document.getElementById('out');o.textContent='请求中 '+m+' '+p+' ...';try{const init={method:m,headers:{}};if(m==='POST'||m==='PUT'||m==='PATCH'){init.headers['Content-Type']='application/json';init.body='{}';}const r=await fetch(p,init);const t=await r.text();o.textContent=m+' '+p+' -> HTTP '+r.status+'\n'+t;}catch(e){o.textContent='请求失败: '+e;}});});
+</script>
+</body>
+</html>`
+}
+
 func goRouterFile(module string, shape DDDShape) string {
 	var b strings.Builder
 	b.WriteString("package httpapi\n\nimport (\n\t\"encoding/json\"\n\t\"io\"\n\t\"net/http\"\n\n\t\"" + module + "/app\"\n)\n")
+	if !hasRootRoute(shape.APIs) {
+		fmt.Fprintf(&b, "\nconst previewHomeHTML = %s\n", strconv.Quote(dddPreviewHTML(shape)))
+	}
 	b.WriteString(`
 // Meta 是服务自述：部署与健康检查按它核对「起的是哪个单元」。
 type Meta struct {
@@ -598,6 +682,9 @@ func NewRouter(g *app.Gateway, meta Meta) *http.ServeMux {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "unit": meta.Unit, "name": meta.Name, "layering": "ddd"})
 	})
 `)
+	if !hasRootRoute(shape.APIs) {
+		b.WriteString("\tmux.HandleFunc(\"GET /{$}\", func(w http.ResponseWriter, _ *http.Request) {\n\t\tw.Header().Set(\"Content-Type\", \"text/html; charset=utf-8\")\n\t\tw.WriteHeader(http.StatusOK)\n\t\t_, _ = w.Write([]byte(previewHomeHTML))\n\t})\n")
+	}
 	for _, api := range shape.APIs {
 		fmt.Fprintf(&b, "\tmux.HandleFunc(%s, handle%s(g))\n", strconv.Quote(api.Method+" "+api.Path), api.Ident)
 	}
@@ -685,6 +772,22 @@ func TestHealthzReportsUnit(t *testing.T) {
 	}
 }
 `)
+	if !hasRootRoute(shape.APIs) {
+		b.WriteString(`
+// 业务预览根路径应返回可渲染 HTML 页面。
+func TestPreviewRootServesHTML(t *testing.T) {
+	mux := NewRouter(app.NewGateway(memory.New()), Meta{Unit: "` + shape.UnitID + `", Name: "` + shape.UnitName + `"})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("预览首页应返回 200，实际 %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Fatalf("预览首页应返回 text/html，实际 %q", ct)
+	}
+}
+`)
+	}
 	return b.String()
 }
 
@@ -865,7 +968,7 @@ func goDomainTestFile(shape DDDShape) string {
 	b.WriteString("package domain_test\n\nimport (\n\t\"testing\"\n\n\t\"" + shapeModule(shape) + "/domain\"\n\t\"" + shapeModule(shape) + "/infrastructure/memory\"\n)\n")
 	b.WriteString("\n// 契约里的每个实体都要有结构体与仓储接口，且内存实现真的实现它。\nfunc TestContractEntitiesAreModeled(t *testing.T) {\n")
 	if len(shape.Entities) == 0 {
-		b.WriteString("\t// 契约没有数据模型实体。\n\t_ = memory.New()\n\treturn\n")
+		b.WriteString("\t// 契约未声明旧版 Entities 时，至少验证内存仓储满足领域层 RecordStore 接口。\n\tvar _ domain.RecordStore = memory.New()\n\treturn\n")
 	} else {
 		b.WriteString("\tcases := []struct {\n\t\tname string\n\t\tv    any\n\t}{\n")
 		for i, ent := range shape.Entities {
