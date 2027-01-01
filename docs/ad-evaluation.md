@@ -18,7 +18,7 @@ T13 只在评测写入入口**增加**可选 `caseId` 的案例校验（没有 `
 | 评测事实 `ad.evaluation.recorded` 与重放投影 | `internal/store/ad_evaluations.go`，随 `store.Project` 一起算（非导出字段 `adEvals`，不进 `View` 的 JSON） |
 | `GET/POST /api/artifacts/ad-evaluation` | `internal/bff/ad_evaluation.go` |
 | 生成入口的评测判据 | `internal/wf/activities.go`（`ADGenerationBlock`）与 `internal/pipeline/pipeline.go`（`generationRefusal`） |
-| 页面「评测」分区与纯函数 | `web/src/components/ADDesignPanel.vue`、`web/src/adDesign.js` |
+| 页面「评测」纯函数（原 `ADDesignPanel.vue` 已下线清理，现役 AD 工作台由 `PBCADPanel.vue` 等取代） | `web/src/adDesign.js` |
 
 ## 1. 记分卡：八个维度，权重固定
 

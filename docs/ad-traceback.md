@@ -16,7 +16,7 @@
 | `GET/POST /api/artifacts/ad-traceback` | `internal/bff/ad_traceback.go` |
 | 打 tag 入口的反查闸 | `internal/bff/release.go`（`tagUnit`，在 `CheckBlock` 之后、验收清单之前） |
 | 生成器的事件接线（发布入口 / 订阅登记） | `internal/codegen/ddd.go`（`goEventsFile`、`javaEvents`） |
-| 页面「反查」分区与纯函数 | `web/src/components/ADDesignPanel.vue`、`web/src/adDesign.js` |
+| 页面「反查」纯函数（原 `ADDesignPanel.vue` 已下线清理，现役 AD 工作台由 `PBCADPanel.vue` 等取代） | `web/src/adDesign.js` |
 
 ## 1. 输入、输出与四条边界
 
@@ -318,7 +318,7 @@ GET 视图里的 `gate` 比的是**落账的最后一条记录**与「现在」�
 
 ## 8. 页面：「反查」分区
 
-`ADDesignPanel.vue` 内新增「反查」页签（不新增菜单），三块：
+原 `ADDesignPanel.vue`（已作为 0 源码引用旧组件下线清理，现役界面已由 `PBCADPanel.vue` 等取代；纯函数保留于 `web/src/adDesign.js`）曾提供「反查」页签，三块：
 
 1. **横幅**：结论（通过 / 不通过 / 判不了 / 不适用）、代码版本与提交、测试所在提交、
    绑定摘要、闸的结论；

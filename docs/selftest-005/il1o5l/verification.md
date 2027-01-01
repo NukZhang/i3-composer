@@ -1,3 +1,5 @@
+> **归档瘦身说明**：本目录中的历史二进制截图、原始日志与 JSON 抓包已从 Git 仓库瘦身清理，仅保留文字验收结论（原文件路径已改为纯代码文本标注；`docs/selftest-v32/` 中由 README 与 Skill 引用的核心素材完整保留）。
+
 # IL1O5L 手动评审分支准备状态
 
 以 `8c6293b28e057b2de96847e6fcdd90cb7acd2013` 为基线。修改前，对缺少交付分支的当前 tag 请求评审状态，HTTP 200 仅返回单元和空评审。修改后，同一回归用例返回 `preparation.state=blocked` 及期望的分支和源码版本。
@@ -14,7 +16,7 @@
 | 已开启 AutoPR | 自动评审照常发起并读回。平台返回 422 时保留 tag 和原有失败记录。 |
 | 会话权限 | 未签名请求返回 403，且未请求仓库。 |
 
-[缺少交付分支](blocked.png) · [交付分支已就绪](ready.png) · [同轮状态及事实](delivery-facts.json)
+缺少交付分支（`blocked.png`） · 交付分支已就绪（`ready.png`） · 同轮状态及事实（`delivery-facts.json`）
 
 ### 验证范围
 

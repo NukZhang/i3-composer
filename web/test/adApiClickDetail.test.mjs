@@ -25,10 +25,6 @@ const pbcAdPanelSource = fs.readFileSync(
   path.resolve(__dirname, '../src/components/PBCADPanel.vue'),
   'utf8',
 );
-const adDesignPanelSource = fs.readFileSync(
-  path.resolve(__dirname, '../src/components/ADDesignPanel.vue'),
-  'utf8',
-);
 const appCssSource = fs.readFileSync(
   path.resolve(__dirname, '../src/styles/app.css'),
   'utf8',
@@ -402,7 +398,6 @@ test('PBCADPanel 样式保证主从分栏双栏独立滚动与窄屏限高，并
   ];
   for (const [name, src] of [
     ['PBCADPanel.vue', pbcAdPanelSource],
-    ['ADDesignPanel.vue', adDesignPanelSource],
     ['app.css', appCssSource],
   ]) {
     const noComments = src

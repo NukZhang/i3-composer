@@ -13,8 +13,8 @@
 | 案例登记、封存断言、盲测判定、回归要求、轮次表（纯函数） | `internal/domain/ad_eval_case.go`、`internal/domain/ad_eval_round.go` |
 | 事实 `ad.eval.case.registered` 与重放投影 | `internal/store/ad_eval_cases.go`，随 `store.Project` 一起算（非导出字段 `adCases`，不进 `View` 的 JSON） |
 | `GET/POST /api/artifacts/ad-eval-cases`，评测写入的案例校验 | `internal/bff/ad_eval_case.go`、`internal/bff/ad_evaluation.go` |
-| 页面「三轮评测」页内 tab 与纯函数 | `web/src/components/ADDesignPanel.vue`、`web/src/adDesign.js` |
-| 第一轮原型逐页核对 | `docs/selftest-T13/`（`自测报告.md`、`shots/`、`walk.json`） |
+| 页面「三轮评测」纯函数（原 `ADDesignPanel.vue` 已下线清理，现役 AD 工作台由 `PBCADPanel.vue` 等取代） | `web/src/adDesign.js` |
+| 第一轮原型逐页核对 | `docs/selftest-T13/自测报告.md`（历史截图与原始 JSON 抓包已从 Git 仓库瘦身清理，保留文字报告结论） |
 
 ## 1. 三轮判什么
 

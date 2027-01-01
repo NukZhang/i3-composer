@@ -1,3 +1,5 @@
+> **归档瘦身说明**：本目录中的历史二进制截图、原始日志与 JSON 抓包已从 Git 仓库瘦身清理，仅保留文字验收结论（原文件路径已改为纯代码文本标注；`docs/selftest-v32/` 中由 README 与 Skill 引用的核心素材完整保留）。
+
 # IL14FC 自测
 
 基线为 Gitee `main` 的 `bc515a47`，包含 !30 的账本选源修复。使用独立 BFF、Dapr、Redis、工作流和制品目录，`/api/health` 验证 Pub/Sub 已接线。仓库请求只发给项目验收脚本启动的本地假 GitLab，构建与测试由执行器实际运行。
@@ -10,7 +12,7 @@
 | 丢应答及重试 | 假 GitLab 收下一次 MR POST 后断开连接，评审列表暂不可读时返回 502。恢复读取后同 tag 查回原 MR，账本追加一条 `project.review.opened`，再重试复用同一编号。手动阶段提交数 0、MR POST 数 1 |
 | 权限与兼容 | PA 请求返回 403 且不落新事实，未绑定时返回具体提示。Go 用例回放旧版直写目标分支的事实，并忽略同名 fork 的评审。组合 !28 的前端验证通过，BA 无重新读取入口，PA 可以重新读取并落账 |
 
-[账本事实与假仓库计数](delivery-facts.json) · [未准备分支](05-manual-prepare.png) · [已开手动评审](06-manual-review.png)
+账本事实与假仓库计数（`delivery-facts.json`） · 未准备分支（`05-manual-prepare.png`） · 已开手动评审（`06-manual-review.png`）
 
 工程闸 `go vet ./...`、`go test ./... -count=1`、定向 race 测试、`npm --prefix web ci` 和前端构建通过。未接入真实 GitHub/GitLab，平台结果以本地替身为准。
 

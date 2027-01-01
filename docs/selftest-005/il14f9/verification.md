@@ -1,3 +1,5 @@
+> **归档瘦身说明**：本目录中的历史二进制截图、原始日志与 JSON 抓包已从 Git 仓库瘦身清理，仅保留文字验收结论（原文件路径已改为纯代码文本标注；`docs/selftest-v32/` 中由 README 与 Skill 引用的核心素材完整保留）。
+
 # IL14F9 正文缺失标记验证
 
 Gitee `main` 核对到 `bc515a47a80215821c69fe4b9f5894688434d1d4`。本地修复以 IL14F7 `9902d9c034104b40a54f28666d5fa2d37463caab` 为父提交，其父为 !29 的 `35f38c4d89946b6a6482d7a69de9fccefaa773ac`。两个依赖进入 main 后，将本次修复提交移植到最新 main，重新验收后开独立 PR。 [IL14F9](https://gitee.com/tombegin/i3-composer/issues/IL14F9) · [!29](https://gitee.com/tombegin/i3-composer/pulls/29)
@@ -15,7 +17,7 @@ Gitee `main` 核对到 `bc515a47a80215821c69fe4b9f5894688434d1d4`。本地修复
 | 两份修复版并发重读 #14、#15 | 同 revision 只追加两条来源事实，分别确认「正文缺失」和显式空字符串。两份回执使用相同工作项编号和原链接 |
 | 再并发读取 5 条来源 | 两份回执均为 `unchanged=5`，账本 head 序号与哈希保持一致 |
 
-Playwright 专项 **143/143**。同步回执保留未截断标题，工作项沿用 80 字上限。持久来源保留提供方、仓库、Issue 编号、原始标题、链接和 revision。需求池与详情投影使用相同的来源摘要。 [需求池截图](initial-pool.png) · [旧工作项重读后的详情](upgraded-item-14.png) · [同轮回执、账本与页面数据](issue-body-evidence.json)
+Playwright 专项 **143/143**。同步回执保留未截断标题，工作项沿用 80 字上限。持久来源保留提供方、仓库、Issue 编号、原始标题、链接和 revision。需求池与详情投影使用相同的来源摘要。 需求池截图（`initial-pool.png`） · 旧工作项重读后的详情（`upgraded-item-14.png`） · 同轮回执、账本与页面数据（`issue-body-evidence.json`）
 
 ## 工程闸与常规回归
 

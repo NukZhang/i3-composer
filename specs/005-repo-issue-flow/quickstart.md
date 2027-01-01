@@ -22,7 +22,7 @@ go test ./internal/wf/ -run TestAutoCommitRepoTargetsDeliveryBranch -count=1
 
 ## 2. 本地假 GitLab 全链路（无需外网）
 
-启动隔离实例（沿用 `docs/selftest-IL0GEU` 的做法：独立 daprd、独立 keyPrefix、独立 app-port），再：
+启动隔离实例（沿用早期隔离验收做法，原 `docs/selftest-IL0GEU` 已归档清理：独立 daprd、独立 keyPrefix、独立 app-port），再：
 
 ```bash
 BASE=http://127.0.0.1:9450 RUN_TAG=repo1 SHOTS=/tmp/shots \
@@ -52,4 +52,4 @@ BASE=http://127.0.0.1:9450 RUN_TAG=repo1 SHOTS=/tmp/shots \
 
 - 所有断言以账本事实为准（`/api/projects`、单元 facts、`project.review.*`），不查 DOM 文案做业务判断。
 - 未覆盖的栈（非 Go）在现状里一律 `test.result=unknown` + 原因，不能出现编造的测试条数。
-- 截图与事实同轮保存到 `docs/selftest-005/`。
+- 验收报告保存于 `docs/selftest-005/`（历史截图与原始 JSON 抓包已从 Git 仓库瘦身清理，保留文字报告结论）。

@@ -461,7 +461,7 @@ test -f "$SKILL_DIR/scripts/generate.py" && \
 
 #### 方式 B：导出独立 V5 离线压缩包分发给跨项目同事
 
-> **避坑提醒**：仓库中旧文档 [`docs/pbc-v4/README.md`](pbc-v4/README.md) 里的 `git archive` 命令只列了 7 个目录，**漏掉了 V5 新增的 `i3-pbc-incremental`**！如果直接抄旧命令打包，新同事安装后运行 `generate.py` 会报错 `请完整安装八个 i3-pbc 技能及 bundle`。请务必使用下方**修正后的 V5 完整 8 目录打包命令**：
+> **避坑提醒**：早期已归档清理的 V4 手册（原 `docs/pbc-v4/README.md`）里的 `git archive` 命令只列了 7 个目录，**漏掉了 V5 新增的 `i3-pbc-incremental`**！如果直接抄旧命令打包，新同事安装后运行 `generate.py` 会报错 `请完整安装八个 i3-pbc 技能及 bundle`。请务必使用下方**修正后的 V5 完整 8 目录打包命令**：
 
 ```bash
 dest=$(mktemp -d)
@@ -807,13 +807,13 @@ $i3-pbc-acceptance
 
 ## 第 6 章：常见问题与避坑指南（FAQ）
 
-### Q1：V4 和 V5 有什么区别？为什么照着 `docs/pbc-v4/README.md` 打包后给同事装会报错？
+### Q1：V4 和 V5 有什么区别？为什么照着旧版 V4 手册打包后给同事装会报错？
 
 - **核心差异**：
   - **V4（不带 `--v5`）**：使用 Spring JDBC（`repository/jdbc/`），`pbc.yaml` 声明 `access: jdbc`。
   - **V5（追加 `--v5`）**：使用 MyBatis-Plus 3.5.7 + XML（`repository/mybatis/` + `resources/mapper/`），`pbc.yaml` 声明 `access: mybatis-plus`，并新增 `i3-pbc-incremental` 技能、`preview.py`/`increment.py` 多 Story 增量引擎与 `amend.py`/`values.py` 整改升级机制。
   - **重要原则**：**已有 V4 工程做增量时保留 JDBC，不要强行切换为 MyBatis-Plus**（`increment.py` 会自动读取 `pbc.yaml` 并为 JDBC 工程使用 `incremental/Legacy.java`）。
-- **打包漏目录坑**：[`docs/pbc-v4/README.md`](pbc-v4/README.md) 中的旧 `git archive` 命令只打包了 7 个目录，漏掉了 V5 新增的 `i3-pbc-incremental`。同事解压后运行 `generate.py` 会触发 `v4.py` 强校验报错：`请完整安装八个 i3-pbc 技能及 bundle`。请务必使用本文 **4.2 节方式 B 的完整 8 目录打包命令**。
+- **打包漏目录坑**：旧版 V4 手册（原 `docs/pbc-v4/README.md`，已归档清理）中的 `git archive` 命令只打包了 7 个目录，漏掉了 V5 新增的 `i3-pbc-incremental`。同事解压后运行 `generate.py` 会触发 `v4.py` 强校验报错：`请完整安装八个 i3-pbc 技能及 bundle`。请务必使用本文 **4.2 节方式 B 的完整 8 目录打包命令**。
 
 ### Q2：为什么 V5 生成的 `Application.java` 里专门写了一个会抛异常的 `explicitIds()` Bean 禁用雪花 ID？
 
