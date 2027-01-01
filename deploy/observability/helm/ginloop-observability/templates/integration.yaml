@@ -1,0 +1,48 @@
+{{- if not (has .Values.mode (list "managed" "takeover")) }}{{ fail "mode must be managed or takeover" }}{{ end }}
+{{- $name := .Release.Name }}
+{{- $sm := .Values.prometheus.serviceMonitor }}
+{{- if $sm.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $name }}
+  labels: {{ $sm.additionalLabels | toJson }}
+spec:
+  selector:
+    matchLabels:
+      ginloop_project: {{ .Values.project | quote }}
+      ginloop_env: {{ .Values.env | quote }}
+  endpoints:
+    - port: {{ $sm.port | quote }}
+      interval: 15s
+{{- end }}
+{{- if .Values.probe.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: {{ $name }}
+  labels: {{ $sm.additionalLabels | toJson }}
+spec:
+  interval: 15s
+  module: {{ .Values.probe.module | quote }}
+  prober:
+    url: {{ if and (eq .Values.mode "managed") .Values.exporters.blackbox.enabled }}{{ $name }}-blackbox:9115{{ else }}{{ .Values.probe.prober | quote }}{{ end }}
+  targets:
+    staticConfig:
+      static: {{ .Values.probe.targets | default (list (ternary (printf "http://%s-prometheus:9090/-/healthy" $name) "http://prometheus-operated:9090/-/healthy" (eq .Values.mode "managed"))) | toJson }}
+{{- end }}
+{{- $dash := .Values.grafana.dashboardConfigMap }}
+{{- if $dash.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-dashboard
+  labels:
+    {{ $dash.label | quote }}: {{ $dash.labelValue | quote }}
+data:
+  ginloop.json: |
+    {"title":{{ printf "%s / %s" .Values.project .Values.env | toJson }},"schemaVersion":39,"panels":[{"id":1,"type":"timeseries","title":"Scrape health","gridPos":{"x":0,"y":0,"w":24,"h":8},"targets":[{"refId":"A","expr":"up"}]}]}
+{{- end }}

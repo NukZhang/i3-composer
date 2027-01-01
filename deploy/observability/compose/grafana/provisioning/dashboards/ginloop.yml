@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: ginloop
+    folder: Ginloop
+    type: file
+    options: {path: /var/lib/ginloop/dashboards}

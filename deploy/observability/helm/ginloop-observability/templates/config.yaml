@@ -1,0 +1,71 @@
+{{- if eq .Values.mode "managed" }}
+{{- $name := .Release.Name }}
+{{- $v := .Values }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-config
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      external_labels: {ginloop_project: {{ $v.project | quote }}, ginloop_env: {{ $v.env | quote }}}
+    scrape_configs:
+      - job_name: prometheus
+        static_configs: [{targets: ["localhost:9090"]}]
+      {{- range $key, $port := dict "nodeExporter" 9100 "cadvisor" 8080 "postgres" 9187 "redis" 9121 "blackbox" 9115 }}
+      {{- if (index $v.exporters $key).enabled }}
+      - job_name: {{ $key }}
+        dns_sd_configs:
+          - names: ["{{ $name }}-{{ $key | kebabcase }}.{{ $.Release.Namespace }}.svc.{{ $v.clusterDomain }}"]
+            type: A
+            port: {{ $port }}
+      {{- end }}
+      {{- end }}
+      {{- if and $v.probe.enabled $v.exporters.blackbox.enabled }}
+      - job_name: blackbox_probe
+        metrics_path: /probe
+        params: {module: [{{ $v.probe.module | quote }}]}
+        static_configs: [{targets: {{ $v.probe.targets | default (list (printf "http://%s-prometheus:9090/-/healthy" $name)) | toJson }}}]
+        relabel_configs:
+          - {source_labels: [__address__], target_label: __param_target}
+          - {source_labels: [__param_target], target_label: instance}
+          - {target_label: __address__, replacement: "{{ $name }}-blackbox:9115"}
+      {{- end }}
+      {{- range $key := list "postgresExporterUrl" "redisExporterUrl" "emqxMetricsUrl" "tsdbExporterUrl" }}
+      {{- with index $v.middleware $key }}
+      {{- $url := urlParse . }}
+      - job_name: {{ $key }}
+        scheme: {{ $url.scheme | quote }}
+        metrics_path: {{ $url.path | default "/metrics" | quote }}
+        static_configs: [{targets: [{{ $url.host | quote }}]}]
+      {{- end }}
+      {{- end }}
+  datasources.yml: |
+    apiVersion: 1
+    datasources:
+      - {name: Prometheus, type: prometheus, access: proxy, url: "http://{{ $name }}-prometheus:9090", isDefault: true}
+      - {name: Loki, type: loki, access: proxy, url: "http://{{ $name }}-loki:3100"}
+  dashboards.yml: |
+    apiVersion: 1
+    providers:
+      - name: ginloop
+        type: file
+        options: {path: /var/lib/ginloop/dashboards}
+  promtail.yml: |
+    server: {http_listen_port: 9080, grpc_listen_port: 0}
+    positions: {filename: /tmp/positions.yml}
+    clients: [{url: "http://{{ $name }}-loki:3100/loki/api/v1/push"}]
+    scrape_configs:
+      - job_name: pods
+        pipeline_stages: [{cri: {}}]
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces: {names: [{{ .Release.Namespace | quote }}]}
+        relabel_configs:
+          - {source_labels: [__meta_kubernetes_pod_node_name], target_label: __host__}
+          - {source_labels: [__meta_kubernetes_pod_label_ginloop_project], target_label: ginloop_project}
+          - {source_labels: [__meta_kubernetes_pod_label_ginloop_env], target_label: ginloop_env}
+          - {source_labels: [__meta_kubernetes_pod_label_ginloop_unit], target_label: ginloop_unit}
+          - {source_labels: [__meta_kubernetes_pod_uid, __meta_kubernetes_pod_container_name], separator: /, target_label: __path__, replacement: '/var/log/pods/*$1/*.log'}
+{{- end }}

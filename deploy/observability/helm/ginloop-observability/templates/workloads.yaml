@@ -1,0 +1,100 @@
+{{- if eq .Values.mode "managed" }}
+{{- $v := .Values }}
+{{- range $key, $port := dict "prometheus" 9090 "grafana" 3000 "loki" 3100 "promtail" 9080 "nodeExporter" 9100 "cadvisor" 8080 "postgres" 9187 "redis" 9121 "blackbox" 9115 }}
+{{- $name := printf "%s-%s" $.Release.Name ($key | kebabcase) }}
+{{- $daemon := has $key (list "nodeExporter" "cadvisor" "promtail") }}
+{{- $component := index $v.exporters $key | default (index $v $key) }}
+{{- if eq $key "promtail" }}{{ $component = $v.loki }}{{ end }}
+{{- if $component.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  {{- if hasKey $v.exporters $key }}
+  labels: {ginloop_project: {{ $v.project | quote }}, ginloop_env: {{ $v.env | quote }}}
+  {{- end }}
+spec:
+  {{- if $daemon }}
+  clusterIP: None
+  {{- end }}
+  selector: {app: {{ $name }}}
+  ports: [{name: metrics, port: {{ $port }}, targetPort: {{ $port }}}]
+---
+apiVersion: apps/v1
+kind: {{ ternary "DaemonSet" "Deployment" $daemon }}
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    matchLabels: {app: {{ $name }}}
+  template:
+    metadata:
+      labels: {app: {{ $name }}}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/config.yaml") $ | sha256sum }}
+    spec:
+      {{- if eq $key "promtail" }}
+      serviceAccountName: {{ $name }}
+      {{- else }}
+      automountServiceAccountToken: false
+      {{- end }}
+      containers:
+        - name: {{ $key | kebabcase }}
+          image: {{ index $v.images ($key | kebabcase) | quote }}
+          ports: [{containerPort: {{ $port }}}]
+          {{- if eq $key "prometheus" }}
+          args: ["--config.file=/config/prometheus.yml", "--storage.tsdb.path=/prometheus", "--web.enable-lifecycle"]
+          volumeMounts: [{name: config, mountPath: /config}]
+          {{- else if eq $key "grafana" }}
+          env:
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ $v.secretName }}, key: grafana-password}}
+          volumeMounts:
+            - {name: config, mountPath: /etc/grafana/provisioning/datasources/ginloop.yml, subPath: datasources.yml}
+            {{- if $v.grafana.dashboardConfigMap.enabled }}
+            - {name: config, mountPath: /etc/grafana/provisioning/dashboards/ginloop.yml, subPath: dashboards.yml}
+            - {name: dashboard, mountPath: /var/lib/ginloop/dashboards}
+            {{- end }}
+          {{- else if eq $key "promtail" }}
+          args: ["-config.file=/config/promtail.yml"]
+          env: [{name: HOSTNAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}]
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: logs, mountPath: /var/log/pods, readOnly: true}
+          {{- else if eq $key "nodeExporter" }}
+          args: ["--path.rootfs=/host"]
+          volumeMounts: [{name: root, mountPath: /host, readOnly: true, mountPropagation: HostToContainer}]
+          {{- else if eq $key "cadvisor" }}
+          securityContext: {privileged: true}
+          volumeMounts:
+            - {name: root, mountPath: /rootfs, readOnly: true}
+            - {name: sys, mountPath: /sys, readOnly: true}
+            - {name: run, mountPath: /var/run, readOnly: true}
+          {{- else if eq $key "postgres" }}
+          env:
+            - name: DATA_SOURCE_NAME
+              valueFrom: {secretKeyRef: {name: {{ $v.secretName }}, key: postgres-dsn}}
+          {{- else if eq $key "redis" }}
+          env:
+            - name: REDIS_ADDR
+              valueFrom: {secretKeyRef: {name: {{ $v.secretName }}, key: redis-addr}}
+            - name: REDIS_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ $v.secretName }}, key: redis-password}}
+          {{- end }}
+      volumes:
+        - {name: config, configMap: {name: {{ $.Release.Name }}-config}}
+        {{- if and (eq $key "grafana") $v.grafana.dashboardConfigMap.enabled }}
+        - {name: dashboard, configMap: {name: {{ $.Release.Name }}-dashboard}}
+        {{- else if eq $key "promtail" }}
+        - {name: logs, hostPath: {path: /var/log/pods}}
+        {{- else if or (eq $key "nodeExporter") (eq $key "cadvisor") }}
+        - {name: root, hostPath: {path: /}}
+        {{- if eq $key "cadvisor" }}
+        - {name: sys, hostPath: {path: /sys}}
+        - {name: run, hostPath: {path: /var/run}}
+        {{- end }}
+        {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

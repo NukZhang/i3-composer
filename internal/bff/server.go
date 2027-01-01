@@ -239,6 +239,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects", s.wrap(s.projects))
 	m.HandleFunc("POST /api/projects", s.wrap(s.createProject))
 	m.HandleFunc("POST /api/projects/join", s.wrap(s.joinProject))
+	m.HandleFunc("GET /api/projects/{id}/observability/profiles", s.wrap(s.observabilityProfiles))
+	m.HandleFunc("PUT /api/projects/{id}/observability/profiles/{env}", s.wrap(s.observabilityProfiles))
+	m.HandleFunc("POST /api/projects/{id}/observability/profiles/{env}/test", s.wrap(s.observabilityProfiles))
+	m.HandleFunc("GET /api/projects/{id}/observability/profiles/{env}/render", s.wrap(s.observabilityProfiles))
 	m.HandleFunc("POST /api/projects/{id}/brd", s.wrap(s.startBRD))
 	m.HandleFunc("POST /api/projects/{id}/brd/uploads", s.wrap(s.uploadBRD))
 	m.HandleFunc("GET /api/projects/{id}/brd/versions/{version}", s.wrap(s.brdVersion))
@@ -562,7 +566,8 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 		if pbc == "" {
 			pbc = "fee" // 单 PBC 阶段的默认；多 PBC 时由前端显式带
 		}
-		if pbc == itemNumbersLog {
+		// 监控账本跨项目，通用单元入口无法逐条执行项目访问检查。
+		if pbc == itemNumbersLog || pbc == store.ObservabilityLog {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "单元不存在"})
 			return
 		}

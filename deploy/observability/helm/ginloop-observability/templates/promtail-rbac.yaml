@@ -1,0 +1,21 @@
+{{- if and (eq .Values.mode "managed") .Values.loki.enabled }}
+{{- $name := printf "%s-promtail" .Release.Name }}
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{ $name }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $name }}}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $name }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+{{- end }}

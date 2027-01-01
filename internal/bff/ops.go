@@ -856,6 +856,21 @@ func (s *Server) collectOpsConfigAudits(ctx context.Context, c reqCtx, pv *store
 		}
 	}
 
+	obsFacts, err := s.Log.Load(ctx, store.ObservabilityLog)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range obsFacts {
+		if f.Type != store.FactObservabilityProfileSaved && f.Type != store.FactObservabilityProfileDisabled {
+			continue
+		}
+		var p domain.ObservabilityProfile
+		if json.Unmarshal(f.Payload, &p) != nil || p.Proj == "" || (proj != "" && proj != p.Proj) || checkProjectAccess(pv, p.Proj, c, false) != nil {
+			continue
+		}
+		records = append(records, opsAuditRecord{ID: fmt.Sprintf("%s:%d", store.ObservabilityLog, f.Seq), Ledger: store.ObservabilityLog, Seq: f.Seq, Actor: f.Actor, At: f.At, Proj: p.Proj, Category: "observability_config", Type: f.Type, Target: "监控配置 " + p.Env, Summary: "监控模式 " + p.Mode})
+	}
+
 	// 4. agents 账本：平台员工配置变更。
 	agentFacts, err := s.Log.Load(ctx, agentsLog)
 	if err != nil {

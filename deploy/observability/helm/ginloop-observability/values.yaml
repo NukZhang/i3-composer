@@ -1,0 +1,41 @@
+mode: managed
+project: ginloop
+env: SIT
+secretName: ginloop-observability
+prometheus:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    additionalLabels: {release: kube-prometheus-stack}
+    port: metrics
+grafana:
+  enabled: true
+  dashboardConfigMap:
+    enabled: true
+    label: grafana_dashboard
+    labelValue: "1"
+loki:
+  enabled: true
+exporters:
+  nodeExporter: {enabled: true}
+  cadvisor: {enabled: true}
+  blackbox: {enabled: true}
+  postgres: {enabled: true}
+  redis: {enabled: true}
+probe:
+  enabled: true
+  prober: blackbox-exporter:9115
+  module: http_2xx
+  targets: []
+clusterDomain: cluster.local
+middleware: {}
+images:
+  prometheus: prom/prometheus:v3.5.0
+  grafana: grafana/grafana:12.0.1
+  loki: grafana/loki:3.5.0
+  promtail: grafana/promtail:3.5.0
+  node-exporter: prom/node-exporter:v1.9.1
+  cadvisor: gcr.io/cadvisor/cadvisor:v0.52.1
+  blackbox: prom/blackbox-exporter:v0.26.0
+  postgres: prometheuscommunity/postgres-exporter:v0.17.1
+  redis: oliver006/redis_exporter:v1.72.0

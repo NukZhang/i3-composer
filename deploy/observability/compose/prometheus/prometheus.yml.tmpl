@@ -1,0 +1,35 @@
+global:
+  scrape_interval: 15s
+  external_labels:
+    ginloop_project: @GINLOOP_PROJECT
+    ginloop_env: @GINLOOP_ENV
+scrape_configs:
+  - job_name: ginloop
+    file_sd_configs:
+      - files: ['/etc/prometheus/targets.d/*.json']
+        refresh_interval: 15s
+  - job_name: node_exporter
+    static_configs: [{targets: ['node_exporter:9100']}]
+  - job_name: cadvisor
+    static_configs: [{targets: ['cadvisor:8080']}]
+  # @POSTGRES_EXPORTER_URL postgres_exporter
+  # @REDIS_EXPORTER_URL redis_exporter
+  # @EMQX_METRICS_URL emqx
+  # @TSDB_EXPORTER_URL timescaledb_tdengine
+  - job_name: blackbox_http
+    metrics_path: /probe
+    params: {module: [http_healthz_2xx]}
+    file_sd_configs:
+      - files: ['/etc/prometheus/targets.d/http/*.json']
+        refresh_interval: 15s
+    relabel_configs: &probe
+      - {source_labels: [__address__], target_label: __param_target}
+      - {source_labels: [__param_target], target_label: instance}
+      - {target_label: __address__, replacement: 'blackbox_exporter:9115'}
+  - job_name: blackbox_tcp
+    metrics_path: /probe
+    params: {module: [tcp_connect]}
+    file_sd_configs:
+      - files: ['/etc/prometheus/targets.d/tcp/*.json']
+        refresh_interval: 15s
+    relabel_configs: *probe

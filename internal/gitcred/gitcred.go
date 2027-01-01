@@ -41,6 +41,9 @@ var ErrNotFound = errors.New("凭据不存在")
 // Git 凭据接口轮换成 github/gitlab/gitee。加密、读取与掩码复用本包同一份实现。
 const ProviderConnector = "connector"
 
+// 监控凭据同样不参与 Git 提供方校验。
+const ProviderObservability = "observability"
+
 // Meta 是凭据的公开元数据（可进账本）。永远不含 token。
 //
 // 本包同时也是全仓唯一的加密凭据存储：Git 凭据（github/gitlab/gitee）

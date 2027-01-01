@@ -1,0 +1,94 @@
+networks:
+  default:
+    external: true
+    name: ${GINLOOP_OBS_NETWORK:-ginloop-net}
+volumes:
+  metrics: {}
+  logs: {}
+  positions: {}
+  dashboards: {}
+  config: {}
+services:
+  render:
+    image: busybox:1.37.0
+    volumes:
+      - ./prometheus:/src:ro
+      - config:/out
+    environment:
+      GINLOOP_PROJECT: ${GINLOOP_PROJECT:-ginloop}
+      GINLOOP_ENV: ${GINLOOP_ENV:-SIT}
+      POSTGRES_EXPORTER_URL: ${POSTGRES_EXPORTER_URL:-http://postgres_exporter:9187/metrics}
+      REDIS_EXPORTER_URL: ${REDIS_EXPORTER_URL:-http://redis_exporter:9121/metrics}
+      EMQX_METRICS_URL: ${EMQX_METRICS_URL:-}
+      TSDB_EXPORTER_URL: ${TSDB_EXPORTER_URL:-}
+    command: [awk, -f, /src/render.awk, /src/prometheus.yml.tmpl]
+    entrypoint: [sh, -ec, 'exec "$$@" > /out/prometheus.yml', render]
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    depends_on:
+      render: {condition: service_completed_successfully}
+    command: [--config.file=/etc/prometheus/generated/prometheus.yml, --storage.tsdb.path=/prometheus, --web.enable-lifecycle]
+    volumes:
+      - config:/etc/prometheus/generated:ro
+      - ${FILE_SD_DIR:-./targets.d}:/etc/prometheus/targets.d:ro
+      - metrics:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+  node_exporter:
+    image: prom/node-exporter:v1.9.1
+    pid: host
+    command: [--path.rootfs=/host]
+    volumes: ["/:/host:ro,rslave"]
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    privileged: true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+  blackbox_exporter:
+    image: prom/blackbox-exporter:v0.26.0
+    command: [--config.file=/etc/blackbox.yml]
+    volumes: ["./blackbox/blackbox.yml:/etc/blackbox.yml:ro"]
+  postgres_exporter:
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_URI: ${POSTGRES_URI:-postgres:5432/postgres?sslmode=require}
+      DATA_SOURCE_USER: ${POSTGRES_USER:-postgres_exporter}
+      DATA_SOURCE_PASS_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+  redis_exporter:
+    image: oliver006/redis_exporter:v1.72.0
+    environment:
+      REDIS_ADDR: ${REDIS_ADDR:-redis://redis:6379}
+      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+    secrets: [redis_password]
+  loki:
+    image: grafana/loki:3.5.0
+    command: [-config.file=/etc/loki/config.yml]
+    ports: ["127.0.0.1:3100:3100"]
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/config.yml:ro
+      - logs:/loki
+  promtail:
+    image: grafana/promtail:3.5.0
+    command: [-config.file=/etc/promtail/config.yml]
+    volumes:
+      - ./promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - positions:/positions
+  grafana:
+    image: grafana/grafana:12.0.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+    secrets: [grafana_password]
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - dashboards:/var/lib/grafana
+      - ./grafana/provisioning/datasources/datasources.yml.tmpl:/etc/grafana/provisioning/datasources/datasources.yml:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/dashboards:/var/lib/ginloop/dashboards:ro
+secrets:
+  postgres_password: {file: ./secrets/postgres_password}
+  redis_password: {file: ./secrets/redis_password}
+  grafana_password: {file: ./secrets/grafana_password}

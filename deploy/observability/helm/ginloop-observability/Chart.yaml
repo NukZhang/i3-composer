@@ -1,0 +1,5 @@
+apiVersion: v2
+name: ginloop-observability
+description: Ginloop managed monitoring and Prometheus Operator integration
+type: application
+version: 0.1.0
