@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -38,6 +39,21 @@ func (p *Pipeline) JavaStoryCode(ctx context.Context, in wf.GenerationInput) (ma
 	if err != nil {
 		return nil, nil, err
 	}
+	if snapshot.BaseCode["pbc.yaml"] != "" && raw == nil {
+		var op struct{ Operation string }
+		if v5 != nil {
+			_ = json.Unmarshal(v5, &op)
+		}
+		switch op.Operation {
+		case "edit", "date", "amount", "member":
+		default:
+			if p.StoryCodegen == nil {
+				return nil, nil, fmt.Errorf("已有 PBC 工程需要 V5 增量契约或配置 StoryCodegen")
+			}
+			files, e := p.generateStoryIncrement(ctx, in, src)
+			return files, nil, e
+		}
+	}
 	if v5 != nil {
 		if raw != nil {
 			return nil, nil, fmt.Errorf("同一 Story 不能同时声明 V4 和 V5")
@@ -55,9 +71,6 @@ func (p *Pipeline) JavaStoryCode(ctx context.Context, in wf.GenerationInput) (ma
 	}
 	if strings.Contains(strings.ToLower(src.AD), "i3-pbc-v") || strings.Contains(src.AT, "```i3-pbc-v") {
 		return nil, nil, fmt.Errorf("请补齐 %s 的 PBC 契约", src.Story)
-	}
-	if snapshot.BaseCode["pbc.yaml"] != "" {
-		return nil, nil, fmt.Errorf("已有 PBC 工程请按本地 Skill 增量开发，不能切换生成模板")
 	}
 	plan, found, err := codegen.JavaListPlanFromAT(strings.ReplaceAll(src.AT, "\r\n", "\n"), src.Story)
 	if err != nil {

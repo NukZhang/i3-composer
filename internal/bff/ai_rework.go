@@ -2,14 +2,17 @@ package bff
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,7 +27,6 @@ import (
 const (
 	maxAutoReworkRounds   = 3
 	maxCodeSelfHealTrials = 4
-	maxAIReworkFileBytes  = 256 << 10
 )
 
 // 单测可覆盖的轮询间隔与回调钩子；生产环境保持默认。
@@ -52,13 +54,14 @@ const (
 ===END_FILE===
 严禁在定界符外写多余解释，严禁使用省略号（...）。
 3. 严禁修改 backend/pom.xml 引入离线仓库不存在的第三方依赖；容器离线 Maven 仓库 /app/toolchains/m2 已预热：spring-boot-starter-web、spring-boot-starter-jdbc、spring-boot-starter-validation、spring-boot-starter-actuator、h2、com.mysql:mysql-connector-j、org.postgresql:postgresql、org.xerial:sqlite-jdbc、org.springframework.boot:spring-boot-starter-data-redis、spring-boot-starter-test、junit-jupiter（默认无需改动 pom.xml，仅在确需使用上述已预热驱动时声明）。
-4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；关系型持久化统一使用 NamedParameterJdbcTemplate + MapSqlParameterSource（查单值用 queryForObject(sql, params, Long.class/Integer.class)，查列表用 query(sql, params, rowMapper)，写库用 update(sql, params)，勿错用 JdbcTemplate.query 重载）与 TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。对于需要跨 MySQL / PostgreSQL / Redis / SQLite 零代码切换的业务状态，推荐通过 Dapr State Store HTTP API（${DAPR_HTTP_ENDPOINT:-http://127.0.0.1:3500}/v1.0/state/${DAPR_STATE_STORE:-statestore}，使用 Java 21 内置 java.net.http.HttpClient 或 Spring RestClient，无额外依赖）读写，并在未设置 DAPR_HTTP_PORT / DAPR_HTTP_ENDPOINT 的离线单测环境中保持 H2/本地回退。
+4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；V5 沿用 MyBatis-Plus 与 XML，旧 JDBC 工程使用 NamedParameterJdbcTemplate + MapSqlParameterSource（查单值用 queryForObject(sql, params, Long.class/Integer.class)，查列表用 query(sql, params, rowMapper)，写库用 update(sql, params)，勿错用 JdbcTemplate.query 重载）与 TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。对于需要跨 MySQL / PostgreSQL / Redis / SQLite 零代码切换的业务状态，推荐通过 Dapr State Store HTTP API（${DAPR_HTTP_ENDPOINT:-http://127.0.0.1:3500}/v1.0/state/${DAPR_STATE_STORE:-statestore}，使用 Java 21 内置 java.net.http.HttpClient 或 Spring RestClient，无额外依赖）读写，并在未设置 DAPR_HTTP_PORT / DAPR_HTTP_ENDPOINT 的离线单测环境中保持 H2/本地回退。
 5. **跨版本数据保留红线（不可妥协）**：
    - 禁止生产/主配置（application.yml 及非测试源码）使用内存库（如 jdbc:h2:mem:、纯内存 slice/Map 存业务数据）或易失路径（${java.io.tmpdir}、/tmp、相对工作目录 ./data）；持久化路径与数据源统一读取 I3_SPEC_DATA_DIR / I3_DATA_DIR / DM_JDBC_URL / DAPR_HTTP_ENDPOINT；
    - 禁止破坏性 DDL（DROP TABLE、TRUNCATE TABLE、DELETE FROM 清表重建）；
    - JSON/快照与 Dapr State Store 持久化演进必须维护 schemaVersion 与向后兼容反序列化（严禁直接改名破坏老 JSON），反序列化异常必须 Fail-Closed 报错禁止 catch 后静默返回空 Map 或无条件清空重置种子数据，默认种子仅在独立哨兵不存在时写入一次；
    - 服务入口必须监听 SIGINT/SIGTERM 优雅停机排空请求（server.shutdown=graceful）。
-6. 新增表结构或增量加列时，SchemaMigrationRunner 会自动扫描 backend/src/main/resources/db/migration/common/V*__*.sql 并按自然版本号顺序（V001 < V002 < V003 < ... < V010）幂等执行与登记 sys_schema_migration：请按序新增增量迁移脚本 backend/src/main/resources/db/migration/common/V00N__*.sql（如 V002__story.sql，若仓库已存在 V002__* 则递增为 V003__* 等）并保持幂等加列，并在新建 Repository 上标注 @DependsOn("schemaMigrationRunner")（切勿删改 V001__init_schema.sql 中既有表或破坏 SchemaMigrationRunner.java）；查询既有表时必须严格使用实际迁移脚本中的列名；新增表/列 SQL 必须兼容 H2 Oracle 模式、达梦 DM8、MySQL 与 PostgreSQL：主键用 VARCHAR(64) PRIMARY KEY（UUID），时间字段用 VARCHAR(64) 或 TIMESTAMP，数值用 BIGINT / DECIMAL(20, 2)，大文本用 CLOB，严禁使用 AUTO_INCREMENT / SERIAL / RETURNING / ON DUPLICATE KEY / ENGINE=InnoDB / COMMENT '...'。
+V5 工程使用 PostgreSQL 16+，只追加 database/migrations/{common,postgresql}/V<next>__slug.sql，禁止改历史迁移与锁。业务表首列 tenant_id VARCHAR(64) NOT NULL DEFAULT 'default'，唯一索引以 tenant_id 开头，按 SecurityContextHolder.current() 获取租户和用户，禁止信任客户端身份。严禁修改或删除 HUMAN-CUSTOM-START 到 HUMAN-CUSTOM-END 的锚点及块内任一字节。
+6. 仅旧 SchemaMigrationRunner 工程：新增表结构或增量加列时，SchemaMigrationRunner 会自动扫描 backend/src/main/resources/db/migration/common/V*__*.sql 并按自然版本号顺序（V001 < V002 < V003 < ... < V010）幂等执行与登记 sys_schema_migration：请按序新增增量迁移脚本 backend/src/main/resources/db/migration/common/V00N__*.sql（如 V002__story.sql，若仓库已存在 V002__* 则递增为 V003__* 等）并保持幂等加列，并在新建 Repository 上标注 @DependsOn("schemaMigrationRunner")（切勿删改 V001__init_schema.sql 中既有表或破坏 SchemaMigrationRunner.java）；查询既有表时必须严格使用实际迁移脚本中的列名；新增表/列 SQL 必须兼容 H2 Oracle 模式、达梦 DM8、MySQL 与 PostgreSQL：主键用 VARCHAR(64) PRIMARY KEY（UUID），时间字段用 VARCHAR(64) 或 TIMESTAMP，数值用 BIGINT / DECIMAL(20, 2)，大文本用 CLOB，严禁使用 AUTO_INCREMENT / SERIAL / RETURNING / ON DUPLICATE KEY / ENGINE=InnoDB / COMMENT '...'。
 7. Spring Boot 3.3 + JDK 21 必须使用 jakarta.* 包（如 jakarta.annotation.PostConstruct、jakarta.validation.*），严禁使用已废弃的 javax.annotation / javax.validation。
 8. 保留手写模块、既有公开路由、Java 根包和已登记迁移字节。按当前 Story 新建或局部修改 Controller、Service、Repository、前端查询和 JUnit 5 测试，使用真实数据库验证业务规则与拒绝访问边界。只有确认属于模板且未修改的内容才能移除。
 9. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_PATCH=== / ===END_FILE===。`
@@ -152,8 +155,8 @@ func parseAIFilePatches(raw string) (map[string]string, error) {
 		content := m[2]
 		content = reworkFenceStart.ReplaceAllString(content, "")
 		content = reworkFenceEnd.ReplaceAllString(content, "")
-		if len(content) > maxAIReworkFileBytes {
-			return nil, fmt.Errorf("文件 %s 体积超过 256 KiB 上限", clean)
+		if len(content) > aiReworkMaxFileBytes(clean) {
+			return nil, fmt.Errorf("文件 %s 体积超过配置 上限", clean)
 		}
 		if strings.TrimSpace(content) == "" {
 			continue
@@ -178,23 +181,96 @@ const (
 
 var javaVersionedMigrationRe = regexp.MustCompile(`(?i)^V(\d+)__.+\.sql$`)
 
-func parseJavaMigrationVersion(filePath string) (int, bool) {
-	if !strings.HasPrefix(filePath, javaMigrationDirPrefix) {
-		return 0, false
+const migrationLock = "database/migrations.lock.json"
+const migrationRoot = "database/migrations/"
+
+var migrationDir = regexp.MustCompile(`^(database/migrations|backend/src/main/resources/db/migration)/(common|postgresql|mysql)/`)
+
+func reworkLimit(key string, fallback int) int {
+	if n, e := strconv.Atoi(os.Getenv(key)); e == nil && n > 0 {
+		return n
 	}
-	name := strings.TrimPrefix(filePath, javaMigrationDirPrefix)
-	if strings.Contains(name, "/") {
+	return fallback
+}
+func aiReworkMaxFileBytes(p string) int {
+	limit := 1 << 20
+	switch strings.ToLower(path.Ext(p)) {
+	case ".sql", ".yaml", ".yml", ".json":
+		limit *= 2
+	}
+	return reworkLimit("I3_REWORK_MAX_FILE_BYTES", limit)
+}
+func parseJavaMigrationVersion(p string) (int, bool) {
+	name := migrationDir.ReplaceAllString(p, "")
+	if name == p || strings.Contains(name, "/") {
 		return 0, false
 	}
 	m := javaVersionedMigrationRe.FindStringSubmatch(name)
-	if len(m) < 2 {
+	if m == nil {
 		return 0, false
 	}
-	ver := 0
-	for _, r := range m[1] {
-		ver = ver*10 + int(r-'0')
+	n, e := strconv.Atoi(m[1])
+	return n, e == nil && n > 0
+}
+func maxMigrationVersion(files map[string]string) int {
+	n := 0
+	for p := range files {
+		if v, ok := parseJavaMigrationVersion(p); ok {
+			n = max(n, v)
+		}
 	}
-	return ver, ver > 0
+	return n
+}
+func migrationHashes(files map[string]string) map[string]string {
+	hashes := map[string]string{}
+	for p, sql := range files {
+		if strings.HasPrefix(p, migrationRoot) && isJavaVersionedMigrationFile(p) {
+			key := strings.TrimPrefix(strings.TrimPrefix(p, migrationRoot), "common/")
+			hashes[key] = fmt.Sprintf("%x", sha256.Sum256([]byte(sql)))
+		}
+	}
+	return hashes
+}
+func refreshMigrationLock(files map[string]string) {
+	b, _ := json.MarshalIndent(migrationHashes(files), "", "  ")
+	files[migrationLock] = string(b) + "\n"
+}
+
+// 所有工具和文本补丁共用一次校验及写入，避免失败时留下半份清单。
+func reworkPut(files map[string]string, p, body string) error {
+	if clean, e := reworkCleanPath(p); e != nil || clean != p || p == migrationLock {
+		return fmt.Errorf("禁止写入 %s", p)
+	}
+	for old := range files {
+		if old != p && strings.EqualFold(old, p) {
+			return fmt.Errorf("路径与已有文件大小写冲突 %s", old)
+		}
+	}
+	if len(body) > aiReworkMaxFileBytes(p) {
+		return fmt.Errorf("%s 超过文件大小上限", p)
+	}
+	if v := domain.VerifyCustomBlocksPreserved(files[p], body); len(v) > 0 {
+		return fmt.Errorf("%s HUMAN-CUSTOM %v", p, v)
+	}
+	if migrationDir.MatchString(p) {
+		n, ok := parseJavaMigrationVersion(p)
+		if !ok || n <= maxMigrationVersion(files) || strings.TrimSpace(body) == "" {
+			return fmt.Errorf("迁移只允许追加更高版本 %s", p)
+		}
+		if strings.HasPrefix(p, migrationRoot) {
+			if raw, exists := files[migrationLock]; exists {
+				var old map[string]string
+				if json.Unmarshal([]byte(raw), &old) != nil || !maps.Equal(old, migrationHashes(files)) {
+					return fmt.Errorf("历史迁移清单不匹配")
+				}
+			}
+			files[p] = body
+			refreshMigrationLock(files)
+			return nil
+		}
+	}
+	files[p] = body
+	return nil
 }
 
 func isJavaVersionedMigrationFile(filePath string) bool {
@@ -220,11 +296,14 @@ func applyAIReworkPatchesForStack(stack string, baseFiles, workingFiles, patches
 	maps.Copy(candidate, workingFiles)
 	protected := reworkProtectedFilesForStack(stack)
 	var applied []string
-	for p, content := range patches {
+	for _, p := range sortedPatchPaths(patches) {
+		content := patches[p]
 		if reworkProtectedFile(stack, protected, baseFiles, p) || javaLegacyMigrationBlocks(stack, baseFiles, p) {
 			continue
 		}
-		candidate[p] = content
+		if reworkPut(candidate, p, content) != nil {
+			continue
+		}
 		applied = append(applied, p)
 	}
 	return candidate, applied
@@ -1773,4 +1852,14 @@ func freshReviewAfterLatestRun(itemID string, facts []store.Fact) (verdict, summ
 		}
 	}
 	return "", "", false
+}
+
+func sortedPatchPaths(files map[string]string) []string {
+	paths := slices.Sorted(maps.Keys(files))
+	slices.SortStableFunc(paths, func(a, b string) int {
+		x, _ := parseJavaMigrationVersion(a)
+		y, _ := parseJavaMigrationVersion(b)
+		return x - y
+	})
+	return paths
 }

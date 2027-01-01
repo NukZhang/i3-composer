@@ -2,20 +2,27 @@ package bff
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/zhangkun/i3-composer/internal/codegen"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/gitcred"
 	"github.com/zhangkun/i3-composer/internal/gitwt"
+	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
@@ -184,14 +191,14 @@ type MergeEnqueueRequest struct {
 
 // MergeQueueDeps 聚合 Merge Queue 的全部可替换依赖，便于生产接线与确定性单测。
 type MergeQueueDeps struct {
-	Worktree            storyWorktreeOps
-	SCM                 storySCMClient
-	ResolveRepo         func(ctx context.Context, unitID string) (unitGitTarget, bool, error)
-	ConflictResolver    func(ctx context.Context, req ConflictResolveRequest) error
-	TestRunner          func(ctx context.Context, entry MergeQueueEntry) error
-	SyncMainToLedger    func(ctx context.Context, req MainLedgerSyncRequest) error
-	OnMerged            func(ctx context.Context, unitID, storyID string, entry MergeQueueEntry) ([]string, error)
-	OnStateChanged      func(unitID, eventType string, payload map[string]any)
+	Worktree         storyWorktreeOps
+	SCM              storySCMClient
+	ResolveRepo      func(ctx context.Context, unitID string) (unitGitTarget, bool, error)
+	ConflictResolver func(ctx context.Context, req ConflictResolveRequest) error
+	TestRunner       func(ctx context.Context, entry MergeQueueEntry) error
+	SyncMainToLedger func(ctx context.Context, req MainLedgerSyncRequest) error
+	OnMerged         func(ctx context.Context, unitID, storyID string, entry MergeQueueEntry) ([]string, error)
+	OnStateChanged   func(unitID, eventType string, payload map[string]any)
 	// BeginOpsRun 在 Merge Queue 执行合入操作（提交/Rebase/推送/创建或合入 PR/清理）期间
 	// 归口 x-ops 申请并发槽位与登记活跃任务；若 x-ops 已停用则返回受控错误（#IL2BZ4）。
 	BeginOpsRun         func(ctx context.Context, unitID, storyID, stage, detail string) (func(success bool, tokens int), error)
@@ -976,6 +983,26 @@ func (q *StoryMergeQueue) processStoryLocked(ctx context.Context, unitID, storyI
 				break
 			}
 
+			// 无文本冲突也可能出现相同版本号。校验完成前禁止推送。
+			if _, e := os.Stat(filepath.Join(worktreePath, migrationLock)); e == nil && rebaseRes.BaseSHA != "" {
+				if e = reconcileStoryMigrations(ctx, worktreePath, rebaseRes.BaseSHA, nil); e != nil {
+					return fail(e)
+				}
+				files, e := q.deps.Worktree.ReadWorktreeFiles(worktreePath)
+				if e != nil {
+					return fail(e)
+				}
+				if _, e = pipeline.TestStoryWorkspace(ctx, "", files); e != nil {
+					return fail(fmt.Errorf("迁移合入复验失败：%w", e))
+				}
+				commit, e := q.deps.Worktree.CommitStoryWorktree(ctx, target.RepoConfig, worktreePath, "同步 Flyway 版本与生成回执")
+				if e != nil {
+					return fail(e)
+				}
+				if commit.SHA != "" {
+					headSHA = commit.SHA
+				}
+			}
 			if err := q.pushStoryBranchWithFallback(ctx, target.RepoConfig, worktreePath, branch, true); err != nil {
 				return fail(fmt.Errorf("Rebase 后推送特性分支 %s 失败：%w", branch, err))
 			}
@@ -1177,7 +1204,31 @@ func (q *StoryMergeQueue) rebaseWithAutoRecovery(
 	var lastErr error
 	for res.HasConflicts {
 		paths := conflictFilePaths(res.Conflicts)
-		if q.deps.ConflictResolver == nil || attempts >= maxAttempts {
+		// 派给模型前隔离派生文件。含人工锚点或历史 SQL 的冲突只能人工复核。
+		business := make([]gitwt.ConflictFile, 0, len(res.Conflicts))
+		derived := false
+		for _, cf := range res.Conflicts {
+			if cf.Path == migrationLock || cf.Path == codegen.V4Receipt {
+				derived = true
+				continue
+			}
+			content := cf.Content
+			if clean, e := reworkCleanPath(cf.Path); e == nil && clean == cf.Path {
+				if root, e := os.OpenRoot(worktreePath); e == nil {
+					if raw, e := root.ReadFile(clean); e == nil {
+						content = string(raw)
+					}
+					root.Close()
+				}
+			}
+			if migrationDir.MatchString(cf.Path) || strings.Contains(content, "HUMAN-CUSTOM-") {
+				lastErr = fmt.Errorf("冲突涉及历史迁移或人工块 %s", cf.Path)
+				attempts = maxAttempts
+				break
+			}
+			business = append(business, cf)
+		}
+		if len(business) > 0 && q.deps.ConflictResolver == nil || attempts >= maxAttempts {
 			// 自动恢复不可用或达到重试上限时清理半程 rebase 现场，标记 conflict 并保留冲突文件列表与 PR 链接。
 			_ = q.deps.Worktree.AbortRebase(ctx, worktreePath)
 			errMsg := fmt.Sprintf("Rebase 存在冲突文件（%s），请人工解决后重试合入", strings.Join(paths, ", "))
@@ -1200,19 +1251,27 @@ func (q *StoryMergeQueue) rebaseWithAutoRecovery(
 			cur.Attempts = attempts
 		})
 
-		if resolveErr := q.deps.ConflictResolver(ctx, ConflictResolveRequest{
-			UnitID:       unitID,
-			StoryID:      storyID,
-			WorktreePath: worktreePath,
-			Branch:       branch,
-			BaseBranch:   baseBranch,
-			Conflicts:    res.Conflicts,
-			Attempt:      attempts,
-		}); resolveErr != nil {
-			lastErr = resolveErr
-			continue
+		if len(business) > 0 {
+			if resolveErr := q.deps.ConflictResolver(ctx, ConflictResolveRequest{
+				UnitID:       unitID,
+				StoryID:      storyID,
+				WorktreePath: worktreePath,
+				Branch:       branch,
+				BaseBranch:   baseBranch,
+				Conflicts:    business,
+				Attempt:      attempts,
+			}); resolveErr != nil {
+				lastErr = resolveErr
+				continue
+			}
 		}
-
+		if derived {
+			if e := reconcileStoryMigrations(ctx, worktreePath, "HEAD", paths); e != nil {
+				lastErr = e
+				attempts = maxAttempts
+				continue
+			}
+		}
 		contRes, contErr := q.deps.Worktree.ContinueRebase(ctx, repoCfg, worktreePath)
 		if contErr != nil {
 			lastErr = contErr
@@ -1406,6 +1465,181 @@ func (s *Server) syncMergedMainToLedger(ctx context.Context, req MainLedgerSyncR
 		s.NotifyChange(req.UnitID)
 	}
 	return nil
+}
+
+// 主干是共享 bare 仓中的提交，不能把另一个 Story 的工作树当成主干。
+// 仅导出已抓取的不可变迁移快照，绝不执行仓库里的脚本。
+func migrationBase(ctx context.Context, dir, ref string) (string, error) {
+	run := func(args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+		return cmd.Output()
+	}
+	names, err := run("ls-tree", "-rz", "--name-only", ref, "--", "database/migrations", "backend/src/main/resources/db/migration", migrationLock, codegen.V4Receipt)
+	if err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp("", "story-main-*")
+	if err != nil {
+		return "", err
+	}
+	for _, p := range strings.Split(string(names), "\x00") {
+		if p == "" || !filepath.IsLocal(p) {
+			continue
+		}
+		b, e := run("show", ref+":"+p)
+		if e == nil {
+			e = os.MkdirAll(filepath.Dir(filepath.Join(tmp, p)), 0700)
+		}
+		if e == nil {
+			e = os.WriteFile(filepath.Join(tmp, p), b, 0600)
+		}
+		if e != nil {
+			os.RemoveAll(tmp)
+			return "", e
+		}
+	}
+	return tmp, nil
+}
+
+func resolveMigrationVersionCollision(worktreeDir, mainDir string) error {
+	reader := &gitwt.Manager{}
+	work, err := reader.ReadWorktreeFiles(worktreeDir)
+	if err != nil {
+		return err
+	}
+	main, err := reader.ReadWorktreeFiles(mainDir)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(worktreeDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	// 只移动主干没有的增量，多个同批脚本保持原有先后顺序。
+	for p, b := range main {
+		if current, exists := work[p]; migrationDir.MatchString(p) && (!exists || current != b) {
+			return fmt.Errorf("主干迁移被修改或删除 %s", p)
+		}
+	}
+	if raw, ok := main[migrationLock]; ok {
+		var lock map[string]string
+		if json.Unmarshal([]byte(raw), &lock) != nil || !maps.Equal(lock, migrationHashes(main)) {
+			return fmt.Errorf("主干迁移清单不匹配")
+		}
+	}
+	high := maxMigrationVersion(main)
+	moved := map[string]string{}
+	for _, p := range sortedPatchPaths(work) {
+		n, ok := parseJavaMigrationVersion(p)
+		if !ok {
+			continue
+		}
+		if _, exists := main[p]; exists {
+			continue
+		}
+		if n <= high {
+			_, slug, _ := strings.Cut(filepath.Base(p), "__")
+			target := filepath.Join(filepath.Dir(p), fmt.Sprintf("V%03d__%s", high+1, slug))
+			if _, e := root.Lstat(target); !os.IsNotExist(e) {
+				return fmt.Errorf("重排目标已存在 %s", target)
+			}
+			moved[p] = target
+			high++
+		} else {
+			high = n
+		}
+	}
+	for _, p := range slices.Sorted(maps.Keys(moved)) {
+		if err = root.Rename(p, moved[p]); err != nil {
+			return err
+		}
+		work[moved[p]] = work[p]
+		delete(work, p)
+	}
+	if len(migrationHashes(work)) == 0 {
+		return nil
+	}
+	if _, ok := work[migrationLock]; !ok {
+		if _, e := root.Lstat(migrationLock); !os.IsNotExist(e) {
+			return fmt.Errorf("迁移清单必须为普通文件")
+		}
+	}
+	refreshMigrationLock(work)
+	if err = root.WriteFile(migrationLock, []byte(work[migrationLock]), 0644); err != nil {
+		return err
+	}
+	if work[codegen.V4Receipt] == "" {
+		return nil
+	}
+	// 并行提交的活动回执覆盖不同文件集合，归并累计用例并重新绑定重排后的文件字节。
+	var receipt, prior map[string]json.RawMessage
+	if err = json.Unmarshal([]byte(work[codegen.V4Receipt]), &receipt); err != nil {
+		return err
+	}
+	if raw := main[codegen.V4Receipt]; raw != "" {
+		if err = json.Unmarshal([]byte(raw), &prior); err != nil {
+			return err
+		}
+	}
+	hashes := map[string]string{}
+	verified := map[string]bool{}
+	var cases []string
+	for _, r := range []map[string]json.RawMessage{prior, receipt} {
+		if r == nil {
+			continue
+		}
+		var paths map[string]string
+		var tests []string
+		if json.Unmarshal(r["files"], &paths) != nil || json.Unmarshal(r["cases"], &tests) != nil {
+			return fmt.Errorf("迁移回执无效")
+		}
+		for _, test := range tests {
+			if !slices.Contains(cases, test) {
+				cases = append(cases, test)
+			}
+		}
+		for p, digest := range paths {
+			if moved[p] != "" {
+				p = moved[p]
+			}
+			body, ok := work[p]
+			if !ok {
+				return fmt.Errorf("回执文件丢失 %s", p)
+			}
+			hashes[p] = fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
+			verified[p] = verified[p] || p == migrationLock || digest == hashes[p]
+		}
+	}
+	for p, ok := range verified {
+		if !ok && !strings.HasPrefix(p, "backend/src/main/java/pbc/modules/") && !strings.HasPrefix(p, "frontend/src/modules/") {
+			return fmt.Errorf("合入回执校验失败 %s", p)
+		}
+	}
+	receipt["files"], _ = json.Marshal(hashes)
+	receipt["cases"], _ = json.Marshal(cases)
+	b, err := json.MarshalIndent(receipt, "", "  ")
+	if err != nil {
+		return err
+	}
+	return root.WriteFile(codegen.V4Receipt, append(b, '\n'), 0644)
+}
+
+func reconcileStoryMigrations(ctx context.Context, dir, ref string, conflicts []string) error {
+	base, err := migrationBase(ctx, dir, ref)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(base)
+	if slices.Contains(conflicts, codegen.V4Receipt) {
+		cmd := exec.CommandContext(ctx, "git", "checkout", "--theirs", "--", codegen.V4Receipt)
+		cmd.Dir = dir
+		if err = cmd.Run(); err != nil {
+			return err
+		}
+	}
+	return resolveMigrationVersionCollision(dir, base)
 }
 
 // MarkExternallyMerged 只接受 SCM 回读确认的合入，不覆盖正在执行或已终结的条目。

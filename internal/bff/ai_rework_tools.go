@@ -12,19 +12,20 @@ import (
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/store"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
 
 // 本文件实现 AI 研发自动整改的 Tool Calling 局部精准编辑闭环自愈 Agent（#IL281G）：
 //   - 在纯内存沙箱工作区 reworkWorkspace 内隔离原始快照与工作副本，绝不污染原提交；
-//   - 注册 7 项受控工具：list_files / search_code / read_file_lines / edit_file / write_file / revert_file / run_tests；
+//   - 注册 8 项受控工具：list_files / search_code / read_file_lines / edit_file / write_file / revert_file / validate_migrations / run_tests；
 //   - 工具循环结束后由 BFF 服务端复核真实编译/测试结果，绝不轻信模型口头声明通过。
 //
 // 所有新增类型、变量与函数统一以 rework 为前缀，避免与包内并行模块命名冲突。
 
 const (
-	reworkToolMaxSteps           = 32
+	reworkToolMaxSteps           = 32 // 旧版读写提示窗口，实际循环预算由 reworkSteps 配置
 	reworkToolMaxTokens          = 8192
 	reworkMaxReadLines           = 400
 	reworkMaxSearchMatches       = 40
@@ -33,7 +34,7 @@ const (
 	reworkPreloadMaxLinesPerFile = 260
 	reworkPreloadMaxRunes        = 18000
 	reworkStepHintReadOnlyAt     = 6
-	reworkStepHintRunTestsAt     = 24
+	reworkStepHintRunTestsAt     = reworkToolMaxSteps - 8
 )
 
 var reworkBlockerLineRangeRe = regexp.MustCompile(`(?i)L?(\d+)(?:\s*[-–~]\s*L?(\d+))?`)
@@ -120,6 +121,7 @@ func reworkMarshalJSON(v any) string {
 	return string(b)
 }
 
+func reworkSteps() int { return reworkLimit("I3_REWORK_MAX_STEPS", 48) }
 func reworkToolDefs() []agentexec.ToolDef {
 	obj := func(props map[string]any, required ...string) map[string]any {
 		m := map[string]any{
@@ -138,6 +140,7 @@ func reworkToolDefs() []agentexec.ToolDef {
 		return map[string]any{"type": "integer", "description": desc}
 	}
 	return []agentexec.ToolDef{
+		{Name: "validate_migrations", Description: "只读核验 Flyway 迁移与清单", Parameters: obj(map[string]any{})},
 		{
 			Name:        "list_files",
 			Description: "列出当前整改工作区中的文件清单、各自总行数与修改状态，可按路径前缀过滤。",
@@ -273,6 +276,9 @@ func (ws *reworkWorkspace) dispatchTool(ctx context.Context, call agentexec.Tool
 		}
 		out, err = ws.toolWriteFile(in.Path, in.Content)
 
+	case "validate_migrations":
+		err = pipeline.CheckStoryMigrations(ctx, ws.workingFiles)
+		out = `{"ok":true}`
 	case "revert_file":
 		var in struct {
 			Path string `json:"path"`
@@ -456,12 +462,12 @@ func (ws *reworkWorkspace) toolEditFile(rawPath, oldString, newString string) (s
 	}
 
 	updated := strings.Replace(content, targetOld, targetNew, 1)
-	if len(updated) > maxAIReworkFileBytes {
-		return "", fmt.Errorf("修改后文件 %s 体积超过 256 KiB 上限", clean)
-	}
+
 	oldLines := reworkCountLines(content)
 	newLines := reworkCountLines(updated)
-	ws.workingFiles[clean] = updated
+	if e := reworkPut(ws.workingFiles, clean, updated); e != nil {
+		return "", e
+	}
 	ws.touchedFiles[clean] = true
 	ws.dirtySinceLastTest = true
 	ws.lastTestPassed = false
@@ -486,9 +492,6 @@ func (ws *reworkWorkspace) toolWriteFile(rawPath, content string) (string, error
 	if strings.TrimSpace(content) == "" {
 		return "", fmt.Errorf("write_file 不允许写入空文件 %s", clean)
 	}
-	if len(content) > maxAIReworkFileBytes {
-		return "", fmt.Errorf("文件 %s 体积超过 256 KiB 上限", clean)
-	}
 
 	existed := false
 	if _, ok := ws.workingFiles[clean]; ok {
@@ -507,7 +510,9 @@ func (ws *reworkWorkspace) toolWriteFile(rawPath, content string) (string, error
 		}
 	}
 
-	ws.workingFiles[clean] = content
+	if e := reworkPut(ws.workingFiles, clean, content); e != nil {
+		return "", e
+	}
 	ws.touchedFiles[clean] = true
 	ws.dirtySinceLastTest = true
 	ws.lastTestPassed = false
@@ -524,6 +529,9 @@ func (ws *reworkWorkspace) toolRevertFile(rawPath string) (string, error) {
 	clean, err := reworkCleanPath(rawPath)
 	if err != nil {
 		return "", err
+	}
+	if migrationDir.MatchString(clean) || clean == migrationLock || len(domain.VerifyCustomBlocksPreserved(ws.workingFiles[clean], ws.baseFiles[clean])) > 0 {
+		return "", fmt.Errorf("禁止回退迁移或人工块 %s", clean)
 	}
 	if orig, ok := ws.baseFiles[clean]; ok {
 		ws.workingFiles[clean] = orig
@@ -617,7 +625,8 @@ func reworkToolSystemInstruction(stack string) string {
 		stackRules = `技术栈约束（Vue 3 + Java Spring Boot 3 / JDK 21）：
 - 严禁修改受保护文件：backend/pom.xml、frontend/index.html、SchemaMigrationRunner.java；
 - 离线 Maven 仓库 /app/toolchains/m2 仅预热常用依赖，不得引入新第三方库；
-- 使用 jakarta.* 包，使用 NamedParameterJdbcTemplate + TransactionTemplate 操作真实数据库，业务异常统一抛出 ResponseStatusException；
+- V5 工程沿用 MyBatis-Plus 与 XML，通过 SecurityContextHolder.current() 取得身份。PostgreSQL 16+ 的业务表首列 tenant_id，迁移仅追加 database/migrations/{common,postgresql}/，调用 validate_migrations 检查。禁止修改或删除 HUMAN-CUSTOM-START 到 HUMAN-CUSTOM-END 的任何字节。
+- 旧工程使用 jakarta.* 包，使用 NamedParameterJdbcTemplate + TransactionTemplate 操作真实数据库，业务异常统一抛出 ResponseStatusException；
 - 新增表 DDL 须兼容 H2 Oracle 模式与 DM8，单测覆盖查询、写入、持久化重查与异常路径。`
 	case unitStackTypeScript:
 		stackRules = `技术栈约束（Node.js 24 + TypeScript）：
@@ -890,7 +899,7 @@ func (s *Server) reworkRunAgentRoundWithRuntime(
 		Input:        userPrompt,
 		Tools:        reworkToolDefs(),
 		Handler:      ws.dispatchTool,
-		MaxSteps:     reworkToolMaxSteps,
+		MaxSteps:     reworkSteps(),
 		MaxTokens:    reworkToolMaxTokens,
 		OnStep: func(step int, toolNames []string) {
 			ws.currentStep = step

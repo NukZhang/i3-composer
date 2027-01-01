@@ -1251,8 +1251,8 @@ func (s *Server) scheduleStoryBatchReconcile(unitID string) {
 //  1. 检查 batch.StartedIDs 中每项最新状态：
 //     - blocked / failed：移入 BlockedIDs 释放并发槽位，并将 running 队列条目更新为 failed；
 //     - verified / tagged / published / done：若拥有 worktree（或单元已绑定 Git 仓库）且尚未进入合入流程，
-//       原子入队并异步同步代码快照、提交推分支、建 PR、Rebase 并按 mergeMode 自动合入或停在 awaiting_approval；
-//       若已降级无 worktree 或已合入，则立即移入 CompletedIDs 释放并发槽位；
+//     原子入队并异步同步代码快照、提交推分支、建 PR、Rebase 并按 mergeMode 自动合入或停在 awaiting_approval；
+//     若已降级无 worktree 或已合入，则立即移入 CompletedIDs 释放并发槽位；
 //  2. 若仍有 queuedIds 且当前实际运行数 < maxParallel，按 DAG 拓扑立即启动就绪排队项；
 //  3. 按最新运行/完成/受阻/队列状态重算 batch.Status，有变化时广播 story.dag.updated。
 func (s *Server) reconcileUnitStoryBatch(ctx context.Context, unitID string, v *store.View) (StoryDAGBatch, []string, error) {
@@ -1790,10 +1790,16 @@ func (s *Server) runAutoStoryMerge(unitID, batchID, storyID, title, worktreePath
 	// 将最新账本代码快照合并同步到隔离 worktree（叠加在现有基线文件之上，不误删文档/非代码基线文件）。
 	if strings.TrimSpace(worktreePath) != "" && mq.deps.Worktree != nil && len(codeFiles) > 0 {
 		mergedFiles := make(map[string]string, len(codeFiles))
-		if existing, readErr := mq.deps.Worktree.ReadWorktreeFiles(worktreePath); readErr == nil {
-			for p, content := range existing {
-				mergedFiles[p] = content
-			}
+		existing, readErr := mq.deps.Worktree.ReadWorktreeFiles(worktreePath)
+		if readErr == nil {
+			readErr = guardStoryOverlay(existing, codeFiles)
+		}
+		if readErr != nil {
+			mq.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) { cur.Status = MergeStatusFailed; cur.Error = readErr.Error() })
+			return
+		}
+		for p, content := range existing {
+			mergedFiles[p] = content
 		}
 		for rawPath, content := range codeFiles {
 			if clean := normalizeRepoFilePath(rawPath); clean != "" {
@@ -2046,4 +2052,38 @@ func formatReworkingQueueHint(it *store.Item, facts []store.Fact, stage string, 
 		return fmt.Sprintf("AI 自动修复第 %d/%d 轮中", rounds, maxRounds)
 	}
 	return fmt.Sprintf("AI 自动修复第 1/%d 轮中", maxRounds)
+}
+
+// 工作树由队列按单元和 Story 定位，路径不接受模型输入，也不写入冻结材料。
+func (s *Server) checkStoryWorktree(unit, story string, base map[string]string) error {
+	s.storyDAGMu.Lock()
+	mq := s.mergeQueue
+	s.storyDAGMu.Unlock()
+	if mq == nil || mq.deps.Worktree == nil {
+		return nil
+	}
+	entry, ok := mq.GetEntry(unit, story)
+	if !ok || entry.WorktreePath == "" || entry.Status != MergeStatusRunning {
+		return nil
+	}
+	files, err := mq.deps.Worktree.ReadWorktreeFiles(entry.WorktreePath)
+	if err != nil {
+		return err
+	}
+	return guardStoryOverlay(files, base)
+}
+
+func guardStoryOverlay(existing, next map[string]string) error {
+	for p, b := range next {
+		p = normalizeRepoFilePath(p)
+		if old, ok := existing[p]; ok && old != b {
+			if migrationDir.MatchString(p) {
+				return fmt.Errorf("禁止覆盖历史迁移 %s", p)
+			}
+			if v := domain.VerifyCustomBlocksPreserved(old, b); len(v) > 0 {
+				return fmt.Errorf("%s 人工块 %v", p, v)
+			}
+		}
+	}
+	return nil
 }

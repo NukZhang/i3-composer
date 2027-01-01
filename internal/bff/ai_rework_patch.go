@@ -88,10 +88,13 @@ func reworkProtectedFilesForStack(stack string) map[string]bool {
 }
 
 func reworkProtectedFile(stack string, protected map[string]bool, base map[string]string, path string) bool {
-	if base[path] == "" {
+	if path == migrationLock {
+		return true
+	}
+	if _, exists := base[path]; !exists {
 		return false
 	}
-	return protected[path] || stack == unitStackJavaVue &&
+	return migrationDir.MatchString(path) || protected[path] || stack == unitStackJavaVue &&
 		(strings.HasPrefix(path, "backend/src/main/resources/db/migration/") || strings.HasSuffix(path, "/SchemaMigrationRunner.java"))
 }
 
@@ -116,6 +119,9 @@ func reworkCountLines(content string) int {
 // reworkShrinkGuard 防止大文件覆写因模型截断或偷懒省略导致既有代码大幅丢失：
 // 当原文件超过 80 行且新内容行数不足原文件 60%（骤降 >40%）时直接拒绝。
 func reworkShrinkGuard(filePath, origContent, newContent string) error {
+	if v := domain.VerifyCustomBlocksPreserved(origContent, newContent); len(v) > 0 {
+		return fmt.Errorf("%s HUMAN-CUSTOM %v", filePath, v)
+	}
 	origLines := reworkCountLines(origContent)
 	if origLines <= reworkShrinkMinLines {
 		return nil
@@ -369,15 +375,14 @@ func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]str
 			}
 			cur = strings.Replace(cur, search, replace, 1)
 		}
-		if len(cur) > maxAIReworkFileBytes {
-			return nil, nil, fmt.Errorf("文件 %s 应用补丁后超过 256 KiB 上限", p)
+		if e := reworkPut(candidate, p, cur); e != nil {
+			return nil, nil, e
 		}
-		candidate[p] = cur
 		appliedSet[p] = true
 	}
 
 	// 2) 兼容应用 ===FILE: path=== 全文件（施加受保护文件校验与大文件防缩水护栏）。
-	for _, p := range slices.Sorted(maps.Keys(patchSet.Files)) {
+	for _, p := range sortedPatchPaths(patchSet.Files) {
 		content := patchSet.Files[p]
 		if reworkProtectedFile(stack, protected, baseFiles, p) {
 			continue
@@ -395,7 +400,9 @@ func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]str
 				return nil, nil, guardErr
 			}
 		}
-		candidate[p] = content
+		if e := reworkPut(candidate, p, content); e != nil {
+			return nil, nil, e
+		}
 		appliedSet[p] = true
 	}
 

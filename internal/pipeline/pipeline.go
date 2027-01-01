@@ -33,6 +33,15 @@ import (
 
 func stamp() string { return time.Now().Format("01-02 15:04") }
 
+type Input struct {
+	wf.GenerationInput
+	Prototype string
+}
+type StoryCodegenResult struct {
+	Files map[string]string
+	Test  string
+}
+
 // Pipeline 是执行侧的实现集合。
 type Pipeline struct {
 	Log   *store.Store
@@ -43,6 +52,7 @@ type Pipeline struct {
 	// 单元登记在哪本书里，就从哪本书里读。
 	LogFor func(prefix string) *store.Store
 	// PlanJavaList 复用现有员工模型，把冻结材料转换为受控生成器的数据输入。
+	StoryCodegen func(context.Context, Input, string) (StoryCodegenResult, error)
 	PlanJavaList func(context.Context, string, codegen.JavaListSources) (codegen.JavaListPlan, error)
 }
 
