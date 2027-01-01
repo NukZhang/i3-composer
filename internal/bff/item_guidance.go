@@ -333,28 +333,31 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 	}
 
 	adm := domain.Admit(s.admitInput(v, it))
-	if reason, err := s.backlogUnconfirmed(r, it.PBC, *it); err == nil && reason != nil {
-		adm.Pass = false
-		for _, text := range reason {
-			adm.Reasons = append(adm.Reasons, domain.AdmitCheck{
-				Key: "backlog:confirmed", Label: "Backlog 版本", Hard: true, Verdict: domain.AdmitFail,
-				Detail: text, Missing: text, Ask: "项目创建者/PA", Fix: "在 Backlog 草稿里逐项处理核对清单，再点确认",
-			})
+	// 跨账本生成必须有登记凭据。无凭据时两个检查都没有候选版本。
+	if !ledger.noGenerationProof {
+		if reason, err := s.backlogUnconfirmed(r, it.PBC, *it); err == nil && reason != nil {
+			adm.Pass = false
+			for _, text := range reason {
+				adm.Reasons = append(adm.Reasons, domain.AdmitCheck{
+					Key: "backlog:confirmed", Label: "Backlog 版本", Hard: true, Verdict: domain.AdmitFail,
+					Detail: text, Missing: text, Ask: "项目创建者/PA", Fix: "在 Backlog 草稿里逐项处理核对清单，再点确认",
+				})
+			}
 		}
-	}
-	if conflicts, err := s.backlogBlockingConflicts(r, it.PBC, *it); err == nil && len(conflicts) > 0 {
-		adm.Pass = false
-		for _, conflict := range conflicts {
-			adm.Reasons = append(adm.Reasons, domain.AdmitCheck{
-				Key: "conflict:" + conflict.ID, Label: "待确认项", Hard: true, Verdict: domain.AdmitFail,
-				Detail:  conflict.Reason,
-				Missing: fmt.Sprintf("阻塞待确认项 %s（%s）还没有答复", conflict.ID, conflict.Rule),
-				Ask:     "项目创建者/PA",
-				Fix:     fmt.Sprintf("先在 Backlog 待确认项里答复 %s 再发起执行", conflict.ID),
-			})
+		if conflicts, err := s.backlogBlockingConflicts(r, it.PBC, *it); err == nil && len(conflicts) > 0 {
+			adm.Pass = false
+			for _, conflict := range conflicts {
+				adm.Reasons = append(adm.Reasons, domain.AdmitCheck{
+					Key: "conflict:" + conflict.ID, Label: "待确认项", Hard: true, Verdict: domain.AdmitFail,
+					Detail:  conflict.Reason,
+					Missing: fmt.Sprintf("阻塞待确认项 %s（%s）还没有答复", conflict.ID, conflict.Rule),
+					Ask:     "项目创建者/PA",
+					Fix:     fmt.Sprintf("先在 Backlog 待确认项里答复 %s 再发起执行", conflict.ID),
+				})
+			}
 		}
-	}
 
+	}
 	var siblingData []string
 	for _, id := range slices.Sorted(maps.Keys(v.Items)) {
 		other := v.Items[id]

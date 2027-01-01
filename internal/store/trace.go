@@ -120,25 +120,33 @@ func MergeTrace(lines []TraceLine, ledgers []TraceLedger, limit, sinceSeq int) (
 	if err != nil {
 		return nil, err
 	}
+	return MergeTraceStations(lines, raw, maxSeq(ledgers), limit)
+}
+
+func sortStations(raw []station) {
 	// 排序键完整且确定：At → Line → Seq → Hash。Hash 唯一，保证合并顺序不影响结果。
 	sort.SliceStable(raw, func(i, j int) bool {
 		a, b := raw[i], raw[j]
-		if a.at != b.at {
-			return a.at < b.at
+		if a.At != b.At {
+			return a.At < b.At
 		}
-		if a.line != b.line {
-			return a.line < b.line
+		if a.Line != b.Line {
+			return a.Line < b.Line
 		}
-		if a.seq != b.seq {
-			return a.seq < b.seq
+		if a.Seq != b.Seq {
+			return a.Seq < b.Seq
 		}
-		return a.hash < b.hash
+		return a.Hash < b.Hash
 	})
+}
+
+func MergeTraceStations(lines []TraceLine, raw []station, seq, limit int) (*TraceView, error) {
+	sortStations(raw)
 	view := &TraceView{Lines: lines}
 	if len(lines) == 0 {
 		view.Lines = []TraceLine{}
 	}
-	view.Seq = maxSeq(ledgers)
+	view.Seq = seq
 	view.Stations = []TraceStation{}
 	view.Edges = []TraceEdge{}
 
@@ -153,10 +161,10 @@ func MergeTrace(lines []TraceLine, ledgers []TraceLedger, limit, sinceSeq int) (
 	byKey := make(map[string]int, len(raw))
 	for i, s := range raw {
 		view.Stations = append(view.Stations, TraceStation{
-			Seq: s.seq, Line: s.line, Kind: s.kind, Title: s.title, Actor: s.actor, At: s.at, Item: s.item,
+			Seq: s.Seq, Line: s.Line, Kind: s.Kind, Title: s.Title, Actor: s.Actor, At: s.At, Item: s.Item,
 		})
-		if s.ref != "" {
-			byKey[s.ref] = i // 同 key 多条时取最靠后的那条（最近的关系）
+		if s.Ref != "" {
+			byKey[s.Ref] = i // 同 key 多条时取最靠后的那条（最近的关系）
 		}
 	}
 	view.Edges = buildEdges(raw, byKey)
@@ -169,21 +177,21 @@ func MergeTrace(lines []TraceLine, ledgers []TraceLedger, limit, sinceSeq int) (
 
 // station 是排序、建边之前的工作形态：带上推导边的关键字段。
 type station struct {
-	seq        int
-	line       string
-	kind       string
-	title      string
-	actor      string
-	at         string
-	item       string
-	hash       string
-	factType   string
-	ref        string   // 这个站点在关系图里的身份键，如 "commit:1.0.4"
-	parent     string   // item.parent 指向的父工作项站点键
-	commit     string   // tag.created / check.defined 指向的提交号
-	tag        string   // tag.created 的 tag 名
-	batchUnits []string // release.batch 锁定的 tag 列表（用于连到各单元的 tag 站点）
-	fixed      string   // defect.fixed 指向的原缺陷号（用于连到缺陷站点）
+	Seq        int
+	Line       string
+	Kind       string
+	Title      string
+	Actor      string
+	At         string
+	Item       string
+	Hash       string
+	FactType   string
+	Ref        string   // 这个站点在关系图里的身份键，如 "commit:1.0.4"
+	Parent     string   // item.parent 指向的父工作项站点键
+	Commit     string   // tag.created / check.defined 指向的提交号
+	Tag        string   // tag.created 的 tag 名
+	BatchUnits []string // release.batch 锁定的 tag 列表（用于连到各单元的 tag 站点）
+	Fixed      string   // defect.fixed 指向的原缺陷号（用于连到缺陷站点）
 }
 
 func collectStations(ledgers []TraceLedger, sinceSeq int) ([]station, error) {
@@ -208,8 +216,8 @@ func collectStations(ledgers []TraceLedger, sinceSeq int) ([]station, error) {
 }
 
 func makeStation(f Fact, line, kind string) (station, error) {
-	s := station{seq: f.Seq, line: line, kind: kind, actor: f.Actor, at: f.At,
-		hash: f.Hash, factType: f.Type}
+	s := station{Seq: f.Seq, Line: line, Kind: kind, Actor: f.Actor, At: f.At,
+		Hash: f.Hash, FactType: f.Type}
 	dec := func(v any) error {
 		if len(f.Payload) == 0 {
 			return nil
@@ -222,13 +230,13 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.item = commitItemID(f)
-		s.title = "提交 " + p.No
+		s.Item = commitItemID(f)
+		s.Title = "提交 " + p.No
 		if p.Msg != "" {
-			s.title += " · " + p.Msg
+			s.Title += " · " + p.Msg
 		}
-		s.ref = commitKey(p.No)
-		s.commit = p.No
+		s.Ref = commitKey(p.No)
+		s.Commit = p.No
 
 	case FactTagCreated:
 		var p struct {
@@ -239,13 +247,13 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.title = "打 tag " + p.Tag
+		s.Title = "打 tag " + p.Tag
 		if p.Digest != "" {
-			s.title += " · " + shortDigest(p.Digest)
+			s.Title += " · " + shortDigest(p.Digest)
 		}
-		s.ref = tagKey(p.Tag)
-		s.tag = p.Tag
-		s.commit = p.Commit
+		s.Ref = tagKey(p.Tag)
+		s.Tag = p.Tag
+		s.Commit = p.Commit
 
 	case FactBuildSucceeded:
 		var p struct {
@@ -256,12 +264,12 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.title = "构建 " + p.Commit
+		s.Title = "构建 " + p.Commit
 		if p.Digest != "" {
-			s.title += " · " + shortDigest(p.Digest)
+			s.Title += " · " + shortDigest(p.Digest)
 		}
 		if !p.Binary {
-			s.title += " · 无独立进程"
+			s.Title += " · 无独立进程"
 		}
 
 	case FactTestRun:
@@ -275,10 +283,10 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.item = firstNonEmpty(p.ID, p.Item)
-		s.title = fmt.Sprintf("测试 %d/%d", p.Pass, p.Total)
+		s.Item = firstNonEmpty(p.ID, p.Item)
+		s.Title = fmt.Sprintf("测试 %d/%d", p.Pass, p.Total)
 		if p.Scope != "" {
-			s.title += " · " + p.Scope
+			s.Title += " · " + p.Scope
 		}
 
 	case FactArtifactDrafted, FactArtifactAccepted:
@@ -293,7 +301,7 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if f.Type == FactArtifactAccepted {
 			verb = "采纳"
 		}
-		s.title = fmt.Sprintf("%s %s %s", verb, p.T, p.V)
+		s.Title = fmt.Sprintf("%s %s %s", verb, p.T, p.V)
 
 	case FactCheckDefined:
 		var p struct {
@@ -305,12 +313,12 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.title = fmt.Sprintf("验收清单 %d 条", len(p.Items))
+		s.Title = fmt.Sprintf("验收清单 %d 条", len(p.Items))
 		if p.Commit != "" {
-			s.title += " · " + p.Commit
+			s.Title += " · " + p.Commit
 		}
-		s.commit = p.Commit
-		s.ref = checkDefinedKey(p.Commit)
+		s.Commit = p.Commit
+		s.Ref = checkDefinedKey(p.Commit)
 
 	case FactCheckDecided:
 		var p struct {
@@ -320,7 +328,7 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.title = fmt.Sprintf("验收 %s → %s", p.ID, p.ST)
+		s.Title = fmt.Sprintf("验收 %s → %s", p.ID, p.ST)
 
 	case FactDefect:
 		var p struct {
@@ -332,24 +340,24 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.title = "缺陷 " + p.ID
+		s.Title = "缺陷 " + p.ID
 		if p.Sev != "" {
-			s.title += " · " + p.Sev
+			s.Title += " · " + p.Sev
 		}
-		s.ref = defectKey(p.ID)
-		s.item = p.Repair
+		s.Ref = defectKey(p.ID)
+		s.Item = p.Repair
 
 	case FactDefectFixed:
 		var p DefectFixed
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.item = p.ID
-		s.fixed = p.Defect
-		s.commit = p.Commit
-		s.title = "修复 " + p.Defect + " → " + p.Commit
+		s.Item = p.ID
+		s.Fixed = p.Defect
+		s.Commit = p.Commit
+		s.Title = "修复 " + p.Defect + " → " + p.Commit
 		if p.Tag != "" {
-			s.title += " · " + p.Tag
+			s.Title += " · " + p.Tag
 		}
 
 	case FactGateEvaluated:
@@ -360,18 +368,18 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.title = "闸门 " + p.Tag
+		s.Title = "闸门 " + p.Tag
 
 	case FactDeploySucceeded:
 		var p Deploy
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.title = "部署 " + p.Tag
+		s.Title = "部署 " + p.Tag
 		if p.Env != "" {
-			s.title += " · " + p.Env
+			s.Title += " · " + p.Env
 		}
-		s.commit = p.Commit
+		s.Commit = p.Commit
 
 	case FactSvcVerified:
 		var p struct {
@@ -381,21 +389,21 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.title = fmt.Sprintf("服务验收 %d/%d", p.Pass, p.Total)
+		s.Title = fmt.Sprintf("服务验收 %d/%d", p.Pass, p.Total)
 
 	case FactItemCreated:
 		var p Item
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.item = p.ID
-		s.title = "工作项 " + p.ID
+		s.Item = p.ID
+		s.Title = "工作项 " + p.ID
 		if p.Title != "" {
-			s.title += " · " + p.Title
+			s.Title += " · " + p.Title
 		}
-		s.ref = itemKey(p.ID)
+		s.Ref = itemKey(p.ID)
 		if p.Parent != "" {
-			s.parent = itemKey(p.Parent)
+			s.Parent = itemKey(p.Parent)
 		}
 
 	case FactItemUpdated:
@@ -403,48 +411,48 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.item = p.ID
-		s.title = "更新工作项 " + p.ID
+		s.Item = p.ID
+		s.Title = "更新工作项 " + p.ID
 		if p.Title != "" {
-			s.title += " · " + p.Title
+			s.Title += " · " + p.Title
 		}
-		s.ref = itemKey(p.ID)
+		s.Ref = itemKey(p.ID)
 
 	case FactItemDeleted:
 		var p ItemDeleted
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.item = p.ID
-		s.title = "删除工作项 " + p.ID
+		s.Item = p.ID
+		s.Title = "删除工作项 " + p.ID
 		if p.Title != "" {
-			s.title += " · " + p.Title
+			s.Title += " · " + p.Title
 		}
-		s.ref = itemKey(p.ID)
+		s.Ref = itemKey(p.ID)
 
 	case FactItemNote:
 		var p ItemNote
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.item = p.ID
+		s.Item = p.ID
 		if p.Kind == "system" {
-			s.title = "协作引导 " + p.ID
+			s.Title = "协作引导 " + p.ID
 		} else {
-			s.title = "协作补充 " + p.ID
+			s.Title = "协作补充 " + p.ID
 		}
-		s.ref = itemKey(p.ID)
+		s.Ref = itemKey(p.ID)
 
 	case FactItemRunStarted, FactItemWaiting:
 		var p struct {
 			ID string `json:"id"`
 		}
 		_ = dec(&p)
-		s.item = p.ID
+		s.Item = p.ID
 		if f.Type == FactItemRunStarted {
-			s.title = "发起 " + p.ID
+			s.Title = "发起 " + p.ID
 		} else {
-			s.title = "等待 " + p.ID
+			s.Title = "等待 " + p.ID
 		}
 
 	case FactPublishDecided:
@@ -452,8 +460,8 @@ func makeStation(f Fact, line, kind string) (station, error) {
 			ID string `json:"id"`
 		}
 		_ = dec(&p)
-		s.item = p.ID
-		s.title = "发布决定 " + p.ID
+		s.Item = p.ID
+		s.Title = "发布决定 " + p.ID
 
 	case FactItemStepDone:
 		var p struct {
@@ -463,8 +471,8 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.item = p.ID
-		s.title = fmt.Sprintf("第 %d 步完成", p.Step+1)
+		s.Item = p.ID
+		s.Title = fmt.Sprintf("第 %d 步完成", p.Step+1)
 
 	case FactItemVerified:
 		var p struct {
@@ -474,10 +482,10 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.item = p.ID
-		s.title = "可交付 " + p.ID
+		s.Item = p.ID
+		s.Title = "可交付 " + p.ID
 		if p.Version != "" {
-			s.title += " · " + p.Version
+			s.Title += " · " + p.Version
 		}
 
 	case FactItemPublished:
@@ -489,10 +497,10 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.item = p.ID
-		s.title = "发布 " + p.ID
+		s.Item = p.ID
+		s.Title = "发布 " + p.ID
 		if p.Tag != "" {
-			s.title += " · " + p.Tag
+			s.Title += " · " + p.Tag
 		}
 
 	case FactItemBlocked:
@@ -503,10 +511,10 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.item = p.ID
-		s.title = "受阻 " + p.ID
+		s.Item = p.ID
+		s.Title = "受阻 " + p.ID
 		if p.Reason != "" {
-			s.title += "：" + p.Reason
+			s.Title += "：" + p.Reason
 		}
 
 	case FactItemRunFailed:
@@ -516,19 +524,19 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.item = p.ID
-		s.title = "失败 " + p.ID
+		s.Item = p.ID
+		s.Title = "失败 " + p.ID
 
 	case FactReleaseBatch:
 		var p ReleaseBatch
 		if err := dec(&p); err != nil {
 			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
-		s.title = "批次 " + p.ID + " · " + p.Env
-		s.ref = releaseKey(p.ID)
+		s.Title = "批次 " + p.ID + " · " + p.Env
+		s.Ref = releaseKey(p.ID)
 		for _, u := range p.Units {
 			if u.Tag != "" {
-				s.batchUnits = append(s.batchUnits, u.Tag)
+				s.BatchUnits = append(s.BatchUnits, u.Tag)
 			}
 		}
 
@@ -538,7 +546,7 @@ func makeStation(f Fact, line, kind string) (station, error) {
 			Unit string `json:"unit"`
 		}
 		_ = dec(&p)
-		s.title = "批次 " + p.ID + " 上线 " + p.Unit
+		s.Title = "批次 " + p.ID + " 上线 " + p.Unit
 
 	case FactReleaseFailed:
 		var p struct {
@@ -546,9 +554,9 @@ func makeStation(f Fact, line, kind string) (station, error) {
 			Reason string `json:"reason"`
 		}
 		_ = dec(&p)
-		s.title = "批次 " + p.ID + " 失败"
+		s.Title = "批次 " + p.ID + " 失败"
 		if p.Reason != "" {
-			s.title += "：" + p.Reason
+			s.Title += "：" + p.Reason
 		}
 
 	case FactReleaseRollback:
@@ -556,10 +564,10 @@ func makeStation(f Fact, line, kind string) (station, error) {
 			ID string `json:"id"`
 		}
 		_ = dec(&p)
-		s.title = "批次 " + p.ID + " 回滚"
+		s.Title = "批次 " + p.ID + " 回滚"
 
 	default:
-		s.title = f.Type
+		s.Title = f.Type
 	}
 	return s, nil
 }
@@ -584,39 +592,39 @@ func buildEdges(raw []station, byKey map[string]int) []TraceEdge {
 	for _, s := range raw {
 		// defect.fixed：缺陷 → 修复提交。两端都要在本次窗口里才连边，
 		// 缺任何一端都不画（截断或跨窗时宁可少一条线，也不凭 commit 号臆造站点）。
-		if s.factType == FactDefectFixed {
-			from, okFrom := byKey[defectKey(s.fixed)]
-			to, okTo := byKey[commitKey(s.commit)]
+		if s.FactType == FactDefectFixed {
+			from, okFrom := byKey[defectKey(s.Fixed)]
+			to, okTo := byKey[commitKey(s.Commit)]
 			if okFrom && okTo {
 				add(from, to, "fix")
 			}
 			continue
 		}
-		to, ok := byKey[s.ref]
+		to, ok := byKey[s.Ref]
 		if !ok {
 			continue
 		}
 		// item.parent：Story → Task 的拆解关系。
-		if s.parent != "" {
-			if from, ok := byKey[s.parent]; ok {
+		if s.Parent != "" {
+			if from, ok := byKey[s.Parent]; ok {
 				add(from, to, "parent")
 			}
 		}
 		// tag.created.commit：这条 tag 固化了哪个提交。
-		if s.factType == FactTagCreated && s.commit != "" {
-			if from, ok := byKey[commitKey(s.commit)]; ok {
+		if s.FactType == FactTagCreated && s.Commit != "" {
+			if from, ok := byKey[commitKey(s.Commit)]; ok {
 				add(from, to, "tag")
 			}
 		}
 		// check.defined.commit：这份清单出自哪个提交。
-		if s.factType == FactCheckDefined && s.commit != "" {
-			if from, ok := byKey[commitKey(s.commit)]; ok {
+		if s.FactType == FactCheckDefined && s.Commit != "" {
+			if from, ok := byKey[commitKey(s.Commit)]; ok {
 				add(from, to, "check")
 			}
 		}
 		// release.batch：批次锁定的 tag → 各单元打 tag 的站点（跨线合流）。
-		if s.factType == FactReleaseBatch {
-			for _, tag := range s.batchUnits {
+		if s.FactType == FactReleaseBatch {
+			for _, tag := range s.BatchUnits {
 				if from, ok := byKey[tagKey(tag)]; ok {
 					add(from, to, "release")
 				}

@@ -48,14 +48,14 @@ func (s *Server) unitTrace(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	if !found {
 		return fmt.Errorf("%w：单元 %s 不存在", errNotFound, id)
 	}
-	facts, err := s.Log.Load(r.Context(), id)
+	limit, sinceSeq := traceParams(r)
+	window, err := s.Log.LoadTraceWindow(r.Context(), id, limit, sinceSeq)
 	if err != nil {
 		return err
 	}
-	limit, sinceSeq := traceParams(r)
+
 	line := store.TraceLine{ID: u.ID, Name: u.Name, Kind: u.Kind, Proj: u.Proj, AgentID: u.AgentID}
-	view, err := store.MergeTrace([]store.TraceLine{line},
-		[]store.TraceLedger{{Line: u.ID, Facts: facts}}, limit, sinceSeq)
+	view, err := store.MergeTraceWindows([]store.TraceLine{line}, []*store.TraceWindowIndex{window}, limit)
 	if err != nil {
 		return err
 	}
@@ -88,29 +88,30 @@ func (s *Server) projectTrace(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		return err
 	}
 	var lines []store.TraceLine
-	var ledgers []store.TraceLedger
+	limit, sinceSeq := traceParams(r)
+	var windows []*store.TraceWindowIndex
 	for _, u := range uv.Units {
 		if u.Proj != proj {
 			continue
 		}
-		facts, err := s.Log.Load(r.Context(), u.ID)
+		window, err := s.Log.LoadTraceWindow(r.Context(), u.ID, limit, sinceSeq)
 		if err != nil {
 			return err
 		}
 		lines = append(lines, store.TraceLine{ID: u.ID, Name: u.Name, Kind: u.Kind, Proj: u.Proj, AgentID: u.AgentID})
-		ledgers = append(ledgers, store.TraceLedger{Line: u.ID, Facts: facts})
+		windows = append(windows, window)
 	}
 	// releases 是项目级资产、落在共享账本上；把它作为一条「发布」线路并入。
-	rel, err := s.sharedLog().Load(r.Context(), releasesLog)
+	rel, err := s.sharedLog().LoadTraceWindow(r.Context(), releasesLog, limit, sinceSeq)
 	if err != nil {
 		return err
 	}
-	if len(rel) > 0 {
+	if rel.Seq > 0 {
 		lines = append(lines, store.TraceLine{ID: releasesLog, Name: "发布编排", Kind: "release", Proj: proj})
-		ledgers = append(ledgers, store.TraceLedger{Line: releasesLog, Facts: rel})
+		windows = append(windows, rel)
 	}
-	limit, sinceSeq := traceParams(r)
-	view, err := store.MergeTrace(lines, ledgers, limit, sinceSeq)
+
+	view, err := store.MergeTraceWindows(lines, windows, limit)
 	if err != nil {
 		return err
 	}

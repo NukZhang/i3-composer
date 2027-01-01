@@ -23,11 +23,12 @@ import (
 
 // itemStatusLedger 是一次读出来的单元投影与事实流，供一批工作项共用。
 type itemStatusLedger struct {
-	view     *store.View
-	facts    []store.Fact
-	registry []store.Fact     // 单元登记账本：Backlog 生成的跨账本写入凭据要拿它重算
-	ledger   string           // 登记实际读到的那本账名：凭据与它逐字比对，名字不一致就查不到生成记录
-	units    *store.UnitsView // 登记投影：从单元 id 反查项目
+	noGenerationProof bool
+	view              *store.View
+	facts             []store.Fact
+	registry          []store.Fact     // 单元登记账本：Backlog 生成的跨账本写入凭据要拿它重算
+	ledger            string           // 登记实际读到的那本账名：凭据与它逐字比对，名字不一致就查不到生成记录
+	units             *store.UnitsView // 登记投影：从单元 id 反查项目
 	// registrySeq 是「哪个项目下哪一版登记」，取自同一本登记账本：单元 id 在根账本上
 	// 可以重名（每轮验收都叫 status-<tag>），只按 id 认项目会把这一项挂到别的项目的
 	// 生成记录上，乃至把别人的预约当成自己的（#161 验收）。
@@ -79,6 +80,10 @@ func (s *Server) loadItemStatusLedger(r *http.Request, pbc string) (*itemStatusL
 	if err != nil {
 		return nil, err
 	}
+	return s.itemStatusFromFacts(ctx, view, facts)
+}
+
+func (s *Server) itemStatusFromFacts(ctx context.Context, view *store.View, facts []store.Fact) (*itemStatusLedger, error) {
 	registry, ledger, err := s.registryFacts(ctx, unitsLog)
 	if err != nil {
 		return nil, err

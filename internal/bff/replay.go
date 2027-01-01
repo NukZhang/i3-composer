@@ -1,7 +1,6 @@
 package bff
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -67,36 +66,14 @@ func (s *Server) replay(w http.ResponseWriter, r *http.Request, c reqCtx) error 
 		return fmt.Errorf("%w：单元 %s 不存在", errNotFound, id)
 	}
 
-	facts, err := s.Log.Load(r.Context(), id)
+	history, err := s.Log.LoadBuildHistory(r.Context(), id)
 	if err != nil {
 		return err
 	}
-	// 账本顺序即 seq 顺序：Load 已按 seq 升序返回，这里不再排序。
-	var tags []string
-	var taggedAt int // tag.created 的 seq；0 = 还没打过 tag
-	var at string
-	var commitNo string
+	tags := history.Tags
 	want := strings.TrimSpace(r.URL.Query().Get("tag"))
-	for _, f := range facts {
-		if f.Type != store.FactTagCreated {
-			continue
-		}
-		var p struct {
-			Tag    string `json:"tag"`
-			Commit string `json:"commit"`
-		}
-		if err := json.Unmarshal(f.Payload, &p); err != nil {
-			return fmt.Errorf("重放 tag.created 失败：%w", err)
-		}
-		if p.Tag == "" {
-			continue
-		}
-		tags = append(tags, p.Tag)
-		// 不指定 tag 时取最近一次——「最近一次交付」是最常问的那个时点。
-		if want == "" || p.Tag == want {
-			taggedAt, at, commitNo = f.Seq, f.At, p.Commit
-		}
-	}
+	entry := history.ByTag[tagOf(tags, want)]
+	taggedAt, at, commitNo := entry.TagSeq, entry.TagAt, entry.CommitNo
 	if want == "" && taggedAt == 0 {
 		return fmt.Errorf("%w：单元 %s 还没打过 tag，没有可回放的交付点", errBadRequest, u.Name)
 	}
@@ -108,7 +85,7 @@ func (s *Server) replay(w http.ResponseWriter, r *http.Request, c reqCtx) error 
 	}
 
 	// 窗口含 tag.created 本身：tag 是这一刻发生的，不是它之后才发生。
-	v, err := store.ProjectAsOf(id, facts, taggedAt)
+	v, facts, err := s.Log.LoadTaggedView(r.Context(), id, entry, history)
 	if err != nil {
 		return err
 	}
@@ -127,7 +104,7 @@ func (s *Server) replay(w http.ResponseWriter, r *http.Request, c reqCtx) error 
 	if out.Tags == nil {
 		out.Tags = []string{}
 	}
-	for _, f := range store.UpTo(facts, taggedAt) {
+	for _, f := range facts {
 		out.Facts = append(out.Facts, replayFact{Seq: f.Seq, At: f.At, Type: f.Type, Actor: f.Actor})
 	}
 	// 旧账本可能留有打 tag 失败时的判定，优先读最接近该 tag 的一组。

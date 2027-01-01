@@ -100,46 +100,33 @@ func (s *Server) projectOverview(w http.ResponseWriter, r *http.Request, c reqCt
 		if u.Proj != proj {
 			continue
 		}
-		v, err := s.load(r, u.ID)
+		v, err := s.Log.LoadUnitSummary(r.Context(), u.ID)
 		if err != nil {
 			return err
 		}
 
-		states := domain.ArtifactReadiness(v.Versions)
+		states := v.Artifacts
 		artifacts := make([]overviewArtifact, 0, len(states))
 		for _, st := range states {
 			artifacts = append(artifacts, overviewArtifact{
 				T: string(st.T), Name: domain.ArtifactCN(st.T), V: st.V, St: st.St, Ready: st.Ready,
 			})
 		}
-		missing := domain.MissingArtifacts(states)
+		missing := v.MissingArtifacts
 		missStr := make([]string, 0, len(missing))
 		for _, m := range missing {
 			missStr = append(missStr, string(m))
 		}
 
-		var head, tag string
-		if len(v.Commits) > 0 {
-			head = v.Commits[0].No
-			tag = v.Commits[0].Tag
-		}
-
-		// 当前 Backlog 版本：就绪名单里 Backlog 那一项的版本号。
-		var backlog string
-		for _, st := range states {
-			if st.T == domain.Backlog && st.Ready {
-				backlog = st.V
-			}
-		}
-
+		head, tag, backlog := v.Head, v.HeadTag, v.BacklogVersion
 		units = append(units, overviewUnit{
 			ID: u.ID, Name: u.Name, Kind: u.Kind, Head: head, Tag: tag,
 			Artifacts: artifacts, Missing: missStr, Backlog: backlog,
-			LastRun: lastRunLabel(v),
+			LastRun: v.LastRunLabel,
 		})
 		dunits = append(dunits, domain.UnitOverview{
 			ID: u.ID, Name: u.Name, Kind: u.Kind, Head: head, Tag: tag,
-			Missing: missing, Backlog: backlog, LastRun: lastRunLabel(v),
+			Missing: missing, Backlog: backlog, LastRun: v.LastRunLabel,
 		})
 	}
 
@@ -173,24 +160,7 @@ func (s *Server) projectOverview(w http.ResponseWriter, r *http.Request, c reqCt
 	return nil
 }
 
-// lastRunLabel 把最近一次执行折成一句粗状态：看 HEAD 提交上的测试与部署。
-// 没有提交就说「未发起」——这是如实反映，不是伪造进度（宪法 II）。
-func lastRunLabel(v *store.View) string {
-	if len(v.Commits) == 0 {
-		return "未发起"
-	}
-	if v.Test != nil {
-		// TestResult 的记录本身代表「真跑过一次」：Pass==Total 才算通过，否则就是没全过。
-		if v.Test.Pass == v.Test.Total && v.Test.Total > 0 {
-			return fmt.Sprintf("测试通过 %d/%d", v.Test.Pass, v.Test.Total)
-		}
-		return fmt.Sprintf("测试未全过 %d/%d", v.Test.Pass, v.Test.Total)
-	}
-	if len(v.Deploys) > 0 {
-		return "已部署"
-	}
-	return "已提交待执行"
-}
+func lastRunLabel(v *store.View) string { return store.LastRunLabel(v) }
 
 func countReady(units []domain.UnitOverview) int {
 	n := 0

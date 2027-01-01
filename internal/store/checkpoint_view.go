@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -292,4 +293,35 @@ func (s *releasesCheckpointSnapshot) valid(e checkpointEnvelope) bool {
 		}
 	}
 	return true
+}
+
+// 回放响应还需要从第一条开始的时间线，索引只保留其标量表头。
+// 仅当快照能沿尾链连到目标 tag 时，才允许从它继续投影。
+func (s *Store) LoadTaggedView(ctx context.Context, id string, entry BuildEntry, history *BuildHistoryIndex) (*View, []FactHeader, error) {
+	h := head{entry.TagSeq, entry.TagHash}
+	if history == nil || h.Seq <= 0 || len(history.Timeline) < h.Seq || h.Hash == "" {
+		return nil, nil, fmt.Errorf("tag 游标无效")
+	}
+	if s.config().Enabled {
+		b, _, err := s.c.GetState(ctx, s.state, s.checkpointKey("view", id))
+		var snap viewCheckpointSnapshot
+		if err == nil {
+			if e, ok := s.decodeCheckpoint(ctx, b, "view", id, h, &snap); ok {
+				tail, linked, err := s.loadChainSince(ctx, id, h, e.Seq, e.Hash)
+				if err != nil {
+					return nil, nil, err
+				}
+				if linked {
+					v, _, err := projectViewIncremental(&snap, id, tail)
+					return v, history.Timeline[:h.Seq], err
+				}
+			}
+		}
+	}
+	fs, err := s.loadChain(ctx, id, h, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	v, err := Project(id, fs)
+	return v, history.Timeline[:len(fs)], err
 }

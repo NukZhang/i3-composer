@@ -1,7 +1,6 @@
 package bff
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -509,6 +508,7 @@ func (s *Server) Handler() http.Handler {
 	// POST 登记案例。摘要、是否用过、封存摘要一律服务端按账本内容算。
 	m.HandleFunc("GET /api/artifacts/ad-eval-cases", s.wrap(s.adEvalCaseView))
 	m.HandleFunc("POST /api/artifacts/ad-eval-cases", s.wrap(s.adEvalCaseRecord))
+	m.HandleFunc("POST /api/ops/ledger/verify-consistency", s.wrap(s.verifyLedger))
 	m.HandleFunc("GET /api/facts", s.wrap(s.facts))
 	// v2.6：Agent 编排、构建、试跑、沉淀用例；知识库问题单
 	m.HandleFunc("PUT /api/agents/{id}/flow", s.wrap(s.agentFlow))
@@ -1047,29 +1047,49 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 	// 事实流：把该 item 相关的事实按时间给出。
 	// payload 只给摘要（标量字段），不给正文——制品的代码、文档正文不进这个出口。
-	var facts []map[string]any
-	fs, err := s.Log.Load(r.Context(), c.PBC)
+	facts, err := s.Log.LoadItemFactSummaries(r.Context(), c.PBC, c.ItemID)
 	if err != nil {
 		return err
 	}
-	for _, f := range fs {
-		if strings.Contains(string(f.Payload), `"id":"`+c.ItemID+`"`) ||
-			strings.Contains(string(f.Payload), `"itemId":"`+c.ItemID+`"`) {
-			payload := factScalars(f.Payload)
-			redactBacklogFactSummary(f.Type, payload)
-			facts = append(facts, map[string]any{
-				"seq": f.Seq, "at": f.At, "type": f.Type, "actor": f.Actor,
-				"payload": payload,
-			})
+	var fs []store.Fact
+	for _, f := range facts {
+		redactBacklogFactSummary(f.Type, f.Payload)
+		// 评审正文可能超过索引长度上限。只为判定取投影中的原文，不回填到摘要出口。
+		var evidence any = f.Payload
+		if f.Type == store.FactItemNote && f.Payload["text"] == nil {
+			for _, note := range it.Notes {
+				if note.Seq == f.Seq {
+					evidence = note
+					break
+				}
+			}
+		}
+		raw, err := json.Marshal(evidence)
+		if err != nil {
+			return err
+		}
+		fs = append(fs, store.Fact{Seq: f.Seq, Type: f.Type, Actor: f.Actor, At: f.At, Payload: raw})
+	}
+	ledger, err := s.itemStatusFromFacts(r.Context(), v, fs)
+	if err != nil {
+		return err
+	}
+	// 生成凭据须逐条核对原始哈希，不能用标量摘要替代原件。
+	ledger.noGenerationProof = true
+	for _, f := range ledger.registry {
+		if f.Type == store.FactBacklogGenerationGuard {
+			var proof store.AppendProof
+			if json.Unmarshal(f.Payload, &proof) == nil && proof.Ledger != "" && proof.Ledger != c.PBC && proof.Ledger != s.Log.Ledger(c.PBC) {
+				continue
+			}
+			ledger.noGenerationProof = false
+			ledger.facts, err = s.Log.Load(r.Context(), c.PBC)
+			if err != nil {
+				return err
+			}
+			break
 		}
 	}
-	// 执行状态（#161）：与需求池同一份判据、同一处读法（见 item_status.go 的
-	// loadItemStatusLedger）；更新时间取自事实流，不用进程时钟冒充。
-	ledger, err := s.loadItemStatusLedger(r, c.PBC)
-	if err != nil {
-		return err
-	}
-	ledger.view, ledger.facts = v, fs
 	reviewRunning, reviewStage := s.getReviewState(c.PBC, it.ID)
 	eff := s.applyLiveReviewState(c.PBC, effectiveTaskItem(v, it))
 	status := itemStatus(ledger, eff, c)
@@ -1106,43 +1126,7 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 // 事实的正文有时是整份制品（代码树、文档正文），原样返回既臃肿又不该进这个出口；
 // 但「测试几条过、digest 是什么、部署在哪」这些结论必须能就地核对，
 // 否则账本只是「发生过什么」的目录，看不出「到底发生了什么」。
-func factScalars(raw json.RawMessage) map[string]any {
-	out := map[string]any{}
-	if len(raw) == 0 {
-		return out
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber() // 数字原样输出，不被浮点化
-	var m map[string]any
-	if err := dec.Decode(&m); err != nil {
-		return out
-	}
-	for k, v := range m {
-		switch tv := v.(type) {
-		case string, bool, json.Number, nil:
-			out[k] = tv
-		case []any:
-			// 只留标量数组（失败用例名之类），且截断，避免把大数组塞进列表。
-			items := make([]any, 0, len(tv))
-			scalars := true
-			for _, e := range tv {
-				switch et := e.(type) {
-				case string, bool, json.Number:
-					items = append(items, et)
-				default:
-					scalars = false
-				}
-			}
-			if scalars && len(items) > 0 {
-				if len(items) > 20 {
-					items = items[:20]
-				}
-				out[k] = items
-			}
-		}
-	}
-	return out
-}
+func factScalars(raw json.RawMessage) map[string]any { return store.FactScalars(raw) }
 
 // runItem 发起一条 backlog 的交付。
 //
@@ -1533,3 +1517,43 @@ func (s *Server) publish(pbc, typ string, payload map[string]any) {
 }
 
 func (r Role) String() string { return string(r) }
+
+func (s *Server) verifyLedger(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := opsAdminRole(c); err != nil {
+		return err
+	}
+	var in struct {
+		Ledger string `json:"ledger"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil || in.Ledger == "" {
+		return fmt.Errorf("%w：缺少账本名", errBadRequest)
+	}
+	st := s.Log
+	switch in.Ledger {
+	case unitsLog, releasesLog:
+		st = s.sharedLog()
+	case "projects":
+	default:
+		if store.IsPrivateAgentLedger(in.Ledger) || store.IsShadowLedger(in.Ledger) {
+			return ErrForbidden
+		}
+		uv, err := s.loadUnits(r.Context())
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(uv.Units, func(u store.Unit) bool { return u.ID == in.Ledger })
+		if i < 0 {
+			return errNotFound
+		}
+		if err := s.requireProjectAccess(r.Context(), uv.Units[i].Proj, c, false); err != nil {
+			return err
+		}
+	}
+	report, err := store.VerifyLedgerConsistency(r.Context(), st, in.Ledger, "")
+	status := http.StatusOK
+	if err != nil || !report.ByteEqual || !report.IndexEqual {
+		status = http.StatusConflict
+	}
+	writeJSON(w, status, report)
+	return nil
+}

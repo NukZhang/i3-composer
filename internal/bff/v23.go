@@ -442,20 +442,11 @@ func (s *Server) units(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		if checkProjectAccess(pv, u.Proj, c, false) != nil {
 			continue
 		}
-		v, err := s.load(r, u.ID)
+		v, err := s.Log.LoadUnitSummary(r.Context(), u.ID)
 		if err != nil {
 			return err
 		}
-		up := UnitProgress{Unit: u, Tags: v.Tags, Commits: len(v.Commits),
-			Deploys: len(v.Deploys), Items: len(v.Items)}
-		if len(v.Commits) > 0 {
-			up.Head = v.Commits[0].No
-			up.HeadTag = v.Commits[0].Tag
-			parts := strings.Split(up.Head, ".")
-			if len(parts) >= 2 {
-				up.Line = parts[0] + "." + parts[1]
-			}
-		}
+		up := UnitProgress{Unit: u, Tags: v.Tags, Commits: v.CommitCount, Deploys: v.DeployCount, Items: v.ItemCount, Head: v.Head, HeadTag: v.HeadTag, Line: v.Line}
 		if u.AgentID != "" {
 			up.Agent = av.Agents[u.AgentID]
 		}

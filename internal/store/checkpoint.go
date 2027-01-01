@@ -153,7 +153,7 @@ func (s *Store) writeCheckpoint(ctx context.Context, key, etag string, e checkpo
 	return err
 }
 
-func (s *Store) flushCheckpoint(ctx context.Context, cfg CheckpointConfig, key, etag, kind, ledger string, h head, state any) {
+func (s *Store) flushCheckpoint(ctx context.Context, cfg CheckpointConfig, key, etag, kind, ledger string, h head, state any, tail []Fact) {
 	s.ckptMu.Lock()
 	if s.ckptInflight[key] {
 		s.ckptMu.Unlock()
@@ -170,6 +170,9 @@ func (s *Store) flushCheckpoint(ctx context.Context, cfg CheckpointConfig, key, 
 		if err == nil {
 			e := checkpointEnvelope{SchemaVersion: CheckpointSchemaVersion, Kind: kind, Ledger: ledger, Seq: h.Seq, Hash: h.Hash, Codec: "gzip+json", CreatedAt: nowRFC3339()}
 			err = s.writeCheckpoint(ctx, key, etag, e, raw, cfg.MaxInlineBytes)
+			if err == nil {
+				s.flushIndexes(ctx, kind, ledger, h, tail, raw)
+			}
 		}
 		if err != nil {
 			slog.Warn("快照写入失败", "kind", kind, "seq", h.Seq, "errorType", fmt.Sprintf("%T", err))
@@ -241,7 +244,7 @@ func loadProjection[T, V any, S interface {
 		return nil, err
 	}
 	if cfg.Enabled && cfg.Interval > 0 && (repair || len(tail) >= cfg.Interval) {
-		s.flushCheckpoint(ctx, cfg, key, etag, kind, ledger, h, state)
+		s.flushCheckpoint(ctx, cfg, key, etag, kind, ledger, h, state, tail)
 	}
 	return view, nil
 }
