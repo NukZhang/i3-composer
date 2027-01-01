@@ -290,6 +290,11 @@ func (s *Server) Handler() http.Handler {
 
 	// 通用连接器（Gitee #IL2RJ7）：登记只落元数据与凭据引用，凭据复用 gitcred 的加密存储。
 	// 登记/编辑/停用/测试是平台配置（SA），读列表给 PA；从连接器拉 BRD 挂在项目路径下。
+	m.HandleFunc("GET /api/environments/{env}/middlewares", s.wrap(s.listEnvMiddlewares))
+	m.HandleFunc("PUT /api/environments/{env}/middlewares/{kind}", s.wrap(s.putEnvMiddleware))
+	m.HandleFunc("DELETE /api/environments/{env}/middlewares/{kind}", s.wrap(s.deleteEnvMiddleware))
+	m.HandleFunc("POST /api/environments/{env}/middlewares/check", s.wrap(s.checkEnvMiddlewares))
+
 	m.HandleFunc("GET /api/integrations/connectors", s.wrap(s.connectorRead))
 	m.HandleFunc("POST /api/integrations/connectors", s.wrap(s.registerConnector))
 	m.HandleFunc("PUT /api/integrations/connectors/{id}", s.wrap(s.updateConnector))

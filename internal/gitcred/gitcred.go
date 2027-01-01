@@ -41,6 +41,9 @@ var ErrNotFound = errors.New("凭据不存在")
 // Git 凭据接口轮换成 github/gitlab/gitee。加密、读取与掩码复用本包同一份实现。
 const ProviderConnector = "connector"
 
+// ProviderMiddleware 仅用于环境连接，不参与 Git 提供方解析。
+const ProviderMiddleware = "middleware"
+
 // 监控凭据同样不参与 Git 提供方校验。
 const ProviderObservability = "observability"
 

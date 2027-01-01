@@ -321,3 +321,21 @@ func TestRealSSHSITClientDeployNodeDataStoreDaprAndRejections(t *testing.T) {
 		t.Fatalf("invalid requests must fail locally before dialing SSH, got %d extra calls", calls-beforeReject)
 	}
 }
+
+func TestSSHDeployRequestValidateExtraEnv(t *testing.T) {
+	r := SSHDeployRequest{Kind: "jar", ExtraEnv: map[string]string{
+		"EMQX_BROKER_URL": "mqtt://broker", "TSDB_DSN": "db", "MINIO_BUCKET": "bucket",
+	}}
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{
+		"LD_PRELOAD": "lib", "LD_LIBRARY_PATH": "lib", "PATH": "bin",
+		"JAVA_TOOL_OPTIONS": "options", "BASH_ENV": "rc", "PG_HOST": "db\nPATH=test",
+	} {
+		r.ExtraEnv = map[string]string{key: value}
+		if err := r.Validate(); err == nil {
+			t.Error(key)
+		}
+	}
+}

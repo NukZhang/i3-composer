@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhangkun/i3-composer/internal/mesh"
+
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -46,6 +48,8 @@ type SSHDeployRequest struct {
 	Env       string `json:"env"`
 	DataStore string `json:"dataStore,omitempty"` // mysql | postgres | redis | sqlite | none
 	Dapr      *bool  `json:"dapr,omitempty"`
+
+	ExtraEnv map[string]string `json:"extraEnv,omitempty"`
 }
 
 // ValidateSSHDeployKind 校验远端 SIT 部署请求的产物类型。
@@ -70,6 +74,14 @@ func ValidateSSHDataStore(dataStore string) error {
 
 // Validate 校验部署请求的产物类型与可选数据存储配置，避免非法参数进入远端受限接收器。
 func (r SSHDeployRequest) Validate() error {
+	for key, value := range r.ExtraEnv {
+		if err := mesh.ValidateInjectedEnvKey(key); err != nil {
+			return err
+		}
+		if strings.ContainsAny(value, "\x00\r\n") {
+			return errors.New("extraEnv 必须为单行值")
+		}
+	}
 	if err := ValidateSSHDeployKind(r.Kind); err != nil {
 		return err
 	}

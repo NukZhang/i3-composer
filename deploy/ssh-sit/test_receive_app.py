@@ -169,6 +169,11 @@ if args[0] == "run":
             name = args[i + 1]; i += 2
         elif args[i] == "--label":
             k, v = args[i + 1].split("=", 1); labels[k] = v; i += 2
+        elif args[i] == "--env-file":
+            for line in Path(args[i + 1]).read_text().splitlines():
+                k, v = line.split("=", 1)
+                envs[k] = v
+            i += 2
         elif args[i] == "-e":
             k, v = args[i + 1].split("=", 1); envs[k] = v; i += 2
         elif args[i] == "-v":
@@ -382,6 +387,30 @@ sys.stdout.write("200")
             if info["id"] == img_id:
                 return info
         raise AssertionError(f"image {img_id} not found")
+
+    def test_extra_env(self) -> None:
+        conf = self.write_conf("single")
+        jar = b"PK\x03\x04jar-version-1"
+        header = {"action": "deploy", "unit": "pbc-sup", "commit": "1.0.8", "kind": "jar",
+                  "digest": "sha256:" + hashlib.sha256(jar).hexdigest()}
+        secret = "hidden-value= $test"
+        for key in ("PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "JAVA_TOOL_OPTIONS", "BASH_ENV",
+                    "PG_bad", "TSDB_A\n", "PATH=bad\nPG_A", "MINIO_" + "A" * 59):
+            result = self.run_receiver(conf, dict(header, extraEnv={key: secret}), jar)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"invalid extraEnv", result.stdout + result.stderr)
+            self.assertNotIn(secret.encode(), result.stdout + result.stderr)
+        for bad in ([], None, {"PG_HOST": 1}, {"PG_HOST": "x\nPATH=a"}, {"PG_HOST": "x\x00"}):
+            self.assertNotEqual(self.run_receiver(conf, dict(header, extraEnv=bad), jar).returncode, 0)
+        extra = {"EMQX_BROKER_URL": "mqtt://broker", "TSDB_DSN": secret, "MINIO_BUCKET": "reports"}
+        result = self.run_receiver(conf, dict(header, extraEnv=extra), jar)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(secret.encode(), result.stdout + result.stderr)
+        runs = json.loads(self.mock_db.read_text())["runs"]
+        self.assertEqual(len(runs), 2)
+        for run in runs:
+            for key, value in extra.items():
+                self.assertEqual(run["env"][key], value)
 
     def test_single_mode_deploy_rollback_stop(self) -> None:
         # 未预装 i3-sit-runtime-dapr:local 且未显式声明 dataStore 时，向后兼容旧版 JRE_IMAGE。

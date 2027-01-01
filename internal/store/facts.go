@@ -40,6 +40,9 @@ const FactItemNumberReserved = "item.number.reserved"
 
 // 事实类型。只增不改，命名用「点分名词」。
 const (
+	FactEnvMiddlewareSaved   = "env.middleware.saved"
+	FactEnvMiddlewareRemoved = "env.middleware.removed"
+
 	FactGatewayReconciled = "gateway.reconciled"
 	FactGatewayRolledBack = "gateway.rolledback"
 

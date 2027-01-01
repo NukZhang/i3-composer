@@ -109,7 +109,16 @@ trap cleanup EXIT
 
 IFS= read -r header_line || fail 'missing JSON request header on stdin'
 printf '%s\n' "$header_line" > "$work/header.json"
-jq -e 'type == "object"' "$work/header.json" >/dev/null 2>&1 || fail 'invalid JSON header'
+jq -se 'length == 1 and (.[0] | type == "object")' "$work/header.json" >/dev/null 2>&1 || fail 'invalid JSON header'
+
+# 每行一个变量，拒绝换行注入。文件随私有工作目录清理，不把值暴露在进程参数里。
+jq -r '
+    if has("extraEnv") then .extraEnv else {} end
+    | if type != "object" then error("invalid") else to_entries[] end
+    | if (.key | test("\\A[A-Z][A-Z0-9_]{1,63}\\z") and test("\\A(EMQX|TSDB|MINIO|PG|REDIS|DAPR|GINLOOP)_"))
+         and (.value | type == "string" and (test("[\\x00\\r\\n]") | not))
+      then "\(.key)=\(.value)" else error("invalid") end
+' "$work/header.json" >"$work/extra.env" 2>/dev/null || fail 'invalid extraEnv key or value'
 
 action=$(jq -r '.action // ""' "$work/header.json")
 unit=$(jq -r '.unit // ""' "$work/header.json")
@@ -808,6 +817,9 @@ run_candidate_and_switch() {
         -e "DAPR_HTTP_ENDPOINT=http://127.0.0.1:3500"
         -e "DAPR_STATE_STORE=statestore"
     )
+    if [[ -s "$work/extra.env" ]]; then
+        common_env_args+=(--env-file "$work/extra.env")
+    fi
     append_datasource_env_args "$target_datastore"
 
     local cand_run_args=(
@@ -834,7 +846,8 @@ run_candidate_and_switch() {
     cand_port=$(docker port "$candidate" "$CONTAINER_PORT/tcp" | head -n1 | awk -F: '{print $NF}')
     if [[ -z $cand_port ]] || ! probe_health "http://127.0.0.1:$cand_port" "$target_unit" "$target_commit"; then
         local logs
-        logs=$(docker logs --tail 60 "$candidate" 2>&1 || true)
+        logs=""
+        [[ -s "$work/extra.env" ]] || logs=$(docker logs --tail 60 "$candidate" 2>&1 || true)
         remove_managed_container "$candidate"
         fail "candidate container failed /healthz probe: $logs"
     fi
@@ -937,7 +950,8 @@ run_candidate_and_switch() {
 
     if ! probe_health "$target_local_url" "$target_unit" "$target_commit"; then
         local logs
-        logs=$(docker logs --tail 60 "$target_container" 2>&1 || true)
+        logs=""
+        [[ -s "$work/extra.env" ]] || logs=$(docker logs --tail 60 "$target_container" 2>&1 || true)
         stop_and_remove_managed_container "$target_container"
         restore_previous "$had_old" "$had_route" "$had_meta"
         fail "new container failed /healthz after switch (previous restored): $logs"
