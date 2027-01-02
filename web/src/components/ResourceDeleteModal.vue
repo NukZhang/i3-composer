@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
+import { buildResourceDeleteBody, canSubmitResourceDelete } from '../resourceDelete.js';
 import {
   S,
   afterProjectDeleted,
@@ -20,7 +21,6 @@ const plan = ref(null);
 const job = ref(null);
 const loadErr = ref('');
 const actionErr = ref('');
-const confirmInput = ref('');
 const confirmDeleteRepos = ref(false);
 const forceSkipAck = ref(false);
 
@@ -51,15 +51,13 @@ const hasManagedRepos = computed(() => managedRepos.value.length > 0);
 const hasRuntimeResources = computed(() =>
   runningProcesses.value.length > 0 || dockerContainers.value.length > 0 || activeWorkflows.value.length > 0,
 );
-const nameMatched = computed(() =>
-  targetName.value !== '' && confirmInput.value.trim() === targetName.value.trim(),
+const canSubmitConfirm = computed(() =>
+  canSubmitResourceDelete({
+    phase: phase.value,
+    plan: plan.value,
+    confirmDeleteRepos: confirmDeleteRepos.value,
+  }),
 );
-const canSubmitConfirm = computed(() => {
-  if (phase.value !== 'confirm' || !plan.value || plan.value.blocked) return false;
-  if (!nameMatched.value) return false;
-  if (hasManagedRepos.value && !confirmDeleteRepos.value) return false;
-  return true;
-});
 
 function buildPreviewSteps(p) {
   const steps = [
@@ -92,7 +90,6 @@ async function fetchPlan() {
   job.value = null;
   loadErr.value = '';
   actionErr.value = '';
-  confirmInput.value = '';
   confirmDeleteRepos.value = false;
   forceSkipAck.value = false;
 
@@ -155,8 +152,10 @@ function startPolling(targetType, targetId) {
 
 async function runDelete({ forceSkipFailedExternal = false } = {}) {
   if (!modal.value || phase.value === 'running') return;
+  const wasConfirm = phase.value === 'confirm';
+  if (wasConfirm && !canSubmitConfirm.value) return;
   const { targetType, targetId, createdSeq, projId } = modal.value;
-  const confirmName = targetName.value;
+  const displayName = targetName.value;
   actionErr.value = '';
   phase.value = 'running';
   if (!job.value) {
@@ -172,14 +171,14 @@ async function runDelete({ forceSkipFailedExternal = false } = {}) {
   startPolling(targetType, targetId);
 
   try {
-    const body = {
-      confirmName,
-      confirmDeleteRepos: hasManagedRepos.value ? true : confirmDeleteRepos.value,
-      forceSkipFailedExternal: Boolean(forceSkipFailedExternal),
-    };
-    if (targetType === 'unit') {
-      body.createdSeq = Number(plan.value?.createdSeq || createdSeq || 0);
-    }
+    const body = buildResourceDeleteBody({
+      targetType,
+      plan: plan.value,
+      createdSeq,
+      confirmDeleteRepos: confirmDeleteRepos.value,
+      wasConfirm,
+      forceSkipFailedExternal,
+    });
     const res = targetType === 'project'
       ? await api.deleteProject(targetId, body)
       : await api.purgeUnit(targetId, body);
@@ -187,7 +186,7 @@ async function runDelete({ forceSkipFailedExternal = false } = {}) {
     job.value = res;
 
     if (res?.status === 'completed') {
-      const label = targetType === 'project' ? `项目「${confirmName}」` : `PBC「${confirmName}」`;
+      const label = targetType === 'project' ? `项目「${displayName}」` : `PBC「${displayName}」`;
       toast(`已彻底删除${label}`, 'ok');
       if (targetType === 'project') {
         await afterProjectDeleted(targetId);
@@ -382,22 +381,9 @@ function stepStatusText(st) {
                 <p class="purge-box-text">{{ plan.assemblyRepoNotice }}</p>
               </div>
 
-              <!-- 强防误删确认输入 -->
-              <div v-if="!plan.blocked" class="purge-confirm-area">
-                <label class="purge-confirm-label" for="purge-confirm-input">
-                  请输入 <code class="mono">{{ targetName }}</code> 以确认彻底删除：
-                </label>
-                <input
-                  id="purge-confirm-input"
-                  v-model="confirmInput"
-                  type="text"
-                  autocomplete="off"
-                  data-testid="purge-confirm-input"
-                  :placeholder="'输入「' + targetName + '」'"
-                />
-
+              <!-- 托管仓库永久销毁二次勾选确认（无托管仓时不渲染空容器，保持弹窗间距紧凑） -->
+              <div v-if="!plan.blocked && hasManagedRepos" class="purge-confirm-area">
                 <label
-                  v-if="hasManagedRepos"
                   class="row check-row purge-check-row"
                   for="purge-confirm-repos"
                 >
@@ -650,11 +636,7 @@ function stepStatusText(st) {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 4px;
-}
-.purge-confirm-label {
-  font-size: 12px;
-  color: var(--tx-2);
+  padding-top: 2px;
 }
 .purge-check-row {
   font-size: 12px;

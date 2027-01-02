@@ -108,26 +108,32 @@ func TestResourcePurgeSingleUnitWithBlueprintAndExternalRepoProtection(t *testin
 		t.Fatalf("expected 1 managed repo and 1 incoming dep, got managed=%v incoming=%v", managed, incoming)
 	}
 
-	// 3) 名称不匹配或未勾选确认托管仓删除必须 400。
+	// 3) 显式传非空错误名称，或有托管仓时未勾选确认删除（即使不传 confirmName）必须 400。
 	resp, _ = h.do(t, http.MethodPost, "/api/units/pbc-a/purge", map[string]any{
 		"confirmName": "错误名称", "confirmDeleteRepos": true, "createdSeq": seqA,
 	}, RolePA)
 	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("wrong confirmName want 400, got %d", resp.StatusCode)
+		t.Fatalf("wrong non-empty confirmName want 400, got %d", resp.StatusCode)
 	}
 	resp, _ = h.do(t, http.MethodPost, "/api/units/pbc-a/purge", map[string]any{
-		"confirmName": "订单服务", "confirmDeleteRepos": false, "createdSeq": seqA,
+		"confirmDeleteRepos": false, "createdSeq": seqA,
 	}, RolePA)
 	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("unchecked confirmDeleteRepos want 400, got %d", resp.StatusCode)
+		t.Fatalf("unchecked confirmDeleteRepos (omitted confirmName) want 400, got %d", resp.StatusCode)
+	}
+	resp, _ = h.do(t, http.MethodPost, "/api/units/pbc-a/purge", map[string]any{
+		"confirmName": "", "confirmDeleteRepos": false, "createdSeq": seqA,
+	}, RolePA)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unchecked confirmDeleteRepos (empty confirmName) want 400, got %d", resp.StatusCode)
 	}
 
-	// 4) 正式彻底删除 pbc-a。
+	// 4) 正式彻底删除 pbc-a：不传 confirmName，勾选 confirmDeleteRepos=true 即可放行。
 	resp, jobBody := h.do(t, http.MethodPost, "/api/units/pbc-a/purge", map[string]any{
-		"confirmName": "订单服务", "confirmDeleteRepos": true, "createdSeq": seqA,
+		"confirmDeleteRepos": true, "createdSeq": seqA,
 	}, RolePA)
 	if resp.StatusCode != http.StatusOK || jobBody["status"] != "completed" {
-		t.Fatalf("purge pbc-a want completed, got %d: %v", resp.StatusCode, jobBody)
+		t.Fatalf("purge pbc-a without confirmName want completed, got %d: %v", resp.StatusCode, jobBody)
 	}
 	if len(deletedRepos) != 1 || deletedRepos[0] != "i3-products/pbc-a" {
 		t.Fatalf("expected i3-products/pbc-a deleted, got %v", deletedRepos)
@@ -155,13 +161,13 @@ func TestResourcePurgeSingleUnitWithBlueprintAndExternalRepoProtection(t *testin
 		t.Fatalf("pbc-a must be removed from UnitsView.Removed to free UnitID")
 	}
 
-	// 5) 删除绑定外部仓的 pbc-b：绝不调用远端删库 API！
+	// 5) 删除绑定外部仓的 pbc-b：空 confirmName 且无托管仓时可直接删除，绝不调用远端删库 API！
 	deletedRepos = nil
 	resp, jobB := h.do(t, http.MethodPost, "/api/units/pbc-b/purge", map[string]any{
-		"confirmName": "支付服务", "confirmDeleteRepos": false,
+		"confirmName": "", "confirmDeleteRepos": false,
 	}, RolePA)
 	if resp.StatusCode != http.StatusOK || jobB["status"] != "completed" {
-		t.Fatalf("purge pbc-b want completed, got %d: %v", resp.StatusCode, jobB)
+		t.Fatalf("purge pbc-b with empty confirmName want completed, got %d: %v", resp.StatusCode, jobB)
 	}
 	if len(deletedRepos) != 0 {
 		t.Fatalf("external manually-bound repo must NEVER invoke remote delete, got %v", deletedRepos)
@@ -176,9 +182,7 @@ func TestResourcePurgeBlocksSharedProjectAndActiveRemoteRelease(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || body["sharedBlocked"] != true || body["blocked"] != true {
 		t.Fatalf("shared project delete-plan must be blocked: %d %v", resp.StatusCode, body)
 	}
-	resp, _ = h.do(t, http.MethodPost, "/api/projects/p-shared/delete", map[string]any{
-		"confirmName": "外部共享项目",
-	}, RolePA)
+	resp, _ = h.do(t, http.MethodPost, "/api/projects/p-shared/delete", map[string]any{}, RolePA)
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("shared project delete must return 403, got %d", resp.StatusCode)
 	}
@@ -202,15 +206,19 @@ func TestResourcePurgeBlocksSharedProjectAndActiveRemoteRelease(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || planProd["blocked"] != true {
 		t.Fatalf("active remote release must block pbc-prod: %d %v", resp.StatusCode, planProd)
 	}
-	resp, _ = h.do(t, http.MethodPost, "/api/units/pbc-prod/purge", map[string]any{"confirmName": "核心计费"}, RolePA)
+	resp, _ = h.do(t, http.MethodPost, "/api/units/pbc-prod/purge", map[string]any{}, RolePA)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("active remote release purge must return 409, got %d", resp.StatusCode)
 	}
 
-	// 本地 test 预览环境不拦截！
+	// 本地 test 预览环境不拦截，且无托管仓时无需 confirmName 甚至空请求体也可直接彻底删除。
 	resp, planLocal := h.do(t, http.MethodGet, "/api/units/pbc-local/delete-plan", nil, RolePA)
 	if resp.StatusCode != http.StatusOK || planLocal["blocked"] != false {
 		t.Fatalf("local test release must NOT block pbc-local: %d %v", resp.StatusCode, planLocal)
+	}
+	resp, localJob := h.do(t, http.MethodPost, "/api/units/pbc-local/purge", nil, RolePA)
+	if resp.StatusCode != http.StatusOK || localJob["status"] != "completed" {
+		t.Fatalf("purge pbc-local with empty body want completed, got %d %v", resp.StatusCode, localJob)
 	}
 }
 
@@ -271,9 +279,21 @@ func TestResourcePurgePartialFailureWriteFenceAndIdempotentRetry(t *testing.T) {
 		return scm.GitLabDeleteResult{FullPath: fullPath, Deleted: true, PermanentlyRemoved: true, Detail: "已永久删除"}, nil
 	}
 
-	// 第 1 次删除：进入 failed，本地账本保留，写栅栏生效！
+	// 校验前置门禁：显式传入错误非空 confirmName 或有托管仓未勾选 confirmDeleteRepos 均必须 400。
+	if resp, _ := h.do(t, http.MethodPost, "/api/projects/p-retry/delete", map[string]any{
+		"confirmName": "错误项目名", "confirmDeleteRepos": true,
+	}, RolePA); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong non-empty project confirmName want 400, got %d", resp.StatusCode)
+	}
+	if resp, _ := h.do(t, http.MethodPost, "/api/projects/p-retry/delete", map[string]any{
+		"confirmDeleteRepos": false,
+	}, RolePA); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("project with managed repos without confirmDeleteRepos want 400, got %d", resp.StatusCode)
+	}
+
+	// 第 1 次删除（不传 confirmName）：进入 failed，本地账本保留，写栅栏生效！
 	resp, job1 := h.do(t, http.MethodPost, "/api/projects/p-retry/delete", map[string]any{
-		"confirmName": "重试验证项目", "confirmDeleteRepos": true,
+		"confirmDeleteRepos": true,
 	}, RolePA)
 	if resp.StatusCode != http.StatusOK || job1["status"] != "failed" {
 		t.Fatalf("first attempt want status=failed, got %d: %v", resp.StatusCode, job1)
@@ -298,15 +318,21 @@ func TestResourcePurgePartialFailureWriteFenceAndIdempotentRetry(t *testing.T) {
 		t.Fatalf("write fence must block creating unit under deleting project with 409, got %d", respFence.StatusCode)
 	}
 
-	// 第 2 次一键重试：恢复 GitLab，仅重跑失败的 u-r2，已完成的 u-r1 不重复调用！
+	// 第 2 次一键重试（Deleting == true）：错误非空 confirmName 仍拒绝；不传 confirmName 可直接续跑，
+	// 仅重跑失败的 u-r2，已完成的 u-r1 不重复调用！
 	mu.Lock()
 	failR2 = false
 	mu.Unlock()
+	if resp, _ := h.do(t, http.MethodPost, "/api/projects/p-retry/delete", map[string]any{
+		"confirmName": "不匹配名称", "confirmDeleteRepos": true,
+	}, RolePA); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("retry with wrong non-empty confirmName want 400, got %d", resp.StatusCode)
+	}
 	resp, job2 := h.do(t, http.MethodPost, "/api/projects/p-retry/delete", map[string]any{
-		"confirmName": "重试验证项目", "confirmDeleteRepos": true,
+		"confirmDeleteRepos": true,
 	}, RolePA)
 	if resp.StatusCode != http.StatusOK || job2["status"] != "completed" {
-		t.Fatalf("retry attempt want status=completed, got %d: %v", resp.StatusCode, job2)
+		t.Fatalf("retry attempt without confirmName want status=completed, got %d: %v", resp.StatusCode, job2)
 	}
 	if callsByRepo["i3-products/u-r1"] != 1 || callsByRepo["i3-products/u-r2"] != 2 {
 		t.Fatalf("u-r1 must not be re-called on retry; calls=%v", callsByRepo)
@@ -358,17 +384,17 @@ func TestResourcePurgeForceSkipFailedExternalCompletesLocalCleanup(t *testing.T)
 		return scm.GitLabDeleteResult{FullPath: fullPath}, errors.New("403 forbidden")
 	}
 
-	// 首次失败
+	// 首次失败（无需 confirmName）
 	resp, job1 := h.do(t, http.MethodPost, "/api/units/u-skip/purge", map[string]any{
-		"confirmName": "跳过单元", "confirmDeleteRepos": true,
+		"confirmDeleteRepos": true,
 	}, RolePA)
 	if resp.StatusCode != http.StatusOK || job1["status"] != "failed" {
 		t.Fatalf("want failed, got %d %v", resp.StatusCode, job1)
 	}
 
-	// 显式勾选 forceSkipFailedExternal=true 后完成本地清理。
+	// 显式勾选 forceSkipFailedExternal=true 后完成本地清理（Deleting 态重试同样无需 confirmName）。
 	resp, job2 := h.do(t, http.MethodPost, "/api/units/u-skip/purge", map[string]any{
-		"confirmName": "跳过单元", "confirmDeleteRepos": true, "forceSkipFailedExternal": true,
+		"confirmDeleteRepos": true, "forceSkipFailedExternal": true,
 	}, RolePA)
 	if resp.StatusCode != http.StatusOK || job2["status"] != "completed" {
 		t.Fatalf("forceSkipFailedExternal want completed, got %d %v", resp.StatusCode, job2)
@@ -401,7 +427,7 @@ func TestResourcePurgePrivateWorkspaceEnforcesMemberAndViewerBoundaries(t *testi
 	if resp, _ := h.do(t, http.MethodGet, "/api/projects/p-priv/delete-plan", nil, RoleBA); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("non-member delete-plan want 403, got %d", resp.StatusCode)
 	}
-	if resp, _ := h.do(t, http.MethodPost, "/api/units/u-priv/purge", map[string]any{"confirmName": "机密单元"}, RoleBA); resp.StatusCode != http.StatusForbidden {
+	if resp, _ := h.do(t, http.MethodPost, "/api/units/u-priv/purge", map[string]any{}, RoleBA); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("non-member unit purge want 403, got %d", resp.StatusCode)
 	}
 
@@ -409,15 +435,25 @@ func TestResourcePurgePrivateWorkspaceEnforcesMemberAndViewerBoundaries(t *testi
 	if resp, _ := h.do(t, http.MethodGet, "/api/units/u-priv/delete-plan", nil, RoleDA); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("viewer unit delete-plan want 403, got %d", resp.StatusCode)
 	}
-	if resp, _ := h.do(t, http.MethodPost, "/api/projects/p-priv/delete", map[string]any{"confirmName": "机密项目"}, RoleDA); resp.StatusCode != http.StatusForbidden {
+	if resp, _ := h.do(t, http.MethodPost, "/api/projects/p-priv/delete", map[string]any{}, RoleDA); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("viewer project delete want 403, got %d", resp.StatusCode)
 	}
 
-	// 3) 空间管理员 PA 可正常读取预检并删除。
+	// 3) 空间管理员 PA 可正常读取预检并删除（显式传匹配的 confirmName 向后兼容放行）。
 	if resp, _ := h.do(t, http.MethodGet, "/api/projects/p-priv/delete-plan", nil, RolePA); resp.StatusCode != http.StatusOK {
 		t.Fatalf("admin delete-plan want 200, got %d", resp.StatusCode)
 	}
 	if resp, body := h.do(t, http.MethodPost, "/api/projects/p-priv/delete", map[string]any{"confirmName": "机密项目"}, RolePA); resp.StatusCode != http.StatusOK || body["status"] != "completed" {
-		t.Fatalf("admin project delete want completed, got %d %v", resp.StatusCode, body)
+		t.Fatalf("admin project delete with matching confirmName want completed, got %d %v", resp.StatusCode, body)
+	}
+
+	// 4) 无托管仓项目在不传 confirmName（甚至空 JSON / 空请求体）时直接放行删除。
+	seedPurgeProject(t, h, "p-empty-1", "无托管仓项目一", false)
+	if resp, body := h.do(t, http.MethodPost, "/api/projects/p-empty-1/delete", map[string]any{}, RolePA); resp.StatusCode != http.StatusOK || body["status"] != "completed" {
+		t.Fatalf("delete project with empty json body want completed, got %d %v", resp.StatusCode, body)
+	}
+	seedPurgeProject(t, h, "p-empty-2", "无托管仓项目二", false)
+	if resp, body := h.do(t, http.MethodPost, "/api/projects/p-empty-2/delete", nil, RolePA); resp.StatusCode != http.StatusOK || body["status"] != "completed" {
+		t.Fatalf("delete project with nil body want completed, got %d %v", resp.StatusCode, body)
 	}
 }
