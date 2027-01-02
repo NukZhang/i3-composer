@@ -33,6 +33,10 @@ export function isWaitingForTag(item, status = item?.status) {
     && steps.slice(0, item.step).every(step => (step.k === 'review' ? step.st !== 'todo' : step.st === 'done'));
 }
 
+function isSourceTestPath(p) {
+  return p.endsWith('_test.go') || p.endsWith('Test.java') || p.endsWith('.test.ts') || p.endsWith('.spec.ts');
+}
+
 // 质量报告的来源要同时对得上当前提交及其测试事实。
 export function pbcTestSource(head, test, versions, material, commits = []) {
   if (!head?.no || test?.commit !== head.no || !(test.total > 0)) {
@@ -44,7 +48,7 @@ export function pbcTestSource(head, test, versions, material, commits = []) {
   const generated = ['生成', '重算'].includes(code?.source);
   if (test.scope === 'scaffold') return generated ? '通用示例测试（脚手架检查）' : '脚手架检查';
   if (code?.source === '手动编辑') {
-    const tests = Object.entries(code.files || {}).filter(([path]) => path.endsWith('_test.go'));
+    const tests = Object.entries(code.files || {}).filter(([path]) => isSourceTestPath(path));
     let sharesExample = false;
     for (const commit of commits) {
       if (commit.by !== 'seed') continue;
@@ -52,7 +56,7 @@ export function pbcTestSource(head, test, versions, material, commits = []) {
       if (samples.length !== 1 || samples[0].source !== '生成') continue;
       const files = samples[0].files || {};
       const shared = tests.filter(([path, content]) => files[path] === content).length;
-      const sampleCount = Object.keys(files).filter(path => path.endsWith('_test.go')).length;
+      const sampleCount = Object.keys(files).filter((path) => isSourceTestPath(path)).length;
       if (shared > 0 && shared === tests.length && shared === sampleCount) return '通用示例测试';
       sharesExample ||= shared > 0;
     }
@@ -61,7 +65,9 @@ export function pbcTestSource(head, test, versions, material, commits = []) {
     return sharesExample ? '测试来源判不了' : '当前提交的业务测试';
   }
   if (code?.source === '规格生成') return '规格业务测试';
-  if (test.sandbox === 'jdk21-maven-offline' && code?.files?.['backend/pom.xml']) return 'Java Spring Boot 3 (JUnit 5) + Vue 3 离线测试';
+  if (test.sandbox === 'jdk21-maven-offline' && (code?.files?.['backend/pom.xml'] || code?.files?.['pom.xml'])) {
+    return 'Java Spring Boot 3 (JUnit 5) + Vue 3 离线测试';
+  }
   if (material && generated) return '材料入库业务测试';
   if (head.by === 'seed' && code?.source === '生成') return '通用示例测试';
   return '测试来源判不了';

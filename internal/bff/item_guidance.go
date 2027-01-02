@@ -395,6 +395,20 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 	// 全部取自账本已有记录，没记就留空由页面标「判不了」，不拿配置默认值冒充实际调用。
 	inputVer := prepareInputVersion(ledger)
 
+	var latestCodeFiles map[string]string
+	if cv, ok := domain.LatestVersion(v.Versions, domain.Code); ok {
+		latestCodeFiles = cv.Files
+	}
+	unitProfile := ""
+	if ledger.units != nil {
+		for _, u := range ledger.units.Units {
+			if u.ID == pbcKey {
+				unitProfile = u.Profile
+				break
+			}
+		}
+	}
+
 	return domain.BuildItemGuidance(domain.ItemGuidanceInput{
 		ID:                    it.ID,
 		Title:                 it.Title,
@@ -427,6 +441,9 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 		ModelConfigured:       modelConfigured,
 		ModelName:             modelName,
 		JavaVueToolchainReady: pipeline.JavaVueToolchainReady(),
+		ExistingCodeFiles:     latestCodeFiles,
+		ExecutionPlan:         itemExecutionPlan(v, it),
+		UnitProfile:           unitProfile,
 		AISpecReady:           specState.specReady,
 		AISpecModel:           specState.specModel,
 		AIClarifyQuestions:    specState.clarifyQs,
@@ -937,63 +954,29 @@ const (
 )
 
 var (
-	adGoStackRe        = regexp.MustCompile(`(?i)\bgolang\b|\bgo\s+1\.\d|go\s*单模块|go\s*服务`)
 	codeASCIIKeywordRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_/-]{2,40}`)
 )
 
-// detectUnitStack 综合单元 AD 架构声明、现有代码树清单与执行方案判定单元实际技术栈（#IL254H）。
-// 判定优先级：
-//  1. AD 明确声明 Java / Spring Boot 时优先返回 "java_vue"，保证评审与自动整改仍能识别并拦截“AD 要 Java 但提交仅为 Go 脚手架”的偏离；
-//  2. 否则优先依据代码树实际工程清单（backend/pom.xml、pom.xml、go.mod、tsconfig.json、package.json）与 ExecutionPlan 判定；
-//  3. 无代码树时再按 AD 关键词区分 Go / TypeScript，未显式声明时默认 "go"。
+// detectUnitStack 委托领域统一五级优先级解析内核判定单元实际技术栈（#IL254H / #IL7NPK）。
 func detectUnitStack(adText string, files map[string]string, execPlan *domain.ExecutionPlan) string {
-	if codegen.IsJavaVueStack(adText) {
+	return detectUnitStackForUnit("", adText, files, execPlan)
+}
+
+func detectUnitStackForUnit(profile, adText string, files map[string]string, execPlan *domain.ExecutionPlan) string {
+	decision := domain.ResolveUnitStack(domain.StackResolveInput{
+		Profile:       profile,
+		ExecutionPlan: execPlan,
+		ADText:        adText,
+		ExistingFiles: files,
+	})
+	switch decision.Stack {
+	case domain.UnitStackGo:
+		return unitStackGo
+	case domain.UnitStackTypeScript:
+		return unitStackTypeScript
+	default:
 		return unitStackJavaVue
 	}
-	if len(files) > 0 {
-		if pipeline.IsJavaVueFiles(files) || strings.TrimSpace(files["pom.xml"]) != "" {
-			return unitStackJavaVue
-		}
-		if strings.TrimSpace(files["go.mod"]) != "" {
-			return unitStackGo
-		}
-		if execPlan != nil || strings.TrimSpace(files["tsconfig.json"]) != "" || strings.TrimSpace(files["package.json"]) != "" {
-			return unitStackTypeScript
-		}
-		hasJava, hasGo, hasTS := false, false, false
-		for p := range files {
-			switch {
-			case strings.HasSuffix(p, ".java"):
-				hasJava = true
-			case strings.HasSuffix(p, ".go"):
-				hasGo = true
-			case strings.HasSuffix(p, ".ts"):
-				hasTS = true
-			}
-		}
-		switch {
-		case hasJava && !hasGo:
-			return unitStackJavaVue
-		case hasGo:
-			return unitStackGo
-		case hasTS:
-			return unitStackTypeScript
-		}
-	}
-	if execPlan != nil {
-		return unitStackTypeScript
-	}
-	lower := strings.ToLower(strings.TrimSpace(adText))
-	if lower != "" {
-		if adGoStackRe.MatchString(lower) {
-			return unitStackGo
-		}
-		if strings.Contains(lower, "typescript") || strings.Contains(lower, "node.js") ||
-			strings.Contains(lower, "nodejs") || strings.Contains(lower, "node 24") || strings.Contains(lower, "node24") {
-			return unitStackTypeScript
-		}
-	}
-	return unitStackGo
 }
 
 func itemExecutionPlan(v *store.View, it *store.Item) *domain.ExecutionPlan {

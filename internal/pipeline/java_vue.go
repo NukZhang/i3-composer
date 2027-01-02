@@ -62,8 +62,16 @@ func JavaVueToolchainReady() bool {
 }
 
 // IsJavaVueFiles 判断代码树是否为 Java Spring Boot（可选含 Vue 3 前端）工程。
+// 优先支持标准双目录 backend/pom.xml，同时兼容手工导入的根目录 pom.xml 单体工程。
 func IsJavaVueFiles(files map[string]string) bool {
-	return strings.TrimSpace(files["backend/pom.xml"]) != ""
+	return strings.TrimSpace(files["backend/pom.xml"]) != "" || strings.TrimSpace(files["pom.xml"]) != ""
+}
+
+func javaBackendDir(rootDir string, files map[string]string) string {
+	if strings.TrimSpace(files["backend/pom.xml"]) != "" {
+		return filepath.Join(rootDir, "backend")
+	}
+	return rootDir
 }
 
 func isZipMagic(data []byte) bool {
@@ -330,7 +338,7 @@ func (p *Pipeline) testJavaVue(ctx context.Context, files map[string]string) (wf
 		return wf.TestOut{}, err
 	}
 
-	backendDir := filepath.Join(dir, "backend")
+	backendDir := javaBackendDir(dir, files)
 	output, runErr := p.runMaven(ctx, backendDir, "test")
 	reportsDir := filepath.Join(backendDir, "target", "surefire-reports")
 	passed, failures, parseErr := readSurefireReports(reportsDir, len(expected) > 0)
@@ -362,10 +370,27 @@ func (p *Pipeline) testJavaVue(ctx context.Context, files map[string]string) (wf
 			return wf.TestOut{Sandbox: out.Sandbox, Output: out.Output}, fmt.Errorf("Surefire 缺少当前 Story 业务用例结果：%s", test)
 		}
 	}
-	if len(expected) == 0 && len(passed) == 1 && passed[0] == "scaffoldHealth" {
+	if len(expected) == 0 && isOnlyJavaScaffoldTests(passed) {
 		out.Scope = domain.TestScopeScaffold
 	}
 	return out, nil
+}
+
+// isOnlyJavaScaffoldTests 判断本轮执行的 JUnit 用例是否全部属于默认脚手架工程基线检查。
+// 只要存在 DddContractTest 或任何人工/AI 补充的业务测试，就不标为 scaffold，保证诚实口径。
+func isOnlyJavaScaffoldTests(passed []string) bool {
+	if len(passed) == 0 {
+		return false
+	}
+	for _, name := range passed {
+		switch name {
+		case "scaffoldHealth", "mybatisPlusAndFlywayReady", "checksCompiledDependencies", "trustedGateway":
+			continue
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Pipeline) buildJavaVue(ctx context.Context, pbc, commit string, files map[string]string) (wf.BuildOut, error) {
@@ -386,7 +411,7 @@ func (p *Pipeline) buildJavaVue(ctx context.Context, pbc, commit string, files m
 		return wf.BuildOut{}, err
 	}
 
-	backendDir := filepath.Join(dir, "backend")
+	backendDir := javaBackendDir(dir, files)
 	if distDir, err := p.buildVueFrontend(ctx, dir); err != nil {
 		return wf.BuildOut{}, err
 	} else if distDir != "" {
@@ -471,24 +496,42 @@ func pgManifest(path string) bool {
 	return err == nil && bytes.Contains(b, []byte("provider: postgresql16"))
 }
 
-// 发布时源目录已被回收，优先读取构建时随 JAR 固化的清单。
-func pgJar(path string) bool {
+// jarDBDialect 读取随 JAR 固化的 pbc.yaml 判定数据库方言（默认 postgresql，显式声明 mysql 时切 mysql）。
+func jarDBDialect(path string) string {
+	inspect := func(b []byte) string {
+		low := strings.ToLower(string(b))
+		if strings.Contains(low, "provider: postgresql16") || strings.Contains(low, "database: postgresql") {
+			return domain.DBDialectPostgreSQL
+		}
+		if strings.Contains(low, "provider: mysql8") || strings.Contains(low, "database: mysql") {
+			return domain.DBDialectMySQL
+		}
+		return ""
+	}
 	jar, err := zip.OpenReader(path)
 	if err == nil {
 		defer jar.Close()
-		f, err := jar.Open("BOOT-INF/classes/pbc.yaml")
-		if err == nil {
+		if f, err := jar.Open("BOOT-INF/classes/pbc.yaml"); err == nil {
 			defer f.Close()
-			b, err := io.ReadAll(io.LimitReader(f, 64<<10))
-			return err == nil && bytes.Contains(b, []byte("provider: postgresql16"))
+			if b, err := io.ReadAll(io.LimitReader(f, 64<<10)); err == nil {
+				if d := inspect(b); d != "" {
+					return d
+				}
+			}
 		}
 	}
-	return pgManifest(filepath.Join(filepath.Dir(path), "pbc.yaml"))
+	if b, err := os.ReadFile(filepath.Join(filepath.Dir(path), "pbc.yaml")); err == nil {
+		if d := inspect(b); d != "" {
+			return d
+		}
+	}
+	return domain.DBDialectPostgreSQL
 }
 
-// buildJavaJarCommand 为 Java Spring Boot 3 可执行 JAR 构造带持久化数据目录与隔离 JDBC URL 的启动命令（#IL29WL）。
-// 复用 p.specDataDir(pbc, env) 按（账本前缀, 单元, 环境）隔离数据目录，彻底脱离 /tmp 并避免多环境 H2 文件锁冲突；
-// 若外部已显式提供 DM_JDBC_URL 或 SPRING_DATASOURCE_URL，则尊重外部数据库配置不强行覆盖。
+// buildJavaJarCommand 为 Java Spring Boot 3 可执行 JAR 构造带持久化数据目录与隔离 JDBC URL 的启动命令（#IL29WL / #IL7NPK）。
+// 统一落盘至 spec-data/<hash>/h2/app 文件型 H2，默认 MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE
+//（显式 MySQL 工程为 MODE=MySQL;DATABASE_TO_LOWER=TRUE），彻底移除易失 h2:mem 与硬编码 MODE=Oracle；
+// 若外部已显式提供 PBC_JDBC_URL / DM_JDBC_URL / SPRING_DATASOURCE_URL，则尊重外部数据库配置不覆盖。
 func (p *Pipeline) buildJavaJarCommand(javaBin, jarPath, pbc, env string, baseEnv []string) (*exec.Cmd, error) {
 	dataDir, err := p.specDataDir(pbc, env)
 	if err != nil {
@@ -517,12 +560,14 @@ func (p *Pipeline) buildJavaJarCommand(javaBin, jarPath, pbc, env string, baseEn
 	if url := envValue(baseEnv, "PBC_JDBC_URL"); url != "" && envValue(baseEnv, "SPRING_DATASOURCE_URL") == "" {
 		cmdEnv = setOrReplaceEnv(cmdEnv, "SPRING_DATASOURCE_URL", url)
 	} else if envValue(baseEnv, "DM_JDBC_URL") == "" && envValue(baseEnv, "SPRING_DATASOURCE_URL") == "" {
-		h2URL := "jdbc:h2:file:" + filepath.ToSlash(filepath.Join(h2Dir, "app")) + ";MODE=Oracle;DATABASE_TO_UPPER=false;AUTO_SERVER=FALSE"
-		if pgJar(jarPath) {
-			h2URL = "jdbc:h2:mem:pbc;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"
+		h2Mode := "PostgreSQL"
+		if jarDBDialect(jarPath) == domain.DBDialectMySQL {
+			h2Mode = "MySQL"
 		}
+		h2URL := "jdbc:h2:file:" + filepath.ToSlash(filepath.Join(h2Dir, "app")) + ";MODE=" + h2Mode + ";DATABASE_TO_LOWER=TRUE;AUTO_SERVER=FALSE"
 		cmdEnv = setOrReplaceEnv(cmdEnv, "SPRING_DATASOURCE_DRIVER_CLASS_NAME", "org.h2.Driver")
 		cmdEnv = setOrReplaceEnv(cmdEnv, "SPRING_FLYWAY_LOCATIONS", "classpath:db/migration/common")
+		cmdEnv = setOrReplaceEnv(cmdEnv, "PBC_JDBC_URL", h2URL)
 		cmdEnv = setOrReplaceEnv(cmdEnv, "DM_JDBC_URL", h2URL)
 		cmdEnv = setOrReplaceEnv(cmdEnv, "SPRING_DATASOURCE_URL", h2URL)
 	}

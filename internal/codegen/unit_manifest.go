@@ -7,6 +7,8 @@ import (
 	"io"
 	"sort"
 	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/domain"
 )
 
 // UnitPackageManifestFile 是工程级「单元 → 包路径」显式映射的文件名（Gitee #IL3DV0）。
@@ -268,7 +270,8 @@ func discoverUnitPackages(self, adText string, files map[string]string, peerOwne
 			}
 		}
 		selfPkgs = append(selfPkgs, sortedSetKeys(mods)...)
-	} else if hasJavaSourceFiles(files) {
+	}
+	if len(selfPkgs) == 0 && hasJavaSourceFiles(files) {
 		if root := discoverJavaEntryRoot(files); root != "" && !peerOwned[root] {
 			selfPkgs = append(selfPkgs, root)
 		} else if root, err := JavaRootPackage(self, adText); err == nil && root != "" && !peerOwned[root] {
@@ -279,7 +282,11 @@ func discoverUnitPackages(self, adText string, files map[string]string, peerOwne
 	}
 
 	if len(selfPkgs) == 0 && self != "" {
-		if IsJavaVueStack(adText) {
+		decision := domain.ResolveUnitStack(domain.StackResolveInput{
+			ADText:        adText,
+			ExistingFiles: files,
+		})
+		if decision.Stack == domain.UnitStackJavaVue {
 			if root, err := JavaRootPackage(self, adText); err == nil && root != "" {
 				selfPkgs = append(selfPkgs, root)
 			}

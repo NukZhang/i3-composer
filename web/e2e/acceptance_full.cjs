@@ -109,11 +109,11 @@ async function waitFor(fn, ms, step) {
   const vers = st.body.versions || {};
   const codeVer = (vers.code || []).slice(-1)[0] || {};
   const files = codeVer.files || {};
-  const hasGoMod = Object.keys(files).indexOf('go.mod') >= 0;
-  const hasMain = Object.keys(files).indexOf('main.go') >= 0;
-  const hasTest = Object.keys(files).indexOf('main_test.go') >= 0;
-  check('6 代码制品带可编译的文件（go.mod / main.go / main_test.go）',
-    hasGoMod && hasMain && hasTest, Object.keys(files));
+  const hasPbcYaml = Object.keys(files).indexOf('pbc.yaml') >= 0;
+  const hasPom = Object.keys(files).indexOf('backend/pom.xml') >= 0;
+  const hasFlyway = Object.keys(files).indexOf('database/migrations/common/V001__init.sql') >= 0;
+  check('6 默认 Java V5 代码制品带可编译的文件（pbc.yaml / backend/pom.xml / V001__init.sql）',
+    hasPbcYaml && hasPom && hasFlyway, Object.keys(files));
   const head = st.body.commits[0];
   const atVer = (vers.at || []).find((v) => v.v === head.tree.at);
   check('6 当前提交的 AT 保留人工验收标准正文', atVer?.md === atText, atVer?.md);

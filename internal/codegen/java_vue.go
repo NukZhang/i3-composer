@@ -3,21 +3,14 @@ package codegen
 import (
 	"fmt"
 	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/domain"
 )
 
-// IsJavaVueStack 判断单元 AD 架构文档是否明确声明了 Java / Spring Boot（配合 Vue 3）。
-// 只要 AD 正文同时或显式要求 Spring Boot / Java 后端，且未声明以 Go 为实现语言，即路由到 Java+Vue3 流水线。
+// IsJavaVueStack 判断单元 AD 架构文档是否显式声明了 Java / Spring Boot（配合 Vue 3）。
+// 委托给领域统一解析内核，避免与 BFF / Pipeline / Workflow 出现口径分叉（Gitee #IL7NPK）。
 func IsJavaVueStack(adText string) bool {
-	low := strings.ToLower(adText)
-	if low == "" {
-		return false
-	}
-	return strings.Contains(low, "spring boot") ||
-		strings.Contains(low, "springboot") ||
-		strings.Contains(low, "java 17") ||
-		strings.Contains(low, "java 21") ||
-		strings.Contains(low, "jdk 17") ||
-		strings.Contains(low, "jdk 21")
+	return domain.ParseExplicitADStack(adText).Stack == domain.UnitStackJavaVue
 }
 
 // legacyJavaVueFiles 保留旧生成物的原字节用于核对模板来源和兼容回归。新工程使用中性结构和 Story 业务生成器。

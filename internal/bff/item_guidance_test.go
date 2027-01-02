@@ -353,9 +353,25 @@ func TestDetectUnitStack(t *testing.T) {
 			want: unitStackTypeScript,
 		},
 		{
-			name: "无代码且无显式AD声明默认go",
+			name: "无代码且无显式AD声明默认企业标准Java V5",
 			ad:   "# AD\n单模块 HTTP 服务，持久化走 Dapr State Store。",
+			want: unitStackJavaVue,
+		},
+		{
+			name: "中文Go HTTP服务显式判go",
+			ad:   "# 单元 AD\nGo HTTP 服务 + SQLite 持久化。",
 			want: unitStackGo,
+		},
+		{
+			name: "前端Vue3后端Go不误判Java",
+			ad:   "# AD\n前端 Vue 3 + TypeScript，后端 Go。",
+			want: unitStackGo,
+		},
+		{
+			name:  "存量业务go.mod且AD未写语言保持go",
+			ad:    "# AD\n常规订单台账服务。",
+			files: map[string]string{"go.mod": "module demo\n", "main.go": "package main\nfunc main(){ http.HandleFunc(\"/x\", nil) }\n"},
+			want:  unitStackGo,
 		},
 	}
 	for _, tt := range tests {

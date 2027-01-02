@@ -105,8 +105,10 @@ func specOf(in wf.GenerationInput) codegen.Spec {
 		// 已确认的结构化契约原样带进生成上下文（#IL2RJA）；没有就是 nil，回退到 ADText。
 		ADContract: in.ADContract,
 		// 回退原因由 domain 判，这里只转交（#IL2RJB）：生成产物要写清「没用已确认契约」。
-		ADStructure: in.ADStructure,
-		At:          stamp(),
+		ADStructure:          in.ADStructure,
+		At:                   stamp(),
+		ExistingStackFiles:   in.ExistingStackFiles,
+		ExistingIsGoScaffold: in.ExistingIsGoScaffold,
 	}
 }
 
@@ -230,15 +232,31 @@ func (p *Pipeline) Code(ctx context.Context, in wf.GenerationInput) (map[string]
 	if err := refuseCrossUnitInAD(spec, baseFiles); err != nil {
 		return nil, err
 	}
-	// 当单元 AD 明确声明 Java / Spring Boot（如 Vue 3 + Java Spring Boot 3）时，
+	decision := domain.ResolveUnitStack(domain.StackResolveInput{
+		Profile:              spec.Profile,
+		DemoBilling:          spec.DemoBilling,
+		ADText:               spec.ADText,
+		ADContract:           spec.ADContract,
+		ExistingFiles:        baseFiles,
+		ExistingFilePaths:    spec.ExistingStackFiles,
+		ExistingIsGoScaffold: spec.ExistingIsGoScaffold,
+	})
+	if decision.Stack == domain.UnitStackPython {
+		return nil, fmt.Errorf("AD 架构声明为 Python，当前内置执行器尚未内置 Python 编译与测试工具链；已拦截执行，拒绝静默降级生成其他语言代码")
+	}
+	// 当解析栈为 Java（AD 显式声明 Java、仓内已有 Java 工程，或 AD 未指定语言且空仓默认企业标准 Java V5）时，
 	// 严格禁止静默退回 Go 脚手架覆盖已有代码：若当前运行容器缺少 JDK 21 / Maven / Vue 3 工具链，
-	// 直接报错拦截并指出缺失项，要求使用仓库根目录 Dockerfile 的 app 阶段镜像运行（#IL1PPO）。
-	if codegen.IsJavaVueStack(spec.ADText) {
+	// 直接报错拦截并指出缺失项，要求使用仓库根目录 Dockerfile 的 app 阶段镜像运行（#IL1PPO / #IL7NPK）。
+	if decision.Stack == domain.UnitStackJavaVue {
 		if missing := JavaVueToolchainMissing(); len(missing) > 0 {
-			return nil, fmt.Errorf("AD 架构声明为 Java Spring Boot / Vue 3，但当前运行容器缺少离线工具链（%s）；已拦截执行，拒绝静默降级为 Go 脚手架覆盖源码，请使用仓库根目录 Dockerfile 构建完整镜像后重试", strings.Join(missing, "、"))
+			prefix := "AD 架构声明为 Java Spring Boot / Vue 3"
+			if decision.Source == domain.StackSourceDefaultJava {
+				prefix = "AD 未显式指定语言，默认采用企业标准 Java Spring Boot 3 (V5) / Vue 3"
+			}
+			return nil, fmt.Errorf("%s，但当前运行容器缺少离线工具链（%s）；已拦截执行，拒绝静默降级为 Go 脚手架覆盖源码，请使用仓库根目录 Dockerfile 构建完整镜像后重试", prefix, strings.Join(missing, "、"))
 		}
 		if in.Story != nil {
-			// 冻结 Story 走清单/V4 生成器：它自带「路由必须在已确认契约的接口里」
+			// 冻结 Story 走清单/V4/V5 生成器：它自带「路由必须在已确认契约的接口里」
 			// 的核对（见 JavaStoryCode / generateV4），所以不再叠加 DDD 一致性说明——
 			// 那套按 `new Route(...)` 认路由，Spring 注解写法的工程会被误判成缺路由，
 			// 误报比不报更糟。契约文件仍随这次生成一起落盘。
@@ -257,9 +275,19 @@ func (p *Pipeline) Code(ctx context.Context, in wf.GenerationInput) (map[string]
 		if err != nil {
 			return nil, err
 		}
+		if err := codegen.EnrichJavaV5Spec(spec, out); err != nil {
+			return nil, err
+		}
 		// 已确认契约的 DDD 分层（#IL2RJB）：领域 / 应用 / 接口 / 基础设施四层按契约逐条生成，
-		// 补在既有 Spring Boot + Vue 工程之上；没有契约时这里什么也不加。
-		for _, f := range dddJavaVueFiles(spec) {
+		// 补在企业标准 Java V5 + Vue 3 工程之上；当 ADText 为空（默认 Java V5）时显式对齐根包，
+		// 保证 DDDJavaVueFiles 与 V5 工程处于同一 Java 根包下可编译。
+		dddSpec := spec
+		if strings.TrimSpace(dddSpec.ADText) == "" {
+			if root, err := codegen.JavaRootPackage(spec.UnitID, spec.ADText); err == nil && root != "" {
+				dddSpec.ADText = "Java 根包：" + root
+			}
+		}
+		for _, f := range dddJavaVueFiles(dddSpec) {
 			if _, taken := out[f.Path]; taken {
 				continue
 			}

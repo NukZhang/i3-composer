@@ -15,14 +15,14 @@ description: 把一份 BRD 按产品级 EBC、PBC、DDD 和 GinCode 七维规则
 
 - 不是 UI 原型工具。界面与交互原型由 `pbc-ddd-prototype` 负责，本技能不产出 HTML、
   不画页面、不依赖任何原型文件。
-- 不是代码生成。分层、ORM、迁移与构建由 `i3-pbc*` 系列技能负责；本技能只到设计契约。
+- 不是代码生成。分层、ORM、迁移与构建由 `i3-pbc*` 系列技能负责；本技能只到设计契约。若 AD 未显式指定开发语言，交付默认采用企业标准 Java 21 + Spring Boot 3 (V5) 模板（数据库默认 PostgreSQL 16+）；如需 Go / Node / TypeScript / Python 等请在 AD 技术栈章节显式声明。
 - 不是评审或授权。本技能不判定自己的设计「通过」，不签署确认，不触发构建。
 
 ## 2. 版本三元组
 
 | 项 | 值 | 权威来源 |
 |---|---|---|
-| Skill 版本 | `1.1.2` | 本目录 `VERSION` |
+| Skill 版本 | `1.1.3` | 本目录 `VERSION` |
 | 设计规范版本 | `ad-spec-2026-12-1` | `internal/domain/ad_design_run.go` 的 `ADDesignSpecVersion` |
 | 设计 Schema 版本 | `2` | `ADContractSchemaVersion`；文件 `docs/ad-design-model-v2.schema.json` |
 

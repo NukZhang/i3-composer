@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,12 +10,16 @@ import (
 	"testing"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
 
 func TestParseSurefireReportsAndJavaVueDetection(t *testing.T) {
 	if !IsJavaVueFiles(map[string]string{"backend/pom.xml": "<project/>"}) {
 		t.Fatalf("应识别 backend/pom.xml 为 Java+Vue3 代码树")
+	}
+	if !IsJavaVueFiles(map[string]string{"pom.xml": "<project/>"}) {
+		t.Fatalf("应兼容识别根目录 pom.xml 为 Java 代码树")
 	}
 	if IsJavaVueFiles(map[string]string{"go.mod": "module demo"}) {
 		t.Fatalf("Go 代码树不应被识别为 Java+Vue3")
@@ -166,7 +171,7 @@ func TestBuildJavaJarCommandInjectsPersistentDataDirAndJDBC(t *testing.T) {
 		t.Fatalf("JVM 启动参数缺少 %s，实际 args=%v", wantTmpArg, cmdVerify.Args)
 	}
 
-	wantURL := "jdbc:h2:file:" + filepath.ToSlash(filepath.Join(wantH2Dir, "app")) + ";MODE=Oracle;DATABASE_TO_UPPER=false;AUTO_SERVER=FALSE"
+	wantURL := "jdbc:h2:file:" + filepath.ToSlash(filepath.Join(wantH2Dir, "app")) + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;AUTO_SERVER=FALSE"
 	if got := envValue(cmdVerify.Env, "I3_SPEC_DATA_DIR"); got != wantDir {
 		t.Fatalf("I3_SPEC_DATA_DIR=%q, want %q", got, wantDir)
 	}
@@ -176,14 +181,30 @@ func TestBuildJavaJarCommandInjectsPersistentDataDirAndJDBC(t *testing.T) {
 	if got := envValue(cmdVerify.Env, "I3_UNIT_ID"); got != "pbc-gz" {
 		t.Fatalf("I3_UNIT_ID=%q, want pbc-gz", got)
 	}
+	if got := envValue(cmdVerify.Env, "PBC_JDBC_URL"); got != wantURL {
+		t.Fatalf("PBC_JDBC_URL=%q, want %q", got, wantURL)
+	}
 	if got := envValue(cmdVerify.Env, "DM_JDBC_URL"); got != wantURL {
 		t.Fatalf("DM_JDBC_URL=%q, want %q", got, wantURL)
 	}
 	if got := envValue(cmdVerify.Env, "SPRING_DATASOURCE_URL"); got != wantURL {
 		t.Fatalf("SPRING_DATASOURCE_URL=%q, want %q", got, wantURL)
 	}
-	if !strings.Contains(wantURL, "/spec-data/") || strings.Contains(wantURL, "i3-supervision-db-") || strings.Contains(wantURL, "h2:mem") || strings.Contains(wantURL, "java.io.tmpdir") {
-		t.Fatalf("持久化 JDBC URL 必须落在 spec-data 持久化目录且不得为内存库或旧 /tmp 路径：%q", wantURL)
+	if !strings.Contains(wantURL, "/spec-data/") || strings.Contains(wantURL, "i3-supervision-db-") || strings.Contains(wantURL, "h2:mem") || strings.Contains(wantURL, "MODE=Oracle") || strings.Contains(wantURL, "java.io.tmpdir") {
+		t.Fatalf("持久化 JDBC URL 必须落在 spec-data 持久化目录且不得为内存库、MODE=Oracle 或旧 /tmp 路径：%q", wantURL)
+	}
+
+	// 验证显式 MySQL 8 JAR 切换到 MODE=MySQL 文件型 H2（仍落盘至 spec-data/<hash>/h2/app）。
+	mysqlDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(mysqlDir, "pbc.yaml"), []byte("architecture:\n  persistence: {provider: mysql8, access: mybatis-plus, migration: flyway}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmdMySQLH2, err := p.buildJavaJarCommand("/usr/bin/java", filepath.Join(mysqlDir, "app.jar"), "pbc-mysql", "verify", []string{"PATH=/usr/bin"})
+	if err != nil {
+		t.Fatalf("buildJavaJarCommand(mysql jar) 失败：%v", err)
+	}
+	if got := envValue(cmdMySQLH2.Env, "SPRING_DATASOURCE_URL"); !strings.Contains(got, "jdbc:h2:file:") || !strings.Contains(got, ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;AUTO_SERVER=FALSE") {
+		t.Fatalf("MySQL 工程应注入 MODE=MySQL 文件型 H2，实际：%q", got)
 	}
 
 	// 验证不同环境 (pbc, env) 完全隔离，消除 H2 文件锁冲突。
@@ -222,5 +243,109 @@ func TestBuildJavaJarCommandInjectsPersistentDataDirAndJDBC(t *testing.T) {
 	}
 	if got := envValue(cmdPG.Env, "DM_JDBC_URL"); got != "" {
 		t.Fatalf("外部指定 SPRING_DATASOURCE_URL 时不应再注入 H2 DM_JDBC_URL，实际：%q", got)
+	}
+}
+
+// TestJavaV5OfflineEndToEnd 在离线 JDK 21 + Maven + Vue 3 容器中（设置 I3_TEST_V5_OFFLINE=1）
+// 实弹验证 AD 未指定语言与数据库时，默认生成企业标准 Java V5（PostgreSQL 16+）与显式 MySQL 8 的完整闭环：
+// Code → Test（含 Vite、MyBatis-Plus、Flyway、ArchUnit、SecurityContext、DddContractTest）→ Build（含 JAR 迁移检查）→ Deploy（文件型 H2 落盘 + /healthz & / 返回 200）。
+func TestJavaV5OfflineEndToEnd(t *testing.T) {
+	if os.Getenv("I3_TEST_V5_OFFLINE") != "1" {
+		t.Skip("在具备 JDK 21 / Maven / Vue 3 离线工具链的容器内设置 I3_TEST_V5_OFFLINE=1 运行")
+	}
+	if missing := JavaVueToolchainMissing(); len(missing) > 0 {
+		t.Fatalf("离线 Java/Vue 工具链缺失：%v", missing)
+	}
+
+	for _, tc := range []struct {
+		name        string
+		unitID      string
+		adText      string
+		withContract bool
+		wantDialect string
+		wantScope   string
+	}{
+		{
+			name:        "default_pg16_plain",
+			unitID:      "pbc-v5-pg-plain",
+			adText:      "# 架构设计\n常规台账管理，未指定开发语言与数据库。",
+			wantDialect: domain.DBDialectPostgreSQL,
+			wantScope:   domain.TestScopeScaffold,
+		},
+		{
+			name:         "default_pg16_with_contract",
+			unitID:       "pbc-v5-pg-ddd",
+			adText:       "",
+			withContract: true,
+			wantDialect:  domain.DBDialectPostgreSQL,
+			wantScope:    "",
+		},
+		{
+			name:        "explicit_mysql8",
+			unitID:      "pbc-v5-mysql",
+			adText:      "# 架构设计\n数据库采用 MySQL 8.0 持久化。",
+			wantDialect: domain.DBDialectMySQL,
+			wantScope:   domain.TestScopeScaffold,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTestPipeline(t)
+			in := wf.GenerationInput{
+				Unit:   wf.UnitInfo{ID: tc.unitID, Name: tc.name, Kind: "pbc"},
+				Title:  tc.name,
+				ADText: tc.adText,
+			}
+			if tc.withContract {
+				in.ADContract = dddContract()
+			}
+			files, err := p.Code(t.Context(), in)
+			if err != nil {
+				t.Fatalf("Code 失败：%v", err)
+			}
+			testOut, err := p.Test(t.Context(), tc.unitID, "1.0.1", domain.KindPBC, files)
+			if err != nil {
+				t.Fatalf("离线 Test 失败：%v\n%s", err, testOut.Output)
+			}
+			if testOut.Pass < 4 || testOut.Pass != testOut.Total {
+				t.Fatalf("测试数异常：pass=%d total=%d passed=%v", testOut.Pass, testOut.Total, testOut.Passed)
+			}
+			if testOut.Scope != tc.wantScope {
+				t.Fatalf("TestScope=%q，期望 %q（passed=%v）", testOut.Scope, tc.wantScope, testOut.Passed)
+			}
+			built, err := p.Build(t.Context(), tc.unitID, "1.0.1", domain.KindPBC, files)
+			if err != nil {
+				t.Fatalf("离线 Build 失败：%v", err)
+			}
+			if !built.Binary || !strings.HasPrefix(built.Digest, "sha256:") {
+				t.Fatalf("构建产物异常：%+v", built)
+			}
+			dep, err := p.Deploy(t.Context(), tc.unitID, "test", "1.0.1", built.Digest, true)
+			if err != nil {
+				t.Fatalf("Deploy 启动 Java JAR 失败：%v", err)
+			}
+			defer p.Stop(tc.unitID, "test")
+
+			for _, ep := range []string{"/healthz", "/api/v1/meta", "/"} {
+				resp, err := http.Get(dep.URL + ep)
+				if err != nil {
+					t.Fatalf("访问 %s 失败：%v", ep, err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					t.Fatalf("%s 应返回 200，实际 %d", ep, resp.StatusCode)
+				}
+			}
+
+			dataDir, err := p.specDataDir(tc.unitID, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			matches, _ := filepath.Glob(filepath.Join(dataDir, "h2", "app*.db"))
+			if len(matches) == 0 {
+				t.Fatalf("文件型 H2 未落盘到 %s/h2/app*.db", dataDir)
+			}
+			t.Logf("%s 离线实弹通过：测试 %d/%d（scope=%q）· digest=%s · URL=%s · H2=%v",
+				tc.name, testOut.Pass, testOut.Total, testOut.Scope, built.Digest[:19], dep.URL, matches)
+		})
 	}
 }

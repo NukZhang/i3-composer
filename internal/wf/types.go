@@ -49,9 +49,13 @@ type GenerationInput struct {
 	// 非 nil 表示这次生成不得产出任何制品：调用方必须把 code 与原因原样报出去，
 	// 而不是把 ADContract 置空、回退到 AD 正文继续生成。
 	AuthorizationBlock *domain.DesignIssue `json:"authorizationBlock,omitempty"`
-	ProtoDigest        string
-	ProtoFileName      string
-	Story              *StoryGenerationInput
+	ProtoDigest          string
+	ProtoFileName        string
+	Story                *StoryGenerationInput
+	// ExistingStackFiles 与 ExistingIsGoScaffold 记录当前单元既有代码树的轻量技术栈指纹（#IL7NPK），
+	// 用于在默认栈切为企业标准 Java V5 后 100% 保护存量含 go.mod 的 Go 单元不被误覆盖。
+	ExistingStackFiles   []string `json:"existingStackFiles,omitempty"`
+	ExistingIsGoScaffold bool     `json:"existingIsGoScaffold,omitempty"`
 	// EvalRecords / EvalBinding 是评测依据（Gitee #IL48ZS T11）：Activity 从账本读出，
 	// 交给执行侧用同一个领域函数再判一次（见 pipeline.generationRefusal）。
 	EvalRecords []domain.ADEvaluation      `json:"evalRecords,omitempty"`

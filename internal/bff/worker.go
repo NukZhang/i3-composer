@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
-	"github.com/zhangkun/i3-composer/internal/codegen"
 	"github.com/zhangkun/i3-composer/internal/domain"
 )
 
@@ -316,13 +315,22 @@ func (s *Server) workerEvidence(r *http.Request, workerID, unitID string) (map[s
 			head := v.Commits[0]
 			evidence["head"] = map[string]string{"commit": head.No, "digest": head.Digest, "tag": head.Tag}
 		}
+		codeVer, _ := domain.LatestVersion(v.Versions, domain.Code)
 		if vs := v.Versions[domain.AD]; len(vs) > 0 && strings.TrimSpace(vs[len(vs)-1].MD) != "" {
 			adMD := vs[len(vs)-1].MD
-			stack := "Go / 通用服务"
-			if codegen.IsJavaVueStack(adMD) {
-				stack = "Vue 3 + Java Spring Boot 3"
-			} else if detectUnitStack(adMD, nil, nil) == unitStackTypeScript {
+			decision := domain.ResolveUnitStack(domain.StackResolveInput{
+				Profile:       unit.Profile,
+				ADText:        adMD,
+				ExistingFiles: codeVer.Files,
+			})
+			stack := "Java 21 + Spring Boot 3 (V5) + Vue 3"
+			switch decision.Stack {
+			case domain.UnitStackGo:
+				stack = "Go / 通用服务"
+			case domain.UnitStackTypeScript:
 				stack = "TypeScript / Node.js 24"
+			case domain.UnitStackPython:
+				stack = "Python（未内置构建沙箱）"
 			}
 			evidence["adStack"] = map[string]string{"version": vs[len(vs)-1].V, "stack": stack}
 		}

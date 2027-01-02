@@ -698,6 +698,10 @@ func generationInput(unit UnitInfo, in Input, v *store.View) GenerationInput {
 				}
 			}
 		}
+		// 透传存量源码的轻量技术栈指纹（#IL7NPK），防止历史上自动生成的 Go 单元在默认栈切 Java 后被误覆写。
+		if codeVer, ok := domain.LatestVersion(v.Versions, domain.Code); ok && len(codeVer.Files) > 0 {
+			input.ExistingStackFiles, input.ExistingIsGoScaffold = domain.ExtractExistingStackFingerprint(codeVer.Files)
+		}
 	}
 	return input
 }

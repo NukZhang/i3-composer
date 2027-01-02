@@ -5,7 +5,16 @@ export function validSourcePath(name) {
     part && part !== '.' && part !== '..' && part.toLowerCase() !== '.git');
 }
 
-export async function readSourceFolder(selection, manifest) {
+export const DEFAULT_SOURCE_MANIFESTS = [
+  'backend/pom.xml',
+  'pom.xml',
+  'build.gradle',
+  'build.gradle.kts',
+  'go.mod',
+  'package.json',
+];
+
+export async function readSourceFolder(selection, manifest = DEFAULT_SOURCE_MANIFESTS) {
   const files = Object.create(null);
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   const entries = [];
@@ -21,7 +30,12 @@ export async function readSourceFolder(selection, manifest) {
     files[name] = '';
     entries.push([name, file]);
   }
-  if (!Object.hasOwn(files, manifest)) throw new Error(`所选目录根层缺少 ${manifest}`);
+  const candidates = Array.isArray(manifest) ? manifest : (manifest ? [manifest] : []);
+  if (candidates.length && !candidates.some((m) => Object.hasOwn(files, m))) {
+    throw new Error(candidates.length === 1
+      ? `所选目录根层缺少 ${candidates[0]}`
+      : `所选目录缺少工程入口文件（需包含 ${candidates.join(' / ')} 之一）`);
+  }
   for (const [name, file] of entries) {
     try {
       files[name] = decoder.decode(await file.arrayBuffer());

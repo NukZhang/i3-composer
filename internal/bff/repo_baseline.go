@@ -210,6 +210,35 @@ func (s *Server) baselineStack(ctx context.Context, ref scm.Ref, commit string, 
 		stack.Modules = stack.Modules[:20]
 	}
 
+	// Java 工程（含前后端一体化的 backend/pom.xml + frontend/package.json）须优先于 package.json 判定，
+	// 避免 Java+Vue 仓库被误识别为纯 Node 工程（#IL7NPK）。
+	javaManifest := ""
+	for _, candidate := range []string{"pom.xml", "build.gradle", "build.gradle.kts"} {
+		if found := fileAt(candidate); found != "" {
+			javaManifest = found
+			break
+		}
+	}
+	if javaManifest != "" {
+		stack.Language = "Java"
+		frameworks, err := javaFrameworksFromManifest(ctx, ref, commit, javaManifest, fileAt("package.json"))
+		if err != nil && gitee {
+			return nil, nil, err
+		}
+		stack.Frameworks = frameworks
+		if strings.HasSuffix(javaManifest, "pom.xml") {
+			test.Command = "mvn test"
+		} else {
+			test.Command = "./gradlew test"
+		}
+		if gitee {
+			test.Reason = "Gitee 仓库只做静态读取，本轮无测试执行结论"
+			return stack, test, nil
+		}
+		test.Reason = "本轮未在仓库现状刷新阶段执行 Maven/Gradle 测试"
+		return stack, test, nil
+	}
+
 	goMod := fileAt("go.mod")
 	if goMod != "" {
 		stack.Language = "Go"
@@ -290,6 +319,44 @@ func goTestSourcePresent(paths []string, dir string) bool {
 		}
 	}
 	return false
+}
+
+// javaFrameworksFromManifest 从 pom.xml / build.gradle（及可选 frontend/package.json）提取关键框架标签。
+func javaFrameworksFromManifest(ctx context.Context, ref scm.Ref, commit, manifestPath, frontendPkgPath string) ([]string, error) {
+	raw, err := scm.File(ctx, scmHTTPClient, ref, commit, manifestPath)
+	if err != nil {
+		return nil, err
+	}
+	low := strings.ToLower(string(raw))
+	var out []string
+	add := func(label string) {
+		for _, exist := range out {
+			if exist == label {
+				return
+			}
+		}
+		out = append(out, label)
+	}
+	if strings.Contains(low, "spring-boot") {
+		add("Spring Boot")
+	}
+	if strings.Contains(low, "mybatis-plus") {
+		add("MyBatis-Plus")
+	}
+	if strings.Contains(low, "flyway") {
+		add("Flyway")
+	}
+	if frontendPkgPath != "" {
+		if fraw, ferr := scm.File(ctx, scmHTTPClient, ref, commit, frontendPkgPath); ferr == nil {
+			if strings.Contains(strings.ToLower(string(fraw)), `"vue"`) {
+				add("Vue 3")
+			}
+		}
+	}
+	if len(out) > 4 {
+		out = out[:4]
+	}
+	return out, nil
 }
 
 // goFrameworksFromMod 从 go.mod 抽少量关键依赖作技术栈描述。

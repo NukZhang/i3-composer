@@ -192,6 +192,9 @@ type ItemGuidanceInput struct {
 	ModelConfigured       bool
 	ModelName             string
 	JavaVueToolchainReady bool
+	ExistingCodeFiles     map[string]string
+	ExecutionPlan         *ExecutionPlan
+	UnitProfile           string
 	AISpecReady           bool
 	AISpecModel           string
 	AIClarifyQuestions    []string
@@ -619,81 +622,107 @@ func extractIdentifiersInto(text string, add func(string)) {
 
 // DetectADStackNotice 从单元 AD 正文识别架构声明的技术栈，并与当前容器实际安装的工具链做诚实比对。
 func DetectADStackNotice(adText string, javaVueReady bool) *ItemStackNotice {
-	lower := strings.ToLower(strings.TrimSpace(adText))
-	if lower == "" {
-		return nil
-	}
-	var declared []string
-	var unsupported []string
-	add := func(label string, isUnsupported bool) {
-		for _, x := range declared {
-			if x == label {
-				return
-			}
-		}
-		declared = append(declared, label)
-		if isUnsupported {
-			unsupported = append(unsupported, label)
-		}
+	return DetectUnitStackNotice(StackResolveInput{ADText: adText}, javaVueReady)
+}
+
+// DetectUnitStackNotice 综合 AD 声明与存量源码特征，按统一五级优先级输出面向工作项的技术栈提示。
+func DetectUnitStackNotice(in StackResolveInput, javaVueReady bool) *ItemStackNotice {
+	decision := ResolveUnitStack(in)
+	supported := []string{"Java Spring Boot (JDK 21 / V5)", "Vue 3 (Vite)", "Go", "TypeScript (Node.js 24)"}
+	if !javaVueReady {
+		supported = []string{"Go", "TypeScript (Node.js 24)"}
 	}
 
-	hasJavaVue := false
-	if strings.Contains(lower, "vue 3") || strings.Contains(lower, "vue3") {
-		add("Vue 3", !javaVueReady)
-		hasJavaVue = true
+	declared := append([]string(nil), decision.Declared...)
+	switch decision.Stack {
+	case UnitStackPython:
+		if len(declared) == 0 {
+			declared = []string{"Python"}
+		}
+		return &ItemStackNotice{
+			Declared:  declared,
+			Supported: supported,
+			Mismatch:  true,
+			Message: fmt.Sprintf(
+				"AD 架构声明了 %s；AI 规格与方案会严格遵循 AD 技术栈产出，但当前内置自动构建沙箱支持 %s（尚未内置 Python 编译链，不会静默伪装生成其他语言）。",
+				strings.Join(declared, " + "),
+				strings.Join(supported, " / "),
+			),
+		}
+	case UnitStackGo:
+		if len(declared) == 0 {
+			declared = []string{"Go"}
+		}
+		if decision.Source == StackSourceExistingRepo {
+			return &ItemStackNotice{
+				Declared:  declared,
+				Supported: supported,
+				Mismatch:  false,
+				Message:   "检测到仓内已有 Go 工程（go.mod）；将保持 Go 技术栈编译、测试与打包，不会自动切换为 Java。",
+			}
+		}
+		return &ItemStackNotice{
+			Declared:  declared,
+			Supported: supported,
+			Mismatch:  false,
+			Message: fmt.Sprintf(
+				"AD 架构声明了 %s；当前容器已就绪 Go 离线构建与测试工具链，发起执行将按 Go 单模块工程编译、测试并打包。",
+				strings.Join(declared, " + "),
+			),
+		}
+	case UnitStackTypeScript:
+		if len(declared) == 0 {
+			declared = []string{"TypeScript / Node.js"}
+		}
+		return &ItemStackNotice{
+			Declared:  declared,
+			Supported: supported,
+			Mismatch:  false,
+			Message: fmt.Sprintf(
+				"AD 架构声明了 %s；当前容器已就绪 Node.js 24 + TypeScript 离线工具链，发起执行将按 TypeScript 工程编译、测试并打包。",
+				strings.Join(declared, " + "),
+			),
+		}
+	default:
+		// 企业标准 Java V5（显式声明、存量 Java 或默认 P4）
+		isDefault := decision.Source == StackSourceDefaultJava
+		if len(declared) == 0 {
+			declared = []string{"Java 21 + Spring Boot 3 (V5)", "Vue 3"}
+		}
+		if !javaVueReady {
+			prefix := fmt.Sprintf("AD 架构声明了 %s", strings.Join(declared, " + "))
+			if isDefault {
+				prefix = "当前未显式指定开发语言，默认采用企业标准 Java 21 + Spring Boot 3 (V5) + Vue 3 代码模板"
+			}
+			return &ItemStackNotice{
+				Declared:  declared,
+				Supported: supported,
+				Mismatch:  true,
+				Message: fmt.Sprintf(
+					"%s；但当前运行环境缺少离线 JDK 21 / Maven / Vue 3 工具链（内置可用：%s），执行生成将被拦截且不会静默降级为 Go 脚手架。",
+					prefix,
+					strings.Join(supported, " / "),
+				),
+			}
+		}
+		if isDefault {
+			return &ItemStackNotice{
+				Declared:  declared,
+				Supported: supported,
+				Mismatch:  false,
+				Message:   "当前未显式指定语言，默认采用企业标准 Java 21 + Spring Boot 3 (V5 · MyBatis-Plus + Flyway + PostgreSQL) + Vue 3 代码模板；当前容器离线 JDK 21 + Maven + Vue 3 工具链已就绪。",
+			}
+		}
+		return &ItemStackNotice{
+			Declared:  declared,
+			Supported: supported,
+			Mismatch:  false,
+			Message: fmt.Sprintf(
+				"AD 架构声明了 %s；当前容器已就绪 JDK 21 + Maven + Vue 3 离线工具链，发起执行将自动生成、编译测试并打包企业标准 Vue 3 + Java Spring Boot 3 (V5) 项目。",
+				strings.Join(declared, " + "),
+			),
+		}
 	}
-	if strings.Contains(lower, "spring boot") || strings.Contains(lower, "springboot") {
-		add("Java Spring Boot", !javaVueReady)
-		hasJavaVue = true
-	} else if regexp.MustCompile(`\bjava\b`).MatchString(lower) {
-		add("Java", !javaVueReady)
-		hasJavaVue = true
-	}
-	if strings.Contains(lower, "python") || strings.Contains(lower, "fastapi") || strings.Contains(lower, "django") {
-		add("Python", true)
-	}
-	if strings.Contains(lower, "typescript") || strings.Contains(lower, "node.js") || strings.Contains(lower, "nodejs") {
-		add("TypeScript / Node.js", false)
-	}
-	if regexp.MustCompile(`\bgolang\b|\bgo\s+1\.\d`).MatchString(lower) {
-		add("Go", false)
-	}
-	if len(declared) == 0 {
-		return nil
-	}
-	supported := []string{"Go", "TypeScript (Node.js 24)"}
-	if javaVueReady {
-		supported = append(supported, "Java Spring Boot (JDK 21)", "Vue 3 (Vite)")
-	}
-	notice := &ItemStackNotice{
-		Declared:  declared,
-		Supported: supported,
-		Mismatch:  len(unsupported) > 0,
-	}
-	if notice.Mismatch {
-		notice.Message = fmt.Sprintf(
-			"AD 架构声明了 %s；AI 规格与方案会严格遵循 AD 技术栈产出，但当前内置自动构建沙箱仅支持 %s，普通直通默认产出 Go 脚手架代码（尚未内置 %s 编译链）。",
-			strings.Join(declared, " + "),
-			strings.Join(supported, " / "),
-			strings.Join(unsupported, " / "),
-		)
-	} else if hasJavaVue && javaVueReady {
-		notice.Message = fmt.Sprintf(
-			"AD 架构声明了 %s；当前容器已就绪 JDK 21 + Maven + Vue 3 离线工具链，发起执行将自动生成、编译测试并打包 Vue 3 + Java Spring Boot 3 项目。",
-			strings.Join(declared, " + "),
-		)
-	} else if containsString(declared, "Go") {
-		notice.Message = fmt.Sprintf(
-			"AD 架构声明了 %s；当前容器已就绪 Go 离线构建与测试工具链，发起执行将按 Go 单模块工程编译、测试并打包。",
-			strings.Join(declared, " + "),
-		)
-	} else if containsString(declared, "TypeScript / Node.js") {
-		notice.Message = fmt.Sprintf(
-			"AD 架构声明了 %s；当前容器已就绪 Node.js 24 + TypeScript 离线工具链，发起执行将按 TypeScript 工程编译、测试并打包。",
-			strings.Join(declared, " + "),
-		)
-	}
-	return notice
 }
 
 // isAIPlanStale 检测重澄清后旧 plan.md 是否已过期（#IL29HO）。
@@ -744,7 +773,12 @@ func BuildItemGuidance(in ItemGuidanceInput) ItemGuidance {
 		Suggestions:      suggestions,
 		CurrentInputs:    current,
 		AdmitChecks:      admitChecks,
-		StackNotice:      DetectADStackNotice(in.ADText, in.JavaVueToolchainReady),
+		StackNotice: DetectUnitStackNotice(StackResolveInput{
+			Profile:       in.UnitProfile,
+			ExecutionPlan: in.ExecutionPlan,
+			ADText:        in.ADText,
+			ExistingFiles: in.ExistingCodeFiles,
+		}, in.JavaVueToolchainReady),
 		ModelConfigured:  in.ModelConfigured,
 		ModelName:        in.ModelName,
 		SpecLocked:       specLocked,

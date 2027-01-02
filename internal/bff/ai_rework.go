@@ -19,7 +19,6 @@ import (
 	"github.com/zhangkun/i3-composer/internal/codegen"
 	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
-	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/store"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
@@ -53,7 +52,7 @@ const (
 完整文件内容
 ===END_FILE===
 严禁在定界符外写多余解释，严禁使用省略号（...）。
-3. 基础离线仓库 /app/toolchains/m2 预热 mysql-connector-j、postgresql、sqlite-jdbc 和 spring-boot-starter-data-redis，预热不代表已审批。backend/pom.xml 和 frontend/package.json 只允许追加已审批且已同步的精确版本依赖，禁止更改父 POM、插件、脚本和已有依赖。严禁 CDN 和在线构建。
+3. 基础离线仓库 /app/toolchains/m2 仅预装 Spring Boot 3.3.5、MyBatis-Plus 3.5.7（mybatis-plus-spring-boot3-starter）、Flyway 10.10.0（flyway-core / flyway-mysql / flyway-database-postgresql）、ArchUnit 1.3.0、H2 / mysql-connector-j / postgresql / sqlite-jdbc 与 spring-boot-starter-data-redis；严禁引入未预装的 lombok、springdoc、io.dapr:dapr-sdk 或任何离线不可达依赖。backend/pom.xml 和 frontend/package.json 只允许追加已审批且已同步的精确版本依赖，禁止更改父 POM、插件、脚本和已有依赖。严禁 CDN 和在线构建。
 按 docs/prototype/semantic-spec.json 逐页保留路由、列头、筛选字段与抽屉层级，使用 theme-tokens.css 双主题、FilterBar、useDrawerStack。G-05 监测指标使用 MetricValue，透传 dataComplete，断链显示「数据接入异常」，缺失显示「无数据」，禁止 ?? 0 或 || 0。
 4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；V5 沿用 MyBatis-Plus 与 XML，旧 JDBC 工程使用 NamedParameterJdbcTemplate + MapSqlParameterSource（查单值用 queryForObject(sql, params, Long.class/Integer.class)，查列表用 query(sql, params, rowMapper)，写库用 update(sql, params)，勿错用 JdbcTemplate.query 重载）与 TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。对于需要跨 MySQL / PostgreSQL / Redis / SQLite 零代码切换的业务状态，推荐通过 Dapr State Store HTTP API（${DAPR_HTTP_ENDPOINT:-http://127.0.0.1:3500}/v1.0/state/${DAPR_STATE_STORE:-statestore}，使用 Java 21 内置 java.net.http.HttpClient 或 Spring RestClient，无额外依赖）读写，并在未设置 DAPR_HTTP_PORT / DAPR_HTTP_ENDPOINT 的离线单测环境中保持 H2/本地回退。
 5. **跨版本数据保留红线（不可妥协）**：
@@ -1551,13 +1550,43 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 		baseFiles := code.Files
 		execPlan := itemExecutionPlan(ledger.view, it)
 		ad, _ := domain.LatestVersion(ledger.view.Versions, domain.AD)
-		stack := detectUnitStack(domain.EffectiveADMarkdown(ad, domain.ADMarkdownMeta{UnitID: unit.ID, UnitName: unit.Name}), baseFiles, execPlan)
+		adMD := domain.EffectiveADMarkdown(ad, domain.ADMarkdownMeta{UnitID: unit.ID, UnitName: unit.Name})
+		stack := detectUnitStackForUnit(unit.Profile, adMD, baseFiles, execPlan)
 		var storyInput wf.GenerationInput
 		managedJava := false
 		if stack == unitStackJavaVue && it.Repair == nil {
-			storyInput = wf.JavaStoryGenerationInput(wf.UnitInfo{ID: unit.ID, Name: unit.Name, Kind: unit.Kind}, itemID, ledger.view)
-			managedJava = len(baseFiles) == 0 || !pipeline.IsJavaVueFiles(baseFiles) ||
-				codegen.HasJavaStoryFiles(baseFiles) || len(storyInput.Story.LegacyOrigin) != 0
+			unitInfo := wf.UnitInfo{ID: unit.ID, Name: unit.Name, Kind: unit.Kind, Profile: unit.Profile}
+			if wf.HasJavaStoryContractTrigger(unitInfo, itemID, ledger.view) {
+				storyInput = wf.JavaStoryGenerationInput(unitInfo, itemID, ledger.view)
+				managedJava = true
+			} else if len(baseFiles) == 0 {
+				// 普通空树 Java PBC 进入 AI 自动整改：先播种企业标准 Java V5 骨架，再走正常 Tool-Calling 编码闭环，
+				// 不再误闯 JavaStoryCode 而因缺少冻结 HTML 原型直接失败（#IL7NPK）。
+				adContract, _ := domain.ConfirmedADContract(unit.ID, ad)
+				seedSpec := codegen.Spec{
+					UnitID:     unit.ID,
+					UnitName:   unit.Name,
+					Kind:       unit.Kind,
+					Profile:    unit.Profile,
+					Title:      it.Title,
+					ADText:     adMD,
+					ADContract: adContract,
+				}
+				if seeded, seedErr := codegen.JavaV5Files(seedSpec); seedErr == nil {
+					dddSpec := seedSpec
+					if strings.TrimSpace(dddSpec.ADText) == "" {
+						if root, rErr := codegen.JavaRootPackage(unit.ID, adMD); rErr == nil && root != "" {
+							dddSpec.ADText = "Java 根包：" + root
+						}
+					}
+					for _, f := range codegen.DDDJavaVueFiles(dddSpec) {
+						if _, taken := seeded[f.Path]; !taken {
+							seeded[f.Path] = f.Content
+						}
+					}
+					baseFiles = seeded
+				}
+			}
 		}
 
 		// 按 x-fe 归口申请并发槽位与活跃任务；编码与补丁降级阶段复用同一份 feRT，

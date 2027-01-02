@@ -41,7 +41,8 @@ func TestCodeAndDocRefuseUnauthorizedAD(t *testing.T) {
 		t.Fatalf("未授权时 JavaStoryCode 必须拒绝并带出 code，实际 %v", err)
 	}
 
-	// 没有阻断时照常生成：这一层不能把正常路径也拦掉。
+	// 没有阻断时照常生成（默认走企业标准 Java V5，使用假工具链桩不依赖宿主机 JDK）。
+	fakeJavaToolchain(t)
 	in.AuthorizationBlock = nil
 	in.ADContract = &domain.ADContract{
 		Confirmed: true, ConfirmedBy: "PO", ConfirmedAt: "12-18 10:00", ExtractedFrom: "1.0.2",

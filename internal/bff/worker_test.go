@@ -186,7 +186,8 @@ func TestWorkerEvidenceReportsAccurateADStack(t *testing.T) {
 	}{
 		{"u-go", "# AD\n采用 Go 1.24 单模块服务与 Dapr State Store。", "Go / 通用服务"},
 		{"u-ts", "# AD\n采用 Node.js 24 + TypeScript 服务。", "TypeScript / Node.js 24"},
-		{"u-java", "# AD\n前端 Vue 3，后端 Java 21 + Spring Boot 3.3。", "Vue 3 + Java Spring Boot 3"},
+		{"u-java", "# AD\n前端 Vue 3，后端 Java 21 + Spring Boot 3.3。", "Java 21 + Spring Boot 3 (V5) + Vue 3"},
+		{"u-default", "# AD\n订单与台账核心服务，未指定开发语言。", "Java 21 + Spring Boot 3 (V5) + Vue 3"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.unitID, func(t *testing.T) {

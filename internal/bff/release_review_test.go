@@ -63,7 +63,7 @@ func TestReleaseGitReviewChecksLiveEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	buildPipe.Store = artifacts.New(t.TempDir())
-	files, err := buildPipe.Code(t.Context(), wf.GenerationInput{Unit: wf.UnitInfo{ID: unit, Kind: "pbc"}, Title: "Git 评审准入", Change: "new"})
+	files, err := buildPipe.Code(t.Context(), wf.GenerationInput{Unit: wf.UnitInfo{ID: unit, Kind: "pbc"}, Title: "Git 评审准入", Change: "new", ADText: "# AD\n后端采用 Go 1.24 服务。"})
 	if err != nil {
 		t.Fatal(err)
 	}
