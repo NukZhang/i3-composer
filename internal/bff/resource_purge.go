@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os/exec"
@@ -1189,7 +1190,7 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 		return err
 	}
 	var in deleteRequestBody
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("%w：请求体格式错误：%v", errBadRequest, err)
 	}
 
@@ -1209,7 +1210,9 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 		})
 		return nil
 	}
-	if strings.TrimSpace(in.ConfirmName) != strings.TrimSpace(plan.TargetName) {
+	// confirmName 改为可选兼容字段：未传或留空直接放行（含 Deleting 态断点重试），降低批量清理摩擦；
+	// 若旧版/外部调用方显式传入非空 confirmName，仍核对与项目名称一致。
+	if cn := strings.TrimSpace(in.ConfirmName); cn != "" && cn != strings.TrimSpace(plan.TargetName) {
 		return fmt.Errorf("%w：确认名称与项目名称「%s」不匹配", errBadRequest, plan.TargetName)
 	}
 	if len(plan.ManagedRepos) > 0 && !in.ConfirmDeleteRepos && !in.ForceSkipFailedExternal {
@@ -1240,7 +1243,7 @@ func (s *Server) purgeUnit(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		return err
 	}
 	var in deleteRequestBody
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("%w：请求体格式错误：%v", errBadRequest, err)
 	}
 	if in.CreatedSeq > 0 && unit.RegistrySeq != in.CreatedSeq {
@@ -1263,7 +1266,9 @@ func (s *Server) purgeUnit(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		})
 		return nil
 	}
-	if strings.TrimSpace(in.ConfirmName) != strings.TrimSpace(plan.TargetName) {
+	// confirmName 改为可选兼容字段：未传或留空直接放行（含 Deleting 态断点重试），降低批量清理摩擦；
+	// 若旧版/外部调用方显式传入非空 confirmName，仍核对与交付单元名称一致。
+	if cn := strings.TrimSpace(in.ConfirmName); cn != "" && cn != strings.TrimSpace(plan.TargetName) {
 		return fmt.Errorf("%w：确认名称与交付单元名称「%s」不匹配", errBadRequest, plan.TargetName)
 	}
 	if len(plan.ManagedRepos) > 0 && !in.ConfirmDeleteRepos && !in.ForceSkipFailedExternal {
