@@ -115,9 +115,9 @@ func TestRealChainEndToEnd(t *testing.T) {
 	}
 	head := view.Commits[0]
 	code, _ := domain.Find(view.Versions, domain.Code, head.Tree[domain.Code])
-	for _, name := range []string{"go.mod", "main.go", "main_test.go"} {
+	for _, name := range []string{"pbc.yaml", "backend/pom.xml", "database/migrations/common/V001__init.sql"} {
 		if len(code.Files[name]) == 0 {
-			t.Errorf("源码制品缺少 %s", name)
+			t.Errorf("默认 Java V5 源码制品缺少 %s", name)
 		}
 	}
 	if v := view.Test; v == nil || v.Commit != head.No || v.Total < 1 || v.Pass != v.Total {

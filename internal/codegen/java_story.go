@@ -523,23 +523,11 @@ func javaNextMigration(files map[string]string, name string) (string, error) {
 
 const javaBaseRoot = "com.gzw.supervision"
 
-// JavaNeutralFiles is the reusable engineering structure. Business content comes
-// from JavaStoryFiles or the user's own source tree.
+// JavaNeutralFiles 生成企业标准 Java V5 默认首次启动工程（MyBatis-Plus 3.5.7 + Flyway 10.10 +
+// ArchUnit 1.3.0 + SecurityContextHolder + Vue 3.5），数据库方言默认 PostgreSQL 16+。
+// 历史 JavaStoryFiles 清单生成器仍沿用内部 javaNeutralFiles(root) 保持兼容。
 func JavaNeutralFiles(unit, ad string) (map[string]string, error) {
-	root, err := JavaRootPackage(unit, ad)
-	if err != nil {
-		return nil, err
-	}
-	files, err := javaNeutralFiles(root)
-	if err != nil {
-		return nil, err
-	}
-	test, err := renderJavaStory("ScaffoldHealthTest.java", struct{ Root string }{root})
-	if err != nil {
-		return nil, err
-	}
-	files["backend/src/test/java/"+strings.ReplaceAll(root, ".", "/")+"/ScaffoldHealthTest.java"] = test
-	return files, nil
+	return JavaV5Files(Spec{UnitID: unit, ADText: ad})
 }
 
 func javaNeutralFiles(root string) (map[string]string, error) {

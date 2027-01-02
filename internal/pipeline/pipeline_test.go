@@ -63,7 +63,7 @@ func TestCodeUsesConfirmedADContractAsGenerationContext(t *testing.T) {
 		APIs: []domain.ADAPI{{Method: "GET", Path: "/api/visitor/passes", Response: "id"}},
 	}
 	files, err := pipe.Code(ctx, wf.GenerationInput{
-		Unit: unit, Title: "访客通行凭证", ADText: "# 老正文\n", ADContract: confirmed,
+		Unit: unit, Title: "访客通行凭证", ADText: "# 老正文\n后端采用 Go 1.24 服务。\n", ADContract: confirmed,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestCodeUsesConfirmedADContractAsGenerationContext(t *testing.T) {
 	}
 
 	// 未确认（nil）时什么都不加：没有契约比一份没人确认过的契约更安全。
-	plain, err := pipe.Code(ctx, wf.GenerationInput{Unit: unit, Title: "访客通行凭证", ADText: "# 老正文\n"})
+	plain, err := pipe.Code(ctx, wf.GenerationInput{Unit: unit, Title: "访客通行凭证", ADText: "# 老正文\n后端采用 Go 1.24 服务。\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestBrokenCodeFailsTheTest(t *testing.T) {
 func TestScaffoldScopeFollowsExecutedTestsAndRuntime(t *testing.T) {
 	ctx := t.Context()
 	pipe := newTestPipeline(t)
-	spec := wf.GenerationInput{Unit: wf.UnitInfo{ID: "visitor", Kind: "pbc"}, Title: "访客通行凭证"}
+	spec := wf.GenerationInput{Unit: wf.UnitInfo{ID: "visitor", Kind: "pbc"}, Title: "访客通行凭证", ADText: "# AD\n后端采用 Go 1.24 服务。"}
 	files, err := pipe.Code(ctx, spec)
 	if err != nil {
 		t.Fatal(err)
@@ -606,7 +606,7 @@ func TestCodeWithoutConfirmedContractFallsBackAndSaysWhy(t *testing.T) {
 	res := domain.ADResolution{Authority: domain.ADAuthorityMarkdown,
 		Reason: "结构化区块未确认（抽取只是预填），按 Markdown 正文生成"}
 	files, err := pipe.Code(t.Context(), wf.GenerationInput{
-		Unit: wf.UnitInfo{ID: "visitor", Kind: "pbc"}, Title: "访客通行", ADText: "# 老正文\n", ADStructure: &res,
+		Unit: wf.UnitInfo{ID: "visitor", Kind: "pbc"}, Title: "访客通行", ADText: "# 老正文\n后端采用 Go 1.24 服务。\n", ADStructure: &res,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -628,7 +628,7 @@ func TestCodeGeneratesDDDLayersForConfirmedContract(t *testing.T) {
 	pipe := newTestPipeline(t)
 	c := dddContract()
 	files, err := pipe.Code(t.Context(), wf.GenerationInput{
-		Unit: wf.UnitInfo{ID: "fee", Kind: "pbc"}, Title: "批量生成缴费单", ADText: "# 老正文\n", ADContract: c,
+		Unit: wf.UnitInfo{ID: "fee", Kind: "pbc"}, Title: "批量生成缴费单", ADText: "# 老正文\n后端采用 Go 1.24 服务。\n", ADContract: c,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -724,7 +724,7 @@ func TestCodeRefusesCrossUnitInternalImport(t *testing.T) {
 	}
 	pipe := newTestPipeline(t)
 	files, err := pipe.Code(t.Context(), wf.GenerationInput{
-		Unit: wf.UnitInfo{ID: "fee", Kind: "pbc"}, Title: "批量生成缴费单", ADText: "# 老正文\n", ADContract: c,
+		Unit: wf.UnitInfo{ID: "fee", Kind: "pbc"}, Title: "批量生成缴费单", ADText: "# 老正文\n后端采用 Go 1.24 服务。\n", ADContract: c,
 	})
 	if err == nil {
 		t.Fatalf("生成阶段就该拒绝，实际落出 %d 个文件：%v", len(files), keysOf(files))
@@ -840,4 +840,80 @@ func TestCodeAllowsDeclaredDependencyInJavaAD(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("应正常产出文件")
 	}
+}
+
+// 验证 #IL7NPK：AD 未指定语言且仓内无源码时，默认生成企业标准 Java V5（PostgreSQL 16+ + MyBatis-Plus + Flyway + ArchUnit + Vue 3.5）；
+// 同时验证仓内已有 go.mod（即使 AD 未写语言）时必须保持 Go 不被误切为 Java。
+func TestCodeDefaultsToJavaV5AndProtectsExistingGoRepo(t *testing.T) {
+	t.Run("空 AD 默认生成企业标准 Java V5（含 ADContract 与 PostgreSQL 16+）", func(t *testing.T) {
+		fakeJavaToolchain(t)
+		pipe := newTestPipeline(t)
+		files, err := pipe.Code(t.Context(), wf.GenerationInput{
+			Unit:       wf.UnitInfo{ID: "order-center", Name: "订单中心", Kind: "pbc"},
+			Title:      "订单初始化",
+			ADText:     "# 架构设计\n订单与台账管理，未显式指定语言与数据库。",
+			ADContract: dddContract(),
+		})
+		if err != nil {
+			t.Fatalf("默认 Java V5 生成失败：%v", err)
+		}
+		if _, hasGo := files["go.mod"]; hasGo {
+			t.Fatal("默认生成不应产出 go.mod")
+		}
+		for _, want := range []string{
+			"pbc.yaml",
+			"backend/pom.xml",
+			"backend/src/main/resources/application.yml",
+			"database/migrations/common/V001__init.sql",
+			"database/migrations.lock.json",
+			"frontend/package.json",
+			"ad-contract.json",
+			codegen.UnitPackageManifestFile,
+		} {
+			if strings.TrimSpace(files[want]) == "" {
+				t.Fatalf("默认 Java V5 缺少关键文件 %s", want)
+			}
+		}
+		if !strings.Contains(files["pbc.yaml"], "provider: postgresql16") || !strings.Contains(files["pbc.yaml"], "access: mybatis-plus") {
+			t.Fatalf("默认 Java V5 应使用 PostgreSQL 16+ 与 MyBatis-Plus：%s", files["pbc.yaml"])
+		}
+		if !strings.Contains(files["backend/pom.xml"], "mybatis-plus-spring-boot3-starter") || !strings.Contains(files["backend/pom.xml"], "archunit") {
+			t.Fatalf("backend/pom.xml 应含 MyBatis-Plus 与 ArchUnit")
+		}
+		if !strings.Contains(files["README.md"], "契约 → 代码一致性") {
+			t.Fatalf("带 ADContract 时 README 应包含契约一致性校验结论")
+		}
+	})
+
+	t.Run("空 AD 但已有存量 go.mod 指纹必须保持 Go 不被误切 Java", func(t *testing.T) {
+		// 刻意不配置假 Java 工具链：如果误走 Java 分支会直接报缺少工具链！
+		pipe := newTestPipeline(t)
+		files, err := pipe.Code(t.Context(), wf.GenerationInput{
+			Unit:               wf.UnitInfo{ID: "legacy-go", Name: "存量 Go 服务", Kind: "pbc"},
+			Title:              "存量维护",
+			ADText:             "# 架构设计\n通用业务台账，未提语言。",
+			ExistingStackFiles: []string{"go.mod"},
+		})
+		if err != nil {
+			t.Fatalf("存量 go.mod 单元应保持 Go 而不受默认 Java 影响：%v", err)
+		}
+		if strings.TrimSpace(files["go.mod"]) == "" {
+			t.Fatalf("存量 go.mod 单元应继续产出 Go 工程：%v", keysOf(files))
+		}
+		if _, hasPom := files["backend/pom.xml"]; hasPom {
+			t.Fatal("存量 go.mod 单元不得被切换为 Java")
+		}
+	})
+
+	t.Run("AD 显式声明 Python 时拒绝静默生成其他语言", func(t *testing.T) {
+		pipe := newTestPipeline(t)
+		files, err := pipe.Code(t.Context(), wf.GenerationInput{
+			Unit:   wf.UnitInfo{ID: "ai-gw", Name: "推理网关", Kind: "pbc"},
+			Title:  "Python 网关",
+			ADText: "# 架构设计\n后端采用 Python FastAPI 实现。",
+		})
+		if err == nil || files != nil || !strings.Contains(err.Error(), "Python") {
+			t.Fatalf("显式 Python AD 应明确拦截报错，实际 files=%v err=%v", files, err)
+		}
+	})
 }

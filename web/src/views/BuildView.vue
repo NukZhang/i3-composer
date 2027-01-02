@@ -991,9 +991,23 @@ function removeSourceFile() {
   path.value = fileList.value[0] || repoDocOnlyPaths.value[0] || '';
 }
 
+function pickPreferredSourceFile(tree) {
+  const keys = Object.keys(tree || {}).sort();
+  if (!keys.length) return '';
+  if (Object.hasOwn(tree, 'backend/pom.xml')) {
+    const appJava = keys.find((k) => k.endsWith('/Application.java'));
+    return appJava || 'backend/pom.xml';
+  }
+  if (Object.hasOwn(tree, 'pom.xml')) return 'pom.xml';
+  if (Object.hasOwn(tree, 'pbc.yaml')) return 'pbc.yaml';
+  if (Object.hasOwn(tree, 'main.go')) return 'main.go';
+  if (Object.hasOwn(tree, 'src/main.ts')) return 'src/main.ts';
+  return keys[0];
+}
+
 function stageFolder(tree) {
   files.value = cloneFileMap(tree);
-  path.value = Object.hasOwn(files.value, 'main.go') ? 'main.go' : fileList.value[0];
+  path.value = pickPreferredSourceFile(files.value) || fileList.value[0];
   pendingFolder.value = null;
 }
 
@@ -1005,7 +1019,10 @@ async function importFolder(event) {
   const version = baseCode.value;
   readingFolder.value = true;
   try {
-    const tree = await readSourceFolder(selection, head.value?.execution ? 'package.json' : 'go.mod');
+    const allowedManifests = head.value?.execution
+      ? ['package.json']
+      : ['backend/pom.xml', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'go.mod', 'package.json'];
+    const tree = await readSourceFolder(selection, allowedManifests);
     if (S.pbcId !== unit || !canEdit.value || version !== baseCode.value || outdated.value) {
       toast('源码版本或编辑权限已变化，请重新选择目录', 'warn');
       return;
@@ -1167,12 +1184,31 @@ const acList = computed(() => {
   return { src: 'code', v: '', rows: [], stale: false };
 });
 
-// AC 在代码里的落点：测试文件里按「// TestXxx：AC-n」的注释对齐（支持 Go 与 Java JUnit 5 测试文件）。
+// AC 在代码里的落点：测试文件里按「// TestXxx：AC-n」的注释对齐（支持 Java JUnit 5 与 Go 测试文件）。
 // 没有对应用例就如实显示「没找到」——那说明这条 AC 没被验。
-const isJavaVue = computed(() => !!curFiles.value['backend/pom.xml']);
-const acTestFile = computed(() => isJavaVue.value
-  ? 'backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java'
-  : 'main_test.go');
+const isJavaVue = computed(() => !!(curFiles.value['backend/pom.xml'] || curFiles.value['pom.xml'] || curFiles.value['pbc.yaml']));
+const isGoProject = computed(() => !!curFiles.value['go.mod'] && !isJavaVue.value);
+const serviceStackSummary = computed(() => {
+  if (!hasSvc.value) return '自动生成 Agent 编排定义';
+  if (isJavaVue.value) return '企业标准 Java 21 · Spring Boot 3 (V5) + Vue 3 服务';
+  if (head.value?.execution) return 'TypeScript · Node.js 24 LTS 服务';
+  if (isGoProject.value) return 'Go 单模块服务';
+  return '默认企业标准 Java 21 · Spring Boot 3 (V5) + Vue 3';
+});
+const newFilePlaceholder = computed(() => {
+  if (isGoProject.value) return 'internal/service.go';
+  if (head.value?.execution) return 'src/service.ts';
+  return 'backend/src/main/java/pbc/Service.java';
+});
+const acTestFile = computed(() => {
+  if (!isJavaVue.value) return 'main_test.go';
+  const keys = Object.keys(curFiles.value || {}).sort();
+  return keys.find((k) => k.endsWith('StoryListTest.java'))
+    || keys.find((k) => k.endsWith('DddContractTest.java'))
+    || keys.find((k) => k.endsWith('ScaffoldHealthTest.java'))
+    || keys.find((k) => k.endsWith('Test.java'))
+    || '';
+});
 const acMap = computed(() => {
   const tests = curFiles.value[acTestFile.value] || '';
   const decls = [...tests.matchAll(/\/\/\s*(\w+)：\s*(AC-\d+)/g)].map((m) => ({ fn: m[1], ac: m[2] }));
@@ -1247,7 +1283,7 @@ const acMap = computed(() => {
       <span v-html="icon('layers', 11)" /> 发布
     </div>
     <div class="spacer" />
-    <span class="small muted">{{ hasSvc ? (code.files?.['backend/pom.xml'] ? 'Vue 3 + Java Spring Boot 3 服务' : head?.execution ? 'TypeScript · Node.js 24 LTS 服务' : '通用服务代码使用 Go') : '自动生成 Agent 编排定义' }}</span>
+    <span class="small muted">{{ serviceStackSummary }}</span>
   </div>
 
   <!-- Backlog（Gitee #IL2RJ9）：清单 → 明细两级；当前版本由服务端判定，可显式切换 -->
@@ -1917,10 +1953,10 @@ const acMap = computed(() => {
         </div>
       </div>
       <p v-if="outdated && dirty" class="small source-message" role="status">账本上的代码版本已变化。可先复制未保存的内容，再点「放弃未保存改动」载入最新版本。</p>
-      <p v-else-if="canEdit && !fileList.length" class="small muted source-message">新增文件，或选择包含 {{ isJavaVue ? 'pom.xml / package.json' : head?.execution ? 'package.json' : 'go.mod' }} 的源码目录（UTF-8 文本，上限 2 MiB）。</p>
+      <p v-else-if="canEdit && !fileList.length" class="small muted source-message">新增文件，或选择包含 {{ head?.execution ? 'package.json' : 'pom.xml / backend/pom.xml / go.mod / package.json' }} 的源码目录（默认推荐企业标准 Java V5 工程，UTF-8 文本，上限 2 MiB）。</p>
       <form v-if="adding" class="row wrap source-form" @submit.prevent="addSourceFile">
         <label for="new-source-path" class="small">文件路径</label>
-        <input id="new-source-path" v-model="newFilePath" placeholder="internal/service.go" required />
+        <input id="new-source-path" v-model="newFilePath" :placeholder="newFilePlaceholder" required />
         <button class="btn small" type="submit" :disabled="busy || outdated || !!pendingFolder">添加文件</button>
       </form>
       <div v-if="pendingFolder" class="row wrap source-form">
@@ -1997,8 +2033,9 @@ const acMap = computed(() => {
       <div v-if="code.v && !approvedDesign && code.source !== '手动编辑'" class="card code-strip gennote" data-testid="code-gennote-strip">
         <div class="ch" style="margin-bottom: 0; cursor: pointer" @click="genNoteOpen = !genNoteOpen">
           <span v-html="icon('cpu', 11)" /><h3>这一版代码是怎么来的</h3>
-          <span v-if="isJavaVue" class="tag t-ok" style="font-size: 9.5px">Vue 3 + Java Spring Boot 3</span>
-          <span v-else class="tag t-warn" style="font-size: 9.5px">生成器能力有限</span>
+          <span v-if="isJavaVue" class="tag t-ok" style="font-size: 9.5px">企业标准 Java 21 (V5) + Vue 3</span>
+          <span v-else-if="isGoProject" class="tag t-gray" style="font-size: 9.5px">Go 单模块工程</span>
+          <span v-else class="tag t-gray" style="font-size: 9.5px">多栈工程说明</span>
           <span class="spacer" />
           <button type="button" class="btn small ghost" @click.stop="genNoteOpen = !genNoteOpen">
             {{ genNoteOpen ? '收起说明' : '展开说明' }}
@@ -2007,30 +2044,28 @@ const acMap = computed(() => {
         <div v-if="genNoteOpen" style="margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-e)">
           <template v-if="isJavaVue">
             <div class="small" style="line-height: 1.75">
-              按 AD 架构声明产出 <b>Vue 3 (Vite + TypeScript) + Java Spring Boot 3 (JDK 21 / Maven)</b> 前后端一体化工程：
-              包含 <code>HealthController</code>、<code>InvestController</code>、<code>RuntimeStateController</code> 与 7 条 JUnit 5 MockMvc 测试；
-              若单元已上传交互原型，<code>frontend/index.html</code> 会 <b>100% 原样还原原型视觉与交互</b> 并实时接通 Spring Boot 3 后端持久化。
-              流水线在容器内真实执行离线 <code>vite build</code>、<code>mvn -o test</code> 与 <code>mvn -o package</code>（将前端产物内嵌至 Spring Boot Fat JAR，并按 <code>java -jar</code> 启动预览）。
+              采用企业标准 <b>Java 21 + Spring Boot 3.3.5 (V5 · MyBatis-Plus 3.5.7 + Flyway 10.10 + ArchUnit 1.3.0) + Vue 3.5</b> 前后端一体化工程：
+              默认采用 PostgreSQL 16+ 方言（AD 显式声明 MySQL 时切 MySQL 8），内置 <code>pbc.yaml</code>、<code>SecurityContextHolder</code>、优雅停机（<code>server.shutdown: graceful</code>）与模块边界测试；
+              若已确认结构化 AD 契约，自动叠加 DDD 分层与契约测试。
+              流水线在容器内真实执行离线 <code>vite build</code>、<code>mvn -o test</code> 与 <code>mvn -o package</code>（将前端产物内嵌至 Spring Boot Fat JAR，并按文件型 H2 持久化启动预览）。
             </div>
             <div class="row wrap" style="gap: 5px; margin-top: 8px">
-              <span class="tag t-ok" style="font-size: 9px">后端：Java 21 · Spring Boot 3.3.5</span>
-              <span class="tag t-ok" style="font-size: 9px">前端：Vue 3 · 100% 原型还原</span>
-              <span class="tag t-ok" style="font-size: 9px">测试：JUnit 5 MockMvc 离线真跑</span>
-              <span class="tag t-gray" style="font-size: 9px">业务明细可继续通过编辑器或 AI Spec Kit 迭代完善</span>
+              <span class="tag t-ok" style="font-size: 9px">后端：Java 21 · Spring Boot 3.3.5 · MyBatis-Plus 3.5.7</span>
+              <span class="tag t-ok" style="font-size: 9px">数据与边界：Flyway 10.10 · ArchUnit 1.3.0</span>
+              <span class="tag t-ok" style="font-size: 9px">前端：Vue 3.5 · Vite 6 离线构建</span>
+              <span class="tag t-gray" style="font-size: 9px">业务明细可通过编辑器、i3-pbc V5 增量或 AI Spec Kit 持续演进</span>
             </div>
           </template>
           <template v-else>
             <div class="small" style="line-height: 1.75">
-              当前生成器产出的是 <b>Go 单文件骨架</b>：记录结构、进程内存储、健康检查，以及列表 / 统计 / 生成三个接口；
-              资源名与字段按工作项标题选（例如标题里的「缴费单」→ <code>invoices</code>、「工单」→ <code>tickets</code>），
-              认不出来就用通用记录。它<b>不是</b>按本单元的规格实现的代码——
-              使用规格交付的 Story 可在工作项里审阅规格、设计和任务。
+              当前工程为 <b>Go 单模块 / DDD 工程</b>（保留既有 <code>go.mod</code> 存量单元或按 AD 显式声明 Go 生成）：
+              包含健康检查、结构化契约分层路由与单元测试；若使用规格交付，可在工作项中审阅规格、设计与任务。
+              新建 PBC 若 AD 未显式指定语言，系统将默认采用企业标准 Java 21 (V5) + Vue 3 模板。
             </div>
             <div class="row wrap" style="gap: 5px; margin-top: 8px">
-              <span class="tag t-gray" style="font-size: 9px">语言：只有 Go（#91）</span>
-              <span class="tag t-gray" style="font-size: 9px">模板：单一骨架，无增量（#92 / #94）</span>
-              <span class="tag t-gray" style="font-size: 9px">口径：不写死业务费率与种子数据（#93）</span>
-              <span class="tag t-gray" style="font-size: 9px">质量闸：未覆盖「按规格实现」（#95）</span>
+              <span class="tag t-gray" style="font-size: 9px">多栈支持：默认 Java V5 · 兼容 Go / TypeScript</span>
+              <span class="tag t-gray" style="font-size: 9px">存量保护：已有 go.mod 保持 Go 不误切</span>
+              <span class="tag t-gray" style="font-size: 9px">口径：不写死业务费率与种子数据</span>
             </div>
           </template>
         </div>

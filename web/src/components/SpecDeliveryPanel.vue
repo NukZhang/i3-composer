@@ -314,7 +314,7 @@ async function submit(action) {
 
     <div v-if="canDecide || canRevise || canReopen" class="delivery-section da-actions">
       <div v-if="canDecide && !base?.commit" class="row wrap">
-        <label :for="stackControlId">技术栈</label>
+        <label :for="stackControlId">技术栈（结构化规格交付支持 Go / TypeScript）</label>
         <select :id="stackControlId" v-model="stack" :disabled="busy">
           <option value="go">Go</option>
           <option value="typescript">TypeScript · Node.js 24 LTS</option>

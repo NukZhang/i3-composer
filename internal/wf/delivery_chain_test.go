@@ -71,7 +71,7 @@ func TestDeliveryKeepsManualPlanAndCreatesPendingChecks(t *testing.T) {
 	const pbc = "material-inbound"
 	want := map[domain.Artifact]string{
 		domain.PRD: "# 采购入库引用采购合同",
-		domain.AD:  "# material_receipt.source_no",
+		domain.AD:  "# material_receipt.source_no\n后端采用 Go 1.24 单模块服务。",
 		domain.AT:  "- AT-01 正常入库。Given 余量 120.000 吨，When 提交 80.400 吨，Then 剩余 39.600 吨。",
 	}
 	for _, tpe := range []domain.Artifact{domain.PRD, domain.AD, domain.AT} {
@@ -145,6 +145,12 @@ func TestDeliveryKeepsUploadedATAndCreatesPendingChecks(t *testing.T) {
 		T: domain.AT, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManualUpload, File: "visitor.md",
 		MD: "### AT-01 一次性凭证\n- Given：访客持有有效凭证\n- When：访客再次出示已使用的凭证\n- Then：系统拒绝通行",
 		DF: domain.DeriveRefs(domain.AT, func(domain.Artifact) string { return "" }),
+	}
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "SA", domain.Version{
+		T: domain.AD, V: "1.0.1", St: domain.StAccepted, Source: domain.SourceManual,
+		MD: "# 访客通行 AD\n后端采用 Go 1.24 单模块服务。",
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "BA", uploaded); err != nil {
 		t.Fatal(err)
@@ -285,6 +291,12 @@ func TestDeliveryChainReallyBuildsTestsAndDeploys(t *testing.T) {
 
 	ctx := context.Background()
 	const pbc = "fee"
+	if _, err := log.Append(ctx, pbc, store.FactArtifactDrafted, "SA", domain.Version{
+		T: domain.AD, V: "1.0.1", St: domain.StAccepted, Source: domain.SourceManual,
+		MD: "# 缴费 AD\n后端采用 Go 1.24 单模块服务。",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	in := wf.Input{ItemID: "US-01", PBC: pbc, Title: "批量生成缴费单", Type: "feature", Env: "test", Mode: "fast"}
 	step := func(n int, opID string) wf.StepInput {
 		return wf.StepInput{Input: in, Step: n, OpID: opID}
@@ -429,6 +441,12 @@ func TestActivitiesWriteToTheLedgerTheWorkItemCarries(t *testing.T) {
 		prefix string
 		log    *store.Store
 	}{{prefix: "a/", log: logA}, {prefix: "b/", log: logB}} {
+		if _, err := tc.log.Append(ctx, "fee", store.FactArtifactDrafted, "SA", domain.Version{
+			T: domain.AD, V: "1.0.1", St: domain.StAccepted, Source: domain.SourceManual,
+			MD: "# 缴费 AD\n后端采用 Go 1.24 服务。",
+		}); err != nil {
+			t.Fatal(err)
+		}
 		in := wf.Input{ItemID: "US-01", PBC: "fee", Title: "批量生成缴费单", Type: "feature", Env: "test", Mode: "fast", Ledger: tc.prefix}
 		step := func(n int, opID string) wf.StepInput {
 			return wf.StepInput{Input: in, Step: n, OpID: opID}
@@ -482,6 +500,13 @@ func TestDeliveryKeepsVisitorCriteriaSeparateFromScaffoldChecks(t *testing.T) {
 		Unit: &wf.UnitInfo{ID: unit, Name: "访客通行凭证", Kind: "pbc"}}
 	item := store.Item{ID: in.ItemID, PBC: unit, Title: title, Accept: []string{criterion}}
 	if _, err := log.Append(ctx, unit, store.FactItemCreated, "BA", item); err != nil {
+		t.Fatal(err)
+	}
+	// 显式指定 Go 脚手架验证 Go 脚手架与业务口径分离；使用 Source="生成" 以便后续保留模板占位断言。
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "x-architect", domain.Version{
+		T: domain.AD, V: "1.0.0", St: domain.StAccepted, Source: "生成",
+		MD: "# 访客通行 AD（模板占位，非本单元口径）\n后端采用 Go 1.24 单模块服务。",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: deliveryFixtureExecutor(t, pipe)}}
@@ -921,7 +946,7 @@ func TestDeliveryPreservesCommittedManualMarkdownProtoAndBacklog(t *testing.T) {
 	const unit = "manual-proto-backlog"
 	prdMD1 := "# 手工 PRD v1"
 	protoMD := "# 手工 Markdown 原型\n\n包含三栏布局与交互说明。"
-	adMD := "# 手工 AD"
+	adMD := "# 手工 AD\n后端采用 Go 1.24 服务。"
 	atMD := "### AT-01 验收\n- Given：前提\n- When：操作\n- Then：预期"
 	backlogMD := "# 手工编辑 Backlog\n\n- [ ] US-01 核心故事"
 
@@ -974,5 +999,58 @@ func TestDeliveryPreservesCommittedManualMarkdownProtoAndBacklog(t *testing.T) {
 	gotBacklog, _ := domain.Find(v2.Versions, domain.Backlog, head.Tree[domain.Backlog])
 	if gotBacklog.MD != backlogMD || gotBacklog.Source != domain.SourceManual || strings.Contains(gotBacklog.MD, domain.ScaffoldNotice) {
 		t.Fatalf("已提交的手动 Backlog 在第 2 轮被覆盖：%+v", gotBacklog)
+	}
+}
+
+// 回归验证 #IL7NPK：存量历史自动生成（Source=="生成"）的 Go 单元在 AD 未指定开发语言时，
+// 次轮触发 GenArtifacts / Converge 必须透传存量 go.mod 指纹并保持 Go，绝不可被默认 Java V5 覆盖。
+func TestWorkflowPreservesLegacyGeneratedGoUnitWhenADOmitsLanguage(t *testing.T) {
+	ds := httptest.NewServer(newFakeState())
+	defer ds.Close()
+	ctx := t.Context()
+	log := store.New(dapr.New(ds.URL), "fake")
+	pipe, err := pipeline.New(log, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const unit = "legacy-go-svc"
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "SA", domain.Version{
+		T: domain.AD, V: "1.0.1", St: domain.StAccepted, Source: domain.SourceManual,
+		MD: "# 存量服务 AD\n处理常规订单与通知，未显式写开发语言。",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "x-fe", domain.Version{
+		T: domain.Code, V: "1.0.1", St: domain.StAccepted, Source: "生成",
+		Files: map[string]string{
+			"go.mod":                    "module i3/legacy-go-svc\n\ngo 1.24\n",
+			"main.go":                   "package main\nimport \"net/http\"\nfunc main() { http.HandleFunc(\"/healthz\", nil) }\n",
+			"internal/order/service.go": "package order\n",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: pipe}}
+	in := wf.Input{ItemID: "US-02", PBC: unit, Title: "存量迭代", Type: "feature", Mode: "fast"}
+	for i, step := range []func(context.Context, wf.StepInput) (wf.StepResult, error){acts.GenArtifacts, acts.Converge, acts.Commit} {
+		res, err := step(ctx, wf.StepInput{Input: in, Step: i, OpID: fmt.Sprintf("legacy-go/%d", i)})
+		if err != nil || !res.OK {
+			t.Fatalf("存量 Go 单元步骤 %d 应保持 Go 成功执行，实际 %+v %v", i, res, err)
+		}
+	}
+	facts, err := log.Load(ctx, unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := store.Project(unit, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codeVer, ok := domain.LatestVersion(v.Versions, domain.Code)
+	if !ok || strings.TrimSpace(codeVer.Files["go.mod"]) == "" {
+		t.Fatalf("存量 Go 单元必须保持 go.mod，实际代码文件：%v", codeVer.Files)
+	}
+	if _, hasPom := codeVer.Files["backend/pom.xml"]; hasPom {
+		t.Fatal("存量 Go 单元被误切换为 Java 工程")
 	}
 }

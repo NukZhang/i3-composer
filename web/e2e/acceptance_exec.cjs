@@ -157,8 +157,8 @@ async function healthPre(BASE) {
   const codeVers = (st.versions && st.versions.code) || [];
   const last = codeVers[codeVers.length - 1] || {};
   const files = last.files || {};
-  const need = ['go.mod', 'main.go', 'main_test.go'];
-  check('2 代码制品带可编译的文件', need.every((f) => files[f]), Object.keys(files));
+  const need = ['pbc.yaml', 'backend/pom.xml', 'database/migrations/common/V001__init.sql'];
+  check('2 默认企业标准 Java V5 代码制品带可编译的文件', need.every((f) => files[f]), Object.keys(files));
   check('2 文档制品带 markdown 正文',
     ((st.versions.prd || []).slice(-1)[0] || {}).md?.length > 50,
     (((st.versions.prd || []).slice(-1)[0] || {}).md || '').slice(0, 40));
@@ -183,8 +183,8 @@ async function healthPre(BASE) {
   // 侧栏用单元 ID 定位，避免同名运行的质量报告和摘要串账。
   const picked = await selectBuild();
   check('5.1 侧栏点中本次单元（不是同名的上一轮）', picked === unit, { expected: unit, picked });
-  check('5 通用 PBC 继续使用 Go（#91）',
-    await stage.getByText('通用服务代码使用 Go', { exact: true }).isVisible());
+  check('5 通用 PBC 默认采用企业标准 Java V5（#IL7NPK）',
+    await stage.getByText('企业标准 Java 21 · Spring Boot 3 (V5) + Vue 3 服务', { exact: true }).isVisible());
   await stage.locator('.ptab').filter({ hasText: '质量报告' }).click();
   // 切单元会触发一次重拉（App.vue 里 watch S.pbcId），质量报告要用新账本的
   // test / builds 才出现。固定等 900ms 会读到上一个项目的旧报告，digest 对不上——

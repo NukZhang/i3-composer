@@ -81,7 +81,11 @@ func TestPBCPG16Jar(t *testing.T) {
 			}
 			want := url
 			if want == "" {
-				want = "jdbc:h2:mem:pbc;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"
+				wantDir, dirErr := p.specDataDir("vendor", "verify")
+				if dirErr != nil {
+					t.Fatal(dirErr)
+				}
+				want = "jdbc:h2:file:" + filepath.ToSlash(filepath.Join(wantDir, "h2", "app")) + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;AUTO_SERVER=FALSE"
 				if envValue(cmd.Env, "SPRING_FLYWAY_LOCATIONS") != "classpath:db/migration/common" {
 					t.Fatal("H2 不能加载 PG 约束")
 				}

@@ -152,7 +152,7 @@ func TestReleaseRuntimeIgnoresOutOfOrderBatchRecords(t *testing.T) {
 
 	ctx := t.Context()
 	const unitID, env, commit = "dun", "SIT", "1.0.1"
-	files, err := pipe.Code(ctx, wf.GenerationInput{Unit: wf.UnitInfo{ID: unitID, Kind: "pbc"}, Title: "批次核对", Change: "new"})
+	files, err := pipe.Code(ctx, wf.GenerationInput{Unit: wf.UnitInfo{ID: unitID, Kind: "pbc"}, Title: "批次核对", Change: "new", ADText: "# AD\n后端采用 Go 1.24 服务。"})
 	if err != nil {
 		t.Fatal(err)
 	}

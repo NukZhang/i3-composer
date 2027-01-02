@@ -43,9 +43,11 @@ type Spec struct {
 	ADStructure   *domain.ADResolution
 	ProtoHTML     string // 单元最新已上传的 HTML 交互原型全文，用于 100% 还原原型界面
 	ProtoFileName string // 原型文件名（如 prototype.html）
-	Title         string // 工作项标题
-	Change        string // new | feature | defect | backlog | doc
-	At            string // 时间戳
+	Title                string   // 工作项标题
+	Change               string   // new | feature | defect | backlog | doc
+	At                   string   // 时间戳
+	ExistingStackFiles   []string // 存量代码树的关键工程清单路径（用于保护已有 go.mod 等存量工程不误切）
+	ExistingIsGoScaffold bool     // 存量 Go 代码是否仅为平台生成的最小脚手架
 }
 
 // Acceptance 是一条验收标准。

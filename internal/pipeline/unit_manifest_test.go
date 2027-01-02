@@ -19,7 +19,7 @@ func TestCodeEmitsUnitManifestAndCrossUnitReport(t *testing.T) {
 	t.Run("Go DDD 路径落盘 i3-units.json 且说明写清判定依据", func(t *testing.T) {
 		pipe := newTestPipeline(t)
 		files, err := pipe.Code(t.Context(), wf.GenerationInput{
-			Unit: wf.UnitInfo{ID: "fee", Kind: "pbc"}, Title: "批量生成缴费单", ADText: "# AD\n", ADContract: dddContract(),
+			Unit: wf.UnitInfo{ID: "fee", Kind: "pbc"}, Title: "批量生成缴费单", ADText: "# AD\n后端采用 Go 1.24 服务。\n", ADContract: dddContract(),
 		})
 		if err != nil {
 			t.Fatal(err)

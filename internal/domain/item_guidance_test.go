@@ -67,6 +67,33 @@ func TestDetectADStackNotice(t *testing.T) {
 	if !strings.Contains(tsNotice.Message, "TypeScript") {
 		t.Fatalf("TypeScript AD 就绪提示应说明 TypeScript 工具链就绪：%s", tsNotice.Message)
 	}
+
+	// 前端 Vue 3 + 后端 Go：不得误判为 Java。
+	vueGoNotice := DetectADStackNotice("前端 Vue 3，后端 Go。", true)
+	if vueGoNotice == nil || vueGoNotice.Mismatch || !strings.Contains(vueGoNotice.Message, "Go") || strings.Contains(vueGoNotice.Message, "Spring Boot") {
+		t.Fatalf("前端 Vue 3 + 后端 Go 应识别为 Go 就绪，实际 %+v", vueGoNotice)
+	}
+
+	// 未指定语言：默认提示企业标准 Java V5（绝不出现过时的“默认产出 Go 脚手架”文案）。
+	defNotice := DetectADStackNotice("# AD\n普通业务台账服务。", true)
+	if defNotice == nil || defNotice.Mismatch || !strings.Contains(defNotice.Message, "默认采用企业标准 Java 21") || strings.Contains(defNotice.Message, "默认产出 Go") {
+		t.Fatalf("未指定语言时应默认提示企业标准 Java V5，实际 %+v", defNotice)
+	}
+
+	// Python 显式声明：诚实标 Mismatch 且说明尚未内置 Python 编译链。
+	pyNotice := DetectADStackNotice("后端采用 Python FastAPI 实现。", true)
+	if pyNotice == nil || !pyNotice.Mismatch || !strings.Contains(pyNotice.Message, "Python") {
+		t.Fatalf("Python AD 应标记不匹配，实际 %+v", pyNotice)
+	}
+
+	// 存量 Go 工程（含 go.mod）即使 AD 未写语言也应保持 Go 提示。
+	existingGoNotice := DetectUnitStackNotice(StackResolveInput{
+		ADText:        "# AD\n通用业务单据。",
+		ExistingFiles: map[string]string{"go.mod": "module demo\n", "main.go": "package main\nfunc main(){ http.HandleFunc(\"/x\", nil) }\n"},
+	}, true)
+	if existingGoNotice == nil || existingGoNotice.Mismatch || !strings.Contains(existingGoNotice.Message, "go.mod") {
+		t.Fatalf("存量 go.mod 工程应保持 Go 提示，实际 %+v", existingGoNotice)
+	}
 }
 
 func TestBuildItemGuidanceAIClarifyAndWaitingForTag(t *testing.T) {
